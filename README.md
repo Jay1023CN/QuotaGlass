@@ -1,51 +1,98 @@
-# QuotaGlass · AI 额度桌面组件
+# QuotaGlass
 
-A glass card for the desktop that shows how much of your Codex, Claude Code and Antigravity allowance is left, when it resets, and how much to spend today. No token or cost dashboard.
+**放在桌面上的一张玻璃卡片，告诉你 Codex、Claude Code 和 Antigravity 还剩多少额度、多久后重置、今天用多少合适。** 支持 Mac 和 Windows。[English](README.en.md)
 
-## Install
+![点开明细、切换三种排版、摇一摇卡片](docs/card.webp)
 
-Download from [GitHub Releases](https://github.com/Jay1023CN/QuotaGlass/releases/latest).
+（真实 macOS 上录制，额度是示例数字。）
 
-- **macOS 14+ (Apple silicon):** move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
-- **Windows 10/11 (x64):** run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
+## 下载
 
-Both look for a new release every 12 hours, say so once, and can install it by themselves if you switch that on in the right-click menu. The download is checked against the digest GitHub publishes for it.
+到 [Releases](https://github.com/Jay1023CN/QuotaGlass/releases/latest) 下载最新版。
 
-## Use
+| | 文件 | 需要 |
+|---|---|---|
+| **Mac** | `QuotaGlass-macOS-arm64.zip` | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
+| **Windows** | `QuotaGlass-Windows-x64.exe` | Windows 10 或 11，64 位 |
 
-Each provider has one dial. The outer ring is the seven-day window, the inner one the five-hour window.
+**Mac 第一次打开：** 解压后把 QuotaGlass 拖进“应用程序”，双击打开。应用没有经过苹果公证，系统会拦一次：到“系统设置 → 隐私与安全性”，点“仍要打开”。
 
-- **Click a dial** to unfold its detail below. Click again to close it.
-- **Drag a dial** to reorder. Drag it to the far left to make it the large one.
-- **Pull the lower edge** to turn rings into gauges and back. The dots and the right-click menu do the same.
-- **Drag the lower right corner** to resize the card, and any empty spot to move it. It lines up with system widgets and screen edges.
-- **Escape** undoes whatever you are dragging.
-- **Right-click** for glass, size, refresh, updates and opening at login.
+**Windows 第一次打开：** 双击就能运行，不用安装。应用没有签名，如果出现蓝色的 SmartScreen 提示，点“更多信息 → 仍要运行”。
 
-When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti.
+之后不用管更新：每 12 小时看一次有没有新版，在后台下载并校验，等卡片空闲一分钟才换上。新版打不开会自动退回旧版。右键菜单可以关掉。
 
-## Where the numbers come from
+## 怎么看
 
-- **Codex:** `account/rateLimits/read` from the installed, signed-in CLI. Banked resets are counted, never redeemed.
-- **Claude Code:** its official status line. `node src/connect-claude.mjs` connects an unused one after backing up the settings; an existing one is never replaced.
-- **Antigravity:** `agy usage --json`.
-- **When one of them does not answer,** QuotaGlass uses what is already on this computer: Codex session logs, the usage entries Claude Desktop has cached, and snapshots of the optional, separately installed [usage](https://github.com/aqua5230/usage) tool. The detail says how old a number is.
-- **Announcements:** [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/). They are reminders only; suggestions count nothing the account has not confirmed. `QUOTAGLASS_DISABLE_RESET_FEED=1` turns them off.
+每家一个表盘。外圈是 7 天额度，内圈是 5 小时额度，亮着的刻度就是还剩的部分。中间的大数字是最紧的那一个，下面写着多久后重置。剩 10% 以下会变红。
 
-QuotaGlass never sends a prompt to refresh a number. It collects no telemetry and stores its data in the system's local application data folder.
+## 怎么用
 
-## Development
+所有操作都在卡片上：
 
-`npm test` needs Node 20+ and no dependencies. `node tests/scenarios.mjs <folder>` writes every situation as a state file, and `QuotaGlass --state <file>` shows it without touching real data. `QUOTAGLASS_DATA_DIR` keeps test data apart. The workflows build both apps and photograph them on real desktops.
+- **点表盘**，明细在原地展开：每个额度的倒计时、按现在的速度能用多久、今天建议最多再用多少、手里的重置券。
+- **左右拖表盘**换顺序，拖到最左边让它变成最大的一个。
+- **拖下边缘**在整圆和半圆之间切换，也可以点底部的三个小圆点。
+- **拖右下角**改大小，**拖空白处**移动卡片，靠近其他组件或屏幕边缘会对齐。
+- **按 Esc**，拖到一半的操作会退回去。
+- **右键**打开菜单：刷新、大小、玻璃、更新，以及开机后自动打开。
 
-[DESIGN.md](DESIGN.md) explains how it should look and move.
+![半圆排版和一大两小排版](docs/layouts.webp)
 
-### References
+额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
 
-- [Codex app-server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
-- [Claude Code status line](https://code.claude.com/docs/en/statusline)
-- [Antigravity quota command](https://antigravity.google/docs/cli/commands/usage/)
-- [usage CLI JSON contract](https://github.com/aqua5230/usage/blob/main/docs/DEVELOPMENT.md#quota-status-for-other-tools-usage-status) (separate AGPL tool)
-- [usage-planner](https://github.com/ItsOdeLeo/usage-planner), [RunoutBar](https://github.com/RobinVivant/RunoutBar), [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) (prior art; no source transplanted)
+## 彩蛋
 
-MIT for the original QuotaGlass code. Provider logos belong to their owners. The SVG files come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Third-party tools retain their separate licenses.
+有些日子，圆环会自己打扮一下。还有一个每天都能玩：拿住卡片，左右快速晃几下。
+
+![圣诞、春节、万圣节和情人节的圆环](docs/festivals.webp)
+
+## 额度从哪里来
+
+| | 来源 |
+|---|---|
+| **Codex** | 本机已登录的 Codex 命令行。重置券只计数，不会替你使用 |
+| **Claude Code** | 官方状态栏。运行 `node src/connect-claude.mjs` 可以接上，先备份设置，已有的状态栏不会被替换 |
+| **Antigravity** | 本机已登录的 `agy usage --json` |
+| **重置公告** | [codex-resets.com](https://codex-resets.com/)、[claude-reset.com](https://claude-reset.com/)、[antigravity-resets.com](https://antigravity-resets.com/)，都是第三方网站，只用来提醒 |
+
+官方来源暂时没有回应时，用这台电脑上已有的记录：Codex 的会话日志、Claude 桌面版缓存的用量，以及另外安装的 [usage](https://github.com/aqua5230/usage) 工具。明细里会写这个数字是多久以前的，太旧的会变暗。读不到就显示一条横线，不会编一个数字。
+
+## 隐私
+
+- 不发送提示词，不收集使用数据，没有账号，也没有服务器。
+- 自己联网只做两件事：看三个重置公告网站，和到 GitHub 看新版。设置环境变量 `QUOTAGLASS_DISABLE_RESET_FEED=1` 可以关掉公告。Codex 和 Antigravity 的额度由它们自己的命令行向官方查询。
+- 额度记录留在本机：Mac 在 `~/Library/Application Support/QuotaGlass`，Windows 在 `%LOCALAPPDATA%\QuotaGlass`，历史只留半天。
+
+## 占用
+
+| | 安装包 | 内存 | 静止时的 CPU |
+|---|---|---|---|
+| **Mac** | 约 0.2 MB | 约 19 MB | 接近 0% |
+| **Windows** | 约 1.5 MB | 约 4 MB | 0% |
+
+Mac 的数字来自一台 Mac mini，Windows 的来自 GitHub 的 Windows Server 2025。动画播放时会高一些。
+
+## 还没测过
+
+- Intel 芯片的 Mac 没有安装包。
+- macOS 26 以前的系统没有新的玻璃材质，会用普通毛玻璃，这个样子还没有在真机上看过。
+- Windows 版在 GitHub 的 Windows Server 2025 上测过，普通的 Windows 10、11 和多块显示器还没有。
+
+遇到问题欢迎[告诉我](https://github.com/Jay1023CN/QuotaGlass/issues)。
+
+## 自己编译
+
+```bash
+./macos/build.sh                                         # Mac，需要 macOS 26 SDK
+cd windows && cargo build --locked --release --bin QuotaGlass   # Windows
+npm test                                                 # 额度规则的测试，没有依赖
+```
+
+`node tests/scenarios.mjs <文件夹>` 会写出每一种额度情况，用 `QuotaGlass --state <文件>` 打开，不碰真实数据。外观和动效的规则在 [DESIGN.md](DESIGN.md)，每一版改了什么在 [CHANGELOG.md](CHANGELOG.md)。
+
+## 参考与许可
+
+- [Codex app-server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)、[Claude Code 状态栏](https://code.claude.com/docs/en/statusline)、[Antigravity 用量命令](https://antigravity.google/docs/cli/commands/usage/)、[usage 的 JSON 格式](https://github.com/aqua5230/usage/blob/main/docs/DEVELOPMENT.md#quota-status-for-other-tools-usage-status)（独立的 AGPL 工具）
+- 参考过思路、没有使用代码：[usage-planner](https://github.com/ItsOdeLeo/usage-planner)、[RunoutBar](https://github.com/RobinVivant/RunoutBar)、[Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor)
+
+QuotaGlass 的代码用 MIT 许可。这是个人项目，和 OpenAI、Anthropic、Google 没有关系，各家标志归各自所有。标志的 SVG 来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT）。
