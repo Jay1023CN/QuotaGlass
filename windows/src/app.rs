@@ -10,6 +10,8 @@ use crate::sources::{self, claude_connected, claude_settings, connect_claude, da
 use crate::system::{self, wide, Screen};
 use crate::view::{event_line, reasons_to_cheer, shown, summary, Reading};
 use crate::when::{self, local, HOUR, MINUTE};
+use crate::{updater, update_catalog};
+use crate::updater::{Check, Download};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -45,6 +47,9 @@ const REFRESH: usize = 10;
 const SOON: usize = 11;
 const CAPSULE_ENDS: usize = 12;
 const CAPSULE_WAITS: usize = 13;
+const UPDATE_SOON: usize = 14;
+const UPDATE_CHECK: usize = 15;
+const UPDATE_INTERVAL: u32 = 6 * 60 * 60_000;
 
 const EVERY: u32 = 5 * 60_000;
 const CAPSULE_TIME: u32 = 6_500;
@@ -68,6 +73,9 @@ struct Settings {
     show_all: bool,
     /// Seasonal animation is enabled unless the user explicitly disables it.
     disable_festive: bool,
+    disable_update_checks: bool,
+    skipped_update: Option<String>,
+    last_update_check: f64,
 }
 
 struct Note {
@@ -83,7 +91,12 @@ pub struct Options {
     pub date: Option<f64>,
     pub layout: Option<Layout>,
     pub festive_preview: bool,
+    pub updated_from_stage: Option<PathBuf>,
 }
+
+enum UpdateKind { Check(bool), Download(PathBuf) }
+struct UpdateJob { child: Child, kind: UpdateKind }
+
 
 struct App {
     main: HWND,
@@ -106,6 +119,10 @@ struct App {
     capsule: Option<Capsule>,
     waiting: Vec<Note>,
     icon: HICON,
+    update_job: Option<UpdateJob>,
+    available_update: Option<update_catalog::Candidate>,
+    staged_update: Option<PathBuf>,
+    update_error: Option<String>,
 }
 
 thread_local! {
@@ -162,6 +179,8 @@ impl App {
             None if options.demo => Some(demo(now)),
             None => read_json(&state_file()),
         };
+        let staged = if still { None } else { updater::staged_release() };
+        let (available_update, staged_update) = staged.map_or((None,None), |(release,path)| (Some(release),Some(path)));
         Self {
             main,
             settings: if still { sample_settings(options.layout, options.festive_preview) } else { read_json(&settings_file()).unwrap_or_default() },
@@ -180,6 +199,10 @@ impl App {
             capsule: None,
             waiting: Vec::new(),
             icon: null_mut(),
+            update_job: None,
+            available_update,
+            staged_update,
+            update_error: None,
         }
     }
 
@@ -196,6 +219,137 @@ impl App {
 
     fn today(&self) -> f64 {
         self.options.date.unwrap_or_else(when::now)
+    }
+
+    // ---- Software updates (independent from AI quota refresh) ----
+
+    fn check_update(&mut self, manual: bool) {
+        if self.still() { return; }
+        if let Some(job) = &mut self.update_job {
+            if manual {
+                if let UpdateKind::Check(ref mut asked) = job.kind { *asked = true; }
+                self.tell("更新检查或下载正在进行");
+            }
+            return;
+        }
+        if !manual {
+            // Do not make live network calls from demo or test data directories.
+            if self.settings.disable_update_checks || std::env::var_os("QUOTAGLASS_DATA_DIR").is_some() { return; }
+            let now = when::now();
+            let last = self.settings.last_update_check;
+            if last <= now && now-last < 6.0*HOUR { return; }
+        }
+        self.settings.last_update_check = when::now();
+        self.save();
+        match updater::start_check() {
+            Ok(child) => self.update_job = Some(UpdateJob { child, kind: UpdateKind::Check(manual) }),
+            Err(_) => { self.update_error = Some("无法启动更新检查".into()); if manual { self.tell("无法启动更新检查"); } }
+        }
+    }
+
+    fn update_finished(&mut self) {
+        let Some(UpdateJob { mut child, kind }) = self.update_job.take() else { return };
+        let ok = child.wait().is_ok_and(|s|s.success());
+        match kind {
+            UpdateKind::Check(manual) => {
+                let result = updater::read_check().filter(|_|ok).unwrap_or(Check::Error("更新检查异常".into()));
+                match result {
+                    Check::Update(candidate) => {
+                        let tag = candidate.tag.clone();
+                        let same_staged = self.available_update.as_ref() == Some(&candidate);
+                        if !same_staged {
+                            if let Some(stage) = self.staged_update.take() { updater::cleanup(&stage); }
+                        }
+                        self.update_error = None;
+                        if !manual && self.settings.skipped_update.as_deref() == Some(tag.as_str()) {
+                            self.available_update = None;
+                            return;
+                        }
+                        self.available_update = Some(candidate);
+                        if manual || self.settings.skipped_update.as_deref() != Some(tag.as_str()) {
+                            self.tell(&format!("发现新版 {}，右键查看更新日志",tag.trim_start_matches("windows-")));
+                        }
+                    }
+                    Check::Current => {
+                        if let Some(stage) = self.staged_update.take() { updater::cleanup(&stage); }
+                        self.available_update = None; self.update_error = None;
+                        if manual { self.tell("当前已是 Windows 最新稳定版"); }
+                    },
+                    Check::Error(message) => {
+                        self.update_error = Some(message.clone());
+                        if manual {
+                            self.tell(&message);
+                            // Never guess or request a credential. The user can open a fixed official page.
+                        }
+                    }
+                }
+            }
+            UpdateKind::Download(stage) => {
+                match updater::read_download(&stage).filter(|_|ok) {
+                    Some(Download::Verified) => {
+                        self.staged_update = Some(stage);
+                        self.update_error = None;
+                        self.tell("新版下载并校验成功，右键确认安装或稍后");
+                    }
+                    result => {
+                        let message = match result { Some(Download::Error(e)) => e, _ => "下载未完成，当前程序未改动".into() };
+                        updater::cleanup(&stage);
+                        self.update_error = Some(message.clone());
+                        self.tell(&message);
+                    }
+                }
+            }
+        }
+    }
+
+    fn cancel_update(&mut self, notify: bool) {
+        if let Some(UpdateJob { mut child, kind }) = self.update_job.take() {
+            let _=child.kill(); let _=child.wait();
+            match kind {
+                UpdateKind::Check(_) => { let _=updater::read_check(); }
+                UpdateKind::Download(stage) => updater::cleanup(&stage),
+            }
+            if notify { self.tell("已取消，现有程序未改动"); }
+        }
+    }
+
+    fn update_notes(&mut self) {
+        let Some(candidate) = self.available_update.clone() else {
+            self.check_update(true); return;
+        };
+        if self.update_job.is_some() { return; }
+        let title = format!("QuotaGlass {} | 更新日志", candidate.tag.trim_start_matches("windows-"));
+        let prompt = format!("{}\n\n{}",
+            if candidate.notes.is_empty() { "此版本没有发布说明" } else { &candidate.notes },
+            if self.staged_update.is_some() {
+                "安装包已通过 GitHub 摘要、SHA-256 与 x64 校验。尚未提供独立发行人签名；确认后安装并重启，启动失败恢复上一版。选择“否”可稍后更新。"
+            } else {
+                "是否下载此 Windows x64 稳定版？下载完成后仍需你确认安装，选“否”可稍后更新。"
+            });
+        let yes=unsafe { MessageBoxW(self.main,wide(&prompt).as_ptr(),wide(&title).as_ptr(),MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES };
+        if !yes { return; }
+        if let Some(stage)=self.staged_update.as_ref() {
+            match updater::start_install(stage) {
+                Ok(())=> { self.save(); unsafe { PostQuitMessage(0); } }
+                Err(e)=>self.tell(&format!("无法安装：{e}")),
+            }
+        } else {
+            self.settings.skipped_update=None;
+            self.save();
+            match updater::create_download(&candidate) {
+                Ok((child,stage)) => { self.update_job=Some(UpdateJob { child,kind:UpdateKind::Download(stage) }); self.tell("正在下载新版，右键可取消"); }
+                Err(e)=>self.tell(&format!("无法下载：{e}")),
+            }
+        }
+    }
+
+    fn skip_update(&mut self) {
+        if let Some(candidate)=self.available_update.as_ref() {
+            self.settings.skipped_update=Some(candidate.tag.clone());
+            if let Some(stage)=self.staged_update.take() { updater::cleanup(&stage); }
+            self.available_update=None;
+            self.save(); self.tell("已忽略此版本，下个新版仍会提醒");
+        }
     }
 
     // ---- Refresh ----
@@ -296,7 +450,7 @@ impl App {
 
     // ---- Tray icon ----
 
-    fn update_icon(&mut self, action: NOTIFY_ICON_MESSAGE) {
+    fn update_icon(&mut self, action: NOTIFY_ICON_MESSAGE) -> bool {
         unsafe {
             let size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()).max(16) as usize;
             let icon = system::icon(&tray(size, self.lowest(), system::light_taskbar()));
@@ -307,12 +461,13 @@ impl App {
             for (to, from) in data.szTip.iter_mut().zip(summary(&self.readings).encode_utf16().take(127)) {
                 *to = from;
             }
-            Shell_NotifyIconW(action, &data);
+            let added = Shell_NotifyIconW(action, &data) != 0;
             if action == NIM_ADD {
                 data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 Shell_NotifyIconW(NIM_SETVERSION, &data);
             }
             DestroyIcon(std::mem::replace(&mut self.icon, icon));
+            added
         }
     }
 
@@ -511,6 +666,8 @@ impl App {
     fn timer(&mut self, window: HWND, id: usize) {
         match id {
             REFRESH => self.on_clock(),
+            UPDATE_SOON => { unsafe { KillTimer(self.main, UPDATE_SOON) }; self.check_update(false); }
+            UPDATE_CHECK => self.check_update(false),
             SOON => {
                 unsafe { KillTimer(self.main, SOON) };
                 self.refresh(false);
@@ -797,6 +954,12 @@ impl App {
                 }
                 self.redraw();
             }
+            15 => self.check_update(true),
+            16 => self.update_notes(),
+            17 => self.cancel_update(true),
+            18 => self.skip_update(),
+            19 => { self.settings.disable_update_checks = !self.settings.disable_update_checks; self.save(); if !self.settings.disable_update_checks { self.check_update(false); } }
+            20 => system::open_link("https://github.com/Jay1023CN/QuotaGlass/releases"),
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             _ => {}
         }
@@ -824,9 +987,9 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
-    let Some((busy, pinned, in_front, count, layout, show_all, festive)) = with_app(|app| {
+    let Some((busy, pinned, in_front, count, layout, show_all, festive, check_auto, update_busy, available, staged, update_enabled)) = with_app(|app| {
         let count = app.readings.len();
-        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, !app.settings.disable_festive)
+        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, !app.settings.disable_festive, !app.settings.disable_update_checks, app.update_job.is_some(), app.available_update.as_ref().map(|c|c.tag.clone()), app.staged_update.is_some(), !app.still())
     }) else {
         return;
     };
@@ -855,6 +1018,15 @@ fn show_menu(owner: HWND) {
         add(6, "Codex 重置公告", false, true);
         add(7, "Claude 重置公告", false, true);
         add(8, "Antigravity 重置公告", false, true);
+        line();
+        add(15, "检查软件更新", false, update_enabled && !update_busy);
+        if let Some(tag)=available {
+            add(16, &format!("{} {}",if staged { "确认安装" } else { "查看更新日志 / 下载" },tag.trim_start_matches("windows-")),false,update_enabled && !update_busy);
+            add(18, "忽略此版本", false, update_enabled && !update_busy);
+        }
+        if update_busy { add(17, "取消更新任务", false, true); }
+        add(19, "自动检查软件更新", check_auto, update_enabled);
+        add(20, "打开 GitHub 发布页", false, true);
         line();
         add(9, "退出 QuotaGlass", false, true);
 
@@ -970,12 +1142,16 @@ pub fn run(options: Options) {
             system::repair_start_entry(&me);
             repair_claude(&me);
         }
+        if !still { updater::cleanup_finished(); }
         with_app(|app| {
             app.readings = current_readings(app.state.as_ref(), app.settings.show_all);
             app.settings.look.borrow_mut().follow(|p| app.left(p));
-            app.update_icon(NIM_ADD);
+            let tray_ready = app.update_icon(NIM_ADD);
             if app.settings.pinned.is_some() {
                 app.pin(true);
+            }
+            if tray_ready && !app.still() && !main.is_null() {
+                if let Some(stage) = &app.options.updated_from_stage { updater::signal_ready(stage); }
             }
             app.refresh(false);
             if app.still() {
@@ -989,9 +1165,14 @@ pub fn run(options: Options) {
             app.announce();
             // Windows may shift this by half a minute to wake up for several things at once.
             SetCoalescableTimer(main, REFRESH, EVERY, None, 30_000);
+            if !app.still() {
+                SetCoalescableTimer(main, UPDATE_SOON, 15_000, None, 5_000);
+                SetCoalescableTimer(main, UPDATE_CHECK, UPDATE_INTERVAL, None, 60_000);
+            }
         });
         listen();
         with_app(|app| {
+            app.cancel_update(false);
             Shell_NotifyIconW(NIM_DELETE, &app.icon_data());
         });
         APP.set(None);
@@ -1014,14 +1195,18 @@ fn repair_claude(me: &std::path::Path) {
 fn listen() {
     unsafe {
         loop {
-            let child = with_app(|app| app.refresh.as_ref().map(|(c, _)| c.as_raw_handle() as HANDLE)).flatten();
-            let handles = [child.unwrap_or(null_mut())];
-            let count = child.is_some() as u32;
+            let (refresh,update) = with_app(|app| (app.refresh.as_ref().map(|(c,_)|c.as_raw_handle() as HANDLE),app.update_job.as_ref().map(|job|job.child.as_raw_handle() as HANDLE))).unwrap_or((None,None));
+            let mut handles: [HANDLE; 2] = [std::ptr::null_mut(); 2];
+            let mut count = 0u32;
+            for handle in [refresh, update].into_iter().flatten() { handles[count as usize] = handle; count += 1; }
             let moving = with_app(|app| app.is_moving()).unwrap_or(false);
             let wait = if moving { 0 } else { INFINITE };
             let woke = MsgWaitForMultipleObjectsEx(count, handles.as_ptr(), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if count == 1 && woke == WAIT_OBJECT_0 {
-                with_app(|app| app.refreshed());
+            if count > 0 && woke == WAIT_OBJECT_0 {
+                if refresh.is_some() { with_app(|app|app.refreshed()); }
+                else { with_app(|app|app.update_finished()); }
+            } else if count == 2 && woke == WAIT_OBJECT_0 + 1 {
+                with_app(|app|app.update_finished());
             }
             let mut message = MSG::default();
             while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {

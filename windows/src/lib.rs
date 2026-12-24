@@ -18,3 +18,7 @@ pub mod system;
 pub mod text;
 pub mod view;
 pub mod when;
+
+pub mod update_catalog;
+#[cfg(windows)]
+pub mod updater;
