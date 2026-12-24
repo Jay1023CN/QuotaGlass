@@ -82,6 +82,7 @@ pub struct Options {
     /// Pretend it is this moment, to look at a festival.
     pub date: Option<f64>,
     pub layout: Option<Layout>,
+    pub festive_preview: bool,
 }
 
 struct App {
@@ -163,7 +164,7 @@ impl App {
         };
         Self {
             main,
-            settings: if still { sample_settings(options.layout) } else { read_json(&settings_file()).unwrap_or_default() },
+            settings: if still { sample_settings(options.layout, options.festive_preview) } else { read_json(&settings_file()).unwrap_or_default() },
             readings: Vec::new(),
             failure: state.as_ref().and_then(|s: &State| s.failure.clone()),
             state,
@@ -802,10 +803,18 @@ impl App {
     }
 }
 
-fn sample_settings(layout: Option<Layout>) -> Settings {
-    let settings = Settings { opened: true, ..Default::default() };
+fn sample_settings(layout: Option<Layout>, festive: bool) -> Settings {
+    let settings = Settings { opened: true, festive, ..Default::default() };
     settings.look.borrow_mut().choose(layout.unwrap_or_default(), |_| 0.0);
     settings
+}
+
+#[cfg(test)]
+#[test]
+fn existing_settings_default_to_quiet() {
+    let settings: Settings = serde_json::from_str(r#"{"opened":true}"#).unwrap();
+    assert!(!settings.festive);
+    assert!(sample_settings(None, true).festive);
 }
 
 fn settings_file() -> PathBuf {

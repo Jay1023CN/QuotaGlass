@@ -63,9 +63,9 @@ function Drag($x1, $y1, $x2, $y2) { Point $x1 $y1; Press; 1..25 | ForEach-Object
 Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true}'
 $p = Start-Process $Program -PassThru
 Start-Sleep 4; Point 10 100; Picture 'layout ring'
-Drag 290 92 40 92; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 10 100; Picture 'layout hero'; Memory $p 'after dragging'
+Drag 284 82 40 82; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 10 100; Picture 'layout hero'; Memory $p 'after dragging'
 Drag 138 108 300 108; Release; Start-Sleep 1; Point 10 100; Picture 'dragged back'
-Drag 200 233 200 180; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 10 100; Picture 'layout gauge'
+Drag 200 215 200 180; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 10 100; Picture 'layout gauge'
 Point 290 100; Press; Release; Start-Sleep 1; Picture 'clicked'; Point 290 100; Press; Release; Start-Sleep 1
 
 function Key($code) { [Look.User]::keybd_event($code, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Look.User]::keybd_event($code, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
@@ -84,18 +84,18 @@ function Windows($step, $count) {
 }
 $usual = 'codex claude antigravity'
 Expect 'edge pulled up' 'gauge' $usual
-Click 312 181; Expect 'third dot' 'hero' $usual
+Click 306 181; Expect 'third dot' 'hero' $usual
 Click 290 255; Expect 'second dot' 'gauge' $usual
-Click 268 181; Expect 'first dot' 'ring' $usual
-Drag 290 92 40 92; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
-Drag 200 233 200 180; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
+Click 262 181; Expect 'first dot' 'ring' $usual
+Drag 284 82 40 82; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
+Drag 200 215 200 180; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 20 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
 1..4 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
 Click 268 255; Expect 'back to the first dot' 'ring' $usual
 # The same in the panel from the tray, which has the keyboard: Escape first ends the drag, then closes the panel.
 Start-Process $Program; Start-Sleep 3; Windows 'panel opened' 3
-$corner = 432, 472
-Drag 290 92 40 92; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
+$corner = 432, 490
+Drag 284 82 40 82; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
 Expect 'escape in the tray panel' 'ring' $usual; Windows 'after the first escape' 3
 Key 0x1B; Start-Sleep 1; Windows 'after the second escape' 2
 $corner = 300, 60
@@ -129,7 +129,7 @@ foreach ($layout in 'gauge', 'hero') {
     $p = Start-Process $Program -ArgumentList '--demo', '--layout', $layout, '--date', '2027-06-23' -PassThru
     Start-Sleep 3; Picture "popup $layout"; Stop $p
 }
-$p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
+$p = Start-Process $Program -ArgumentList '--demo', '--festive', '--date', '2026-12-25' -PassThru
 Start-Sleep 2; Work $p 'festival, moving' 3; Picture 'festival'; Start-Sleep 5; Work $p 'festival, at rest' 5; Stop $p
 
 # The rings fill up in about a second, then the marks fly.

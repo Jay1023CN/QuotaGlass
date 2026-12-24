@@ -18,6 +18,7 @@ fn main() -> std::process::ExitCode {
         }
         _ => app::run(app::Options {
             demo: arguments.iter().any(|a| a == "--demo"),
+            festive_preview: arguments.iter().any(|a| a == "--festive"),
             state: value("--state").map(Into::into),
             layout: value("--layout").and_then(|l| serde_json::from_value(l.into()).ok()),
             date: value("--date").and_then(|d| when::parse_iso(&if d.contains('T') { d } else { d + "T12:00" })),
