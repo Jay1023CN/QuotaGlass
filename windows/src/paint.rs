@@ -19,6 +19,8 @@ const HEADER: f64 = 30.0;
 const BOTTOM: f64 = 14.0;
 const SIDE: f64 = 24.0;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
+/// What the glass itself is tinted with.
+const DEEP: [f64; 3] = [0.05, 0.09, 0.24];
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
 
@@ -161,15 +163,29 @@ impl Backdrop {
 
     /// The color at a point of the canvas, in points.
     fn sample(&self, x: f64, y: f64) -> [f64; 3] {
-        let x = ((x + self.offset.0 + BLEED) / CELL - 0.5).clamp(0.0, (self.width - 1) as f64);
-        let y = ((y + self.offset.1 + BLEED) / CELL - 0.5).clamp(0.0, (self.height - 1) as f64);
-        let (left, top) = (x as usize, y as usize);
-        let (right, bottom) = ((left + 1).min(self.width - 1), (top + 1).min(self.height - 1));
-        let (fx, fy) = ((x - left as f64) as f32, (y - top as f64) as f32);
-        let at = |x: usize, y: usize| &self.cells[y * self.width + x];
-        let (a, b, c, d) = (at(left, top), at(right, top), at(left, bottom), at(right, bottom));
-        [0, 1, 2].map(|i| ((a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy) as f64)
+        let (left, right, fx) = self.column(x);
+        let (top, bottom, fy) = self.line(y);
+        let across = |row: usize| mix(self.cell(left, row), self.cell(right, row), fx);
+        mix(across(top), across(bottom), fy)
     }
+
+    fn cell(&self, x: usize, y: usize) -> [f64; 3] {
+        self.cells[y * self.width + x].map(f64::from)
+    }
+
+    /// The two cells a point lies between, and how close it is to the second.
+    fn column(&self, x: f64) -> (usize, usize, f64) {
+        between(x + self.offset.0, self.width)
+    }
+
+    fn line(&self, y: f64) -> (usize, usize, f64) {
+        between(y + self.offset.1, self.height)
+    }
+}
+
+fn between(points: f64, count: usize) -> (usize, usize, f64) {
+    let at = ((points + BLEED) / CELL - 0.5).clamp(0.0, (count - 1) as f64);
+    (at as usize, (at as usize + 1).min(count - 1), at.fract())
 }
 
 fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
@@ -329,8 +345,9 @@ impl Outline {
             let normal = if qx > qy { (px.signum(), 0.0) } else { (0.0, py.signum()) };
             return (self.reach - qx.max(qy), normal);
         }
-        let size = (qx.powf(self.power) + qy.powf(self.power)).powf(1.0 / self.power);
-        let (gx, gy) = ((qx / size).powf(self.power - 1.0), (qy / size).powf(self.power - 1.0));
+        let (a, b) = (qx.powf(self.power), qy.powf(self.power));
+        let size = (a + b).powf(1.0 / self.power);
+        let (gx, gy) = (a / qx * size / (a + b), b / qy * size / (a + b));
         let slope = gx.hypot(gy);
         ((self.reach - size) / slope, (gx / slope * px.signum(), gy / slope * py.signum()))
     }
@@ -341,43 +358,72 @@ impl Outline {
 /// Rows further than `radius` from the top and bottom do not depend on the height.
 fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), radius: f64, scale: f64, backdrop: Option<&Backdrop>) {
     const RIM: f64 = 16.0;
-    const DEEP: [f64; 3] = [0.05, 0.09, 0.24];
-    let half_h = height / 2.0;
     let outline = Outline::new((width, height), radius);
-    for y in rows {
-        for x in 0..canvas.width {
-            let (cx, cy) = ((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale);
-            let py = cy - MARGIN - half_h;
-            let (inside, normal) = outline.at(cx - MARGIN, cy - MARGIN);
-            let cover = (inside * scale + 0.5).clamp(0.0, 1.0);
-            if cover < 1.0 {
-                // Shadow, a little stronger below the glass.
-                let away = ((-inside).max(0.0) / MARGIN).min(1.0);
-                let near = |edge: f64| (1.0 - edge / radius).clamp(0.0, 1.0);
-                let below = 0.6 + 0.4 * (near(half_h - py) - near(half_h + py));
-                canvas.blend(x, y, [0.0; 3], 0.22 * below * (1.0 - away).powi(2) * (1.0 - cover));
-                if cover == 0.0 {
-                    continue;
+    let turned = |inside: f64| (1.0 - inside / RIM).clamp(0.0, 1.0);
+    // Glass bends what lies behind it near its rim.
+    let bend = |inside: f64| 30.0 * turned(inside).powi(2);
+
+    // Red, green, blue and opacity of one pixel, given the color that comes through there.
+    let finish = |inside: f64, (nx, ny): (f64, f64), y: f64, behind: [f64; 3]| {
+        let mut pixel = [0.0; 4];
+        let mut lay = |[r, g, b]: [f64; 3], alpha: f64| {
+            pixel.iter_mut().zip([r, g, b, 1.0]).for_each(|(p, c)| *p = *p * (1.0 - alpha) + c * alpha);
+        };
+        let cover = (inside * scale + 0.5).clamp(0.0, 1.0);
+        if cover < 1.0 {
+            // Shadow, a little stronger below the glass.
+            let away = ((-inside).max(0.0) / MARGIN).min(1.0);
+            let near = |edge: f64| (1.0 - edge / radius).clamp(0.0, 1.0);
+            let below = 0.6 + 0.4 * (near(height - y) - near(y));
+            lay([0.0; 3], 0.22 * below * (1.0 - away).powi(2) * (1.0 - cover));
+        }
+        if cover > 0.0 {
+            lay(mix(behind, DEEP, if backdrop.is_some() { 0.24 } else { 1.0 }), if backdrop.is_some() { cover } else { 0.62 * cover });
+            // Light from the upper left, answered at the lower right.
+            let facing = nx * -0.55 + ny * -0.84;
+            let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
+            lay(WHITE, 0.14 * turned(inside).powi(4) * shine * cover);
+            lay(WHITE, 0.62 * (1.0 - (inside - 0.6).abs()).max(0.0) * shine * cover);
+        }
+        pixel
+    };
+    let bytes = |[r, g, b, a]: [f64; 4]| [b, g, r, a].map(|v| (v * 255.0 + 0.5) as u8);
+
+    // Between the corners a row differs only in what comes through, so most of its work is done once.
+    let straight = |x: usize| (outline.reach..=width - outline.reach).contains(&((x as f64 + 0.5) / scale - MARGIN));
+    let columns: Vec<_> = (0..canvas.width).map(|x| backdrop.map_or((0, 0, 0.0), |b| b.column((x as f64 + 0.5) / scale))).collect();
+    for row in rows {
+        let y = (row as f64 + 0.5) / scale - MARGIN;
+        let (inside, normal) = outline.at(width / 2.0, y);
+        let dark = finish(inside, normal, y, [0.0; 3]);
+        let bright = finish(inside, normal, y, [1.0; 3]);
+        let gain: [f64; 4] = std::array::from_fn(|i| bright[i] - dark[i]);
+        let behind: Vec<[f64; 3]> = backdrop.map_or(Vec::new(), |b| {
+            let (top, bottom, share) = b.line(y + MARGIN - normal.1 * bend(inside));
+            (0..b.width).map(|x| mix(b.cell(x, top), b.cell(x, bottom), share)).collect()
+        });
+        let line = &mut canvas.pixels[row * canvas.width..][..canvas.width];
+        for (column, pixel) in line.iter_mut().enumerate() {
+            if straight(column) {
+                *pixel = if behind.is_empty() {
+                    bytes(dark)
+                } else {
+                    let (left, right, share) = columns[column];
+                    let [r, g, b] = mix(behind[left], behind[right], share);
+                    bytes([dark[0] + gain[0] * r, dark[1] + gain[1] * g, dark[2] + gain[2] * b, dark[3]])
+                };
+                continue;
+            }
+            let x = (column as f64 + 0.5) / scale - MARGIN;
+            let (inside, normal) = outline.at(x, y);
+            let behind = match backdrop {
+                Some(b) if inside > -1.0 => {
+                    let bend = bend(inside);
+                    b.sample(x + MARGIN - normal.0 * bend, y + MARGIN - normal.1 * bend)
                 }
-            }
-            // Outward normal, needed only near the rim.
-            let t = (1.0 - inside / RIM).clamp(0.0, 1.0);
-            let (nx, ny) = if t == 0.0 { (0.0, 0.0) } else { normal };
-            match backdrop {
-                Some(b) => {
-                    let bend = 30.0 * t * t;
-                    canvas.blend(x, y, mix(b.sample(cx - nx * bend, cy - ny * bend), DEEP, 0.24), cover);
-                }
-                None => canvas.blend(x, y, DEEP, 0.62 * cover),
-            }
-            if t > 0.0 {
-                // Light from the upper left, answered at the lower right.
-                let facing = nx * -0.55 + ny * -0.84;
-                let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
-                canvas.blend(x, y, WHITE, 0.14 * t.powi(4) * shine * cover);
-                let edge = 1.0 - ((inside - 0.6).abs() / 1.0).min(1.0);
-                canvas.blend(x, y, WHITE, 0.62 * edge * shine * cover);
-            }
+                _ => [0.0; 3],
+            };
+            *pixel = bytes(finish(inside, normal, y, behind));
         }
     }
 }
@@ -734,7 +780,7 @@ impl Scene<'_> {
         }
         if self.handle > 0.0 {
             let y = self.handle_at();
-            parts.push((area(middle - 46.0, y - 3.0, middle + 46.0, y + 3.0), Part::Handle(self.handle)));
+            parts.push((area(middle - 46.0, y - 2.5, middle + 46.0, y + 2.5), Part::Handle(self.handle)));
         }
         parts
     }
@@ -744,7 +790,7 @@ impl Scene<'_> {
     }
 
     fn handle_at(&self) -> f64 {
-        if self.grows_up { 5.0 } else { self.size.1 - 5.0 }
+        if self.grows_up { 2.5 } else { self.size.1 - 2.5 }
     }
 
     /// Bring `picture` up to date, drawing only what changed since last time. Returns the area touched.
@@ -865,7 +911,7 @@ impl Scene<'_> {
             }
             Part::Handle(alpha) => {
                 let (x, y, half) = (self.size.0 / 2.0, self.handle_at(), 30.0 + 10.0 * alpha);
-                piece.stroke(at(x - half, y), at(x + half, y), 4.0 * scale, WHITE, 0.75 * alpha);
+                piece.stroke(at(x - half, y), at(x + half, y), 3.0 * scale, WHITE, 0.75 * alpha);
             }
             Part::Detail { reading, updated, alpha, bottom } => self.detail(&mut pen, piece, corner, reading, updated, *alpha, *bottom),
             Part::Failure(message) => {
