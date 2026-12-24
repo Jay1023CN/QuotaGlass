@@ -345,3 +345,25 @@ foreach ($day in '2027-02-06', '2027-09-15', '2027-10-31', '2027-06-01') {
 # The rings fill up in about a second, then the marks fly.
 $p = Start-Process $Program -ArgumentList '--state', (Scenario '每周到点重置') -PassThru
 Start-Sleep -Milliseconds 1200; Work $p 'confetti' 0.8; Picture 'confetti'; Start-Sleep 1; Picture 'capsule'; Start-Sleep 9; Picture 'after confetti'; Stop $p
+
+# ---- The pictures in the README: an ordinary day, three providers with made-up readings ----
+
+$env:QUOTAGLASS_DATA_DIR = Join-Path $env:TEMP ('quotaglass-' + [guid]::NewGuid())
+$agy = Join-Path $env:TEMP 'agy.cmd'; $env:QUOTAGLASS_AGY = $agy
+$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+Set-Content $agy ('@echo {"groups":[{"name":"Gemini","buckets":[{"window":"5h","remainingFraction":0.82,"resetTime":' + ($now + 15900) + '},{"window":"weekly","remainingFraction":0.91,"resetTime":' + ($now + 500000) + '}]}]}')
+[void]($reply | & $Program --claude-status)
+[void][Display]::Set(1920, 1080); Start-Sleep 3
+Settings '{"opened":true,"zoom":1.5,"place":{"screen":"","x":567,"y":200,"fromRight":false,"growsUp":false}}'
+$p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
+Start-Sleep 12
+function Portrait($name) {
+    [void][Look.User]::SetCursorPos(100, 900); Start-Sleep 2
+    $c = Card 1.5; $w = $c.Right - $c.Left + 160; $h = $c.Bottom - $c.Top + 160
+    $image = New-Object System.Drawing.Bitmap $w, $h
+    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($c.Left - 80, $c.Top - 80, 0, 0, $image.Size)
+    $image.Save((Join-Path $Out "readme $name.png"))
+}
+Portrait 'card'
+$c = Card 1.5; $corner = $c.Left, $c.Top; Click 393 123; Portrait 'detail'
+Stop $p; [void][Display]::Set($start.Width, $start.Height)
