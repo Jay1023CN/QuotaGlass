@@ -401,7 +401,8 @@ impl Panel {
         let held = self.grab.as_ref().filter(|g| g.is_drag).map(|g| (g.provider.clone(), g.trail.last(), g.offset));
         if let Some((provider, at, offset)) = &held {
             let (x, y) = self.on_glass(*at, content);
-            content.look.borrow_mut().drag(provider, (x + offset.0, y + offset.1), &content.shown());
+            let shown = content.shown();
+            content.look.borrow_mut().drag(provider, (x + offset.0, y + offset.1), &shown);
         }
         let layout = content.layout();
         let pull = self.pull.as_ref().and_then(|p| p.to);
