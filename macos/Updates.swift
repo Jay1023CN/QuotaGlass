@@ -30,10 +30,8 @@ final class Updates {
         let assets: [Asset]
         let draft: Bool
         let prerelease: Bool
-        var version: String {
-            let tag = tag_name.hasPrefix("macos-") ? String(tag_name.dropFirst(6)) : tag_name
-            return tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-        }
+        /// Both systems share one release, tagged v1.2.3.
+        var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : "" }
     }
 
     private struct Problem: LocalizedError {
