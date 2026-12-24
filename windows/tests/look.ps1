@@ -105,7 +105,7 @@ function Wallpaper($file) { [void][Look.User]::SystemParametersInfoW(20, 0, $fil
 
 # As it comes: large enough to read, in the upper right corner, and there after "Show desktop".
 Wallpaper $bright
-Settings '{"opened":true}'
+Settings '{"opened":true,"showAll":true}'
 $p = Start-Process $Program -PassThru
 Start-Sleep 4
 $c = Card 1.25; Same 'card in the upper right corner' "$($work.Right - $c.Right) $($c.Top - $work.Top) $($c.Right - $c.Left)" '16 16 430'
@@ -121,6 +121,7 @@ $other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' 
 Stop $p
 
 # Everything from here is in points from the card's corner, at the standard size.
+$corner = 300, 60
 Settings '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true,"zoom":1}'
 $p = Start-Process $Program -PassThru
 Start-Sleep 4; Point 114 -20; Picture 'layout ring'

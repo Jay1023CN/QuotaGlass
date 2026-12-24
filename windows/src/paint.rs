@@ -26,7 +26,7 @@ const DEEP: [f64; 3] = [0.05, 0.08, 0.17];
 /// Bright places behind it are dimmed with this.
 const SHADE: [f32; 3] = [0.07, 0.08, 0.12];
 /// How much of it goes over what shines through: from clear to solid.
-pub const TINTS: [f64; 3] = [0.22, 0.38, 0.58];
+pub const TINTS: [f64; 3] = [0.34, 0.5, 0.66];
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
 
@@ -170,7 +170,7 @@ impl Backdrop {
                 let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
                 // White text must stay easy to read on a white desktop, so bright places are dimmed most.
                 let dim = 0.55 * grey;
-                [0, 1, 2].map(|i| (grey + (c[i] - grey) * 1.35).clamp(0.0, 1.0) * (1.0 - dim) + SHADE[i] * dim)
+                [0, 1, 2].map(|i| (grey + (c[i] - grey) * 1.5).clamp(0.0, 1.0) * (1.0 - dim) + SHADE[i] * dim)
             })
             .collect();
         Self { width, height, cells, offset: (0.0, 0.0), zoom: 1.0, tint: TINTS[1] }
