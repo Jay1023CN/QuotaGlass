@@ -1,9 +1,19 @@
 // Plays the pointer for macos/tests/look.sh: mouse <click|alt-click|right|drag|hold|scroll> x y [x2 y2]. `hold` ends without letting go.
+// `mouse screen 0 0` gives the screen its smallest usable size and `mouse screen 1 0` its largest.
 import AppKit
 
 let arguments = CommandLine.arguments
 let numbers = arguments.dropFirst(2).compactMap(Double.init)
 let from = CGPoint(x: numbers[0], y: numbers[1])
+
+if arguments[1] == "screen" {
+    let modes = (CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as? [CGDisplayMode] ?? [])
+        .filter { $0.width >= 1024 && $0.isUsableForDesktopGUI() }.sorted { $0.width * $0.height < $1.width * $1.height }
+    print(modes.map { "\($0.width)x\($0.height)" })
+    if let mode = numbers[0] == 0 ? modes.first : modes.last { CGDisplaySetDisplayMode(CGMainDisplayID(), mode, nil) }
+    sleep(2)
+    exit(0)
+}
 
 func post(_ type: CGEventType, _ point: CGPoint, _ flags: CGEventFlags = []) {
     let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!

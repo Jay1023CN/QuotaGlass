@@ -8,7 +8,7 @@ node tests/scenarios.mjs "$out/states" >/dev/null
 swiftc -O macos/tests/mouse.swift -o "$out/mouse"
 left=120 top=130
 height=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).frame.size.height')
-place() { defaults write com.quotaglass.desktop cardLeft -float $left; defaults write com.quotaglass.desktop cardTop -float $((height - top)); }
+place() { defaults write com.quotaglass.desktop cardX -float $left; defaults write com.quotaglass.desktop cardY -float $top; }
 wallpaper() { osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(\$.NSURL.fileURLWithPath('$1'), \$.NSScreen.mainScreen, \$(), null)" >/dev/null; sleep 2; }
 start() { place; "$app" --state "$out/states/$1.json" "${@:2}" & pid=$!; sleep 2.5; }
 stop() { kill $pid; wait $pid 2>/dev/null; }
@@ -57,6 +57,11 @@ done
 start 平时; at right 180 170; sleep 1.5; screencapture -x "$out/menu.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
 mouse click $((left + 262)) $((height - dock - 175)); sleep 1; screencapture -x "$out/low-closed.png"; stop
+# The card has to stay in sight when the screen changes its size, near whichever edges it was.
+for spot in "120 130" "-700 -330"; do
+  read -r left top <<< "$spot"; start 平时; mouse screen 0 0; sleep 3; screencapture -x "$out/screen${left}-small.png"
+  mouse screen 1 0; sleep 3; screencapture -x "$out/screen${left}-back.png"; stop
+done
 else
 for name in "$out"/states/*.json; do
   name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 684 420; stop

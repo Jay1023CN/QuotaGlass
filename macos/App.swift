@@ -161,6 +161,10 @@ private func * (size: NSSize, factor: Double) -> NSSize {
     NSSize(width: size.width * factor, height: size.height * factor)
 }
 
+private extension NSScreen {
+    var number: Int { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int ?? 0 }
+}
+
 /// Holds its content from the top left corner.
 private final class PaneView: NSView {
     override var isFlipped: Bool { true }
@@ -338,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var outsideClicks: Any?
     private var floating = false
     private var lastEvent = 0.0
+    private var screens = NSScreen.screens.map(\.frame)
     private var openingURL: URL?
     private var glassStyle: GlassStyle {
         defaults.string(forKey: "glassStyle").flatMap(GlassStyle.init) ?? .regular
@@ -367,6 +372,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             : defaults.double(forKey: "lastEvent")
         modelChanged()
         if model.onDesktop { showDesktop() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil
+        )
         model.start()
         if !model.demo {
             updates.onFound = { [weak self] version in self?.icon.say("新版 \(version) 可以更新，右键图标", about: "") }
@@ -490,23 +498,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
-        let size = panel.visibleFrame.size
-        let saved = defaults.object(forKey: "cardLeft").map { _ in
-            NSPoint(x: defaults.double(forKey: "cardLeft"), y: defaults.double(forKey: "cardTop"))
-        }
-        let point = saved.flatMap { point in
-            NSScreen.screens.contains { $0.frame.insetBy(dx: -1, dy: -1).contains(point) } ? point : nil
-        } ?? Widgets.freePlace(for: size)
-        panel.place(at: point)
-        panel.view.onCarried = { [weak self, weak panel] in
-            guard let self, let panel else { return }
-            let corner = GlassPanel.corner(of: panel)
-            self.defaults.set(corner.x, forKey: "cardLeft")
-            self.defaults.set(corner.y, forKey: "cardTop")
-        }
+        panel.view.onCarried = { [weak self] in self?.rememberDesktop() }
         desktop = panel
+        placeDesktop()
         applyLevel()
         panel.orderFrontRegardless()
+    }
+
+    /// The card keeps its distance to the nearest edges, so it is still in sight when the screen changes its size.
+    /// Positive distances are from the left and the top, negative ones from the right and the bottom.
+    private func rememberDesktop() {
+        guard let desktop, let screen = desktop.screen else { return }
+        let corner = GlassPanel.corner(of: desktop), frame = screen.frame
+        let left = max(0, corner.x - frame.minX), down = max(0, frame.maxY - corner.y)
+        let isLeft = left + desktop.visibleFrame.width / 2 < frame.width / 2
+        defaults.set(isLeft ? left : left - frame.width, forKey: "cardX")
+        defaults.set(down < frame.height / 2 ? down : down - frame.height, forKey: "cardY")
+        defaults.set(screen.number, forKey: "cardScreen")
+    }
+
+    private func placeDesktop() {
+        guard let desktop, !desktop.view.isPulling else { return }
+        let size = desktop.visibleFrame.size
+        guard let x = defaults.object(forKey: "cardX") as? Double, let y = defaults.object(forKey: "cardY") as? Double,
+              let screen = NSScreen.screens.first(where: { $0.number == defaults.integer(forKey: "cardScreen") }) ?? NSScreen.screens.first
+        else { return desktop.place(at: Widgets.freePlace(for: size)) }
+        let frame = screen.frame, room = screen.visibleFrame
+        let left = x < 0 ? frame.maxX + x : frame.minX + x, top = y < 0 ? frame.minY - y : frame.maxY - y
+        desktop.place(at: NSPoint(
+            x: max(room.minX, min(left, room.maxX - size.width)), y: min(room.maxY, max(top, room.minY + size.height))
+        ))
+    }
+
+    /// Also comes when only the Dock moves, which is no reason to move the card.
+    @objc private func screensChanged() {
+        let frames = NSScreen.screens.map(\.frame)
+        guard frames != screens, !frames.isEmpty else { return }
+        screens = frames
+        placeDesktop()
+        // The system rearranges windows of its own accord a moment later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.placeDesktop() }
     }
 
     private func applyLevel() {
