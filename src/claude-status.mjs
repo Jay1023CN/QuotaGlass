@@ -1,0 +1,2 @@
+import {parseClaude,atomicJSON,dataDir} from './adapters.mjs';import path from 'node:path';
+let input='';for await(const chunk of process.stdin){input+=chunk;if(input.length>1024*1024)process.exit(1);}try{const obj=JSON.parse(input),now=Date.now(),windows=parseClaude(obj,now);if(windows.length)atomicJSON(path.join(dataDir(),'claude-status.json'),{observedAt:now,windows});console.log(windows.map(w=>`${w.label} ${Math.round(w.remaining)}% left`).join(' · ')||'Quota unavailable');}catch{console.log('Quota unavailable');}

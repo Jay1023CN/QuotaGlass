@@ -1,0 +1,2 @@
+# QuotaGlass
+A quiet desktop quota glance for people working with Codex, Claude Code and Antigravity. Display remaining allowance, estimated depletion and the next reset. For a weekly-only plan show one ring; for real independent short and weekly limits show two. Never guess a missing quota. No token counts, costs, or model spend charts. Replan at natural or confirmed public reset boundaries; a public announcement is not a confirmed account refresh. No automatic credit redemption or model turns.
