@@ -302,7 +302,7 @@ struct Reading: Identifiable {
             if !live.isEmpty { lines.append(.note("上次读到的数据，还没更新", "")) }
         } else {
             if let runningOut, runningOut.remaining > 0 {
-                lines.append(.note("预计用完", clock(runningOut.runsOutAt!, now: now)))
+                lines.append(.note("预计用完", countdown(runningOut.runsOutAt!, now: now)))
             }
             if let budget = budgetWindow?.plan?.budgetToday {
                 // For a day after a reset or a new credit, the plan also says where it came from.
@@ -313,19 +313,19 @@ struct Reading: Identifiable {
             }
         }
         if let scheduledReset = provider.scheduledReset, scheduledReset > now {
-            lines.append(.note("公告预计重置", clock(scheduledReset, now: now)))
+            lines.append(.note("公告预计重置", countdown(scheduledReset, now: now)))
         }
         if let bank = provider.bankPlan {
-            let expiry = bank.expiresAt.map { clock($0, now: now) + " 到期" } ?? "到期时间未知"
+            let expiry = bank.expiresAt.map { $0 > now ? countdown($0, now: now) + "到期" : "已到期" } ?? "到期时间未知"
             lines.append(.note("重置券 \(bank.count) 张", expiry))
             if bank.advice == "wait-for-natural-reset" {
                 lines.append(.note("重置券先留着", "等到点重置"))
             } else if let planned = bank.plannedAt {
-                lines.append(.note("建议使用时间", clock(planned, now: now) + " 前"))
+                lines.append(.note("建议核查", planned > now ? String(countdown(planned, now: now).dropLast()) + "内" : "现在"))
             }
         }
         if let expiry = provider.publicCard?.expiresAt, expiry > now {
-            lines.append(.note("官方重置券", clock(expiry, now: now) + " 到期"))
+            lines.append(.note("官方重置券", countdown(expiry, now: now) + "到期"))
         }
         // Lines above already say these.
         if let event, !["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"].contains(event.kind) {

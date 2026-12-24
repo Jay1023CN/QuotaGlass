@@ -7,6 +7,7 @@ enum WidgetSize: String, Codable, CaseIterable {
 struct WidgetPage: Codable {
     var provider: String? = nil
     var layout: Arrangement = .rings
+    var featured: String? = nil
 
     private static var file: URL? { Snapshot.directory?.appendingPathComponent("widget-view.json") }
 
@@ -27,8 +28,8 @@ struct WidgetPage: Codable {
         case "overview": page.provider = nil
         case "layout":
             guard path.count == 3, let layout = Arrangement(rawValue: path[2]) else { return false }
+            if layout == .spotlight, let provider = page.provider { page.featured = provider }
             page.layout = layout
-            page.provider = nil
         default: return false
         }
         pages[size] = page

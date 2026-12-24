@@ -64,9 +64,14 @@ private struct QuotaWidgetView: View {
     private var page: WidgetPage { entry.pages[size] ?? WidgetPage() }
     private var now: Double { entry.date.timeIntervalSince1970 * 1000 }
     private var readings: [Reading] {
-        (entry.snapshot?.providers ?? placeholderProviders).map { provider in
+        var readings = (entry.snapshot?.providers ?? placeholderProviders).map { provider in
             Reading(provider, event: entry.snapshot?.events?.last { $0.provider == provider.id }, now: now)
         }
+        if page.layout == .spotlight, let index = readings.firstIndex(where: { $0.id == page.featured }) {
+            let featured = readings.remove(at: index)
+            readings.insert(featured, at: 0)
+        }
+        return readings
     }
     private var look: Festival {
         Festival.on(entry.date, allFull: readings.allSatisfy { $0.isConnected && $0.dial.tightest.remaining == 100 }) ?? .none
@@ -91,17 +96,17 @@ private struct QuotaWidgetView: View {
                 }
             } else {
                 dials
-                if size != .small { layoutDots }
+                if size != .small, expanded == nil || size == .large { layoutDots }
             }
             if let expanded { details(expanded) }
         }
         .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .containerBackground(.black.opacity(0.14), for: .widget)
     }
 
     private var dials: some View {
-        let height: CGFloat = size == .large ? (expanded == nil ? 105 : 95) : expanded == nil ? 76 : size == .small ? 39 : 52
+        let height: CGFloat = size == .large ? 105 : size == .small ? 39 : 74
         return HStack(alignment: .top, spacing: 3) {
             ForEach(readings) { reading in
                 let main = reading.id == readings.first?.id
@@ -110,9 +115,10 @@ private struct QuotaWidgetView: View {
                     VStack(spacing: 3) {
                         artwork(reading.dial, width: width, gauge: page.layout == .gauges)
                             .frame(height: height)
-                        if expanded == nil { DialLegend(dial: reading.dial) }
+                        if expanded == nil || size == .large { DialLegend(dial: reading.dial) }
                     }
                     .frame(maxWidth: .infinity)
+                    .opacity(expanded == nil || expanded?.id == reading.id ? 1 : 0.86)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("\(reading.name) 额度明细")
@@ -135,18 +141,54 @@ private struct QuotaWidgetView: View {
     }
 
     private func details(_ reading: Reading) -> some View {
-        VStack(alignment: .leading, spacing: size == .large ? 6 : 3) {
+        VStack(alignment: .leading, spacing: size == .large ? 6 : 2) {
             Divider().overlay(.white.opacity(0.18))
-            HStack(spacing: 5) {
-                Text(reading.name).fontWeight(.semibold).lineLimit(1)
-                Spacer(minLength: 0)
-                Link(destination: URL(string: "quotaglass://refresh")!) {
-                    Image(systemName: "arrow.clockwise").frame(width: 24)
+            ZStack {
+                HStack(spacing: 4) {
+                    Text(reading.name).fontWeight(.semibold).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if size != .small {
+                        Text(updatedText(entry.snapshot, now: now)).font(.system(size: 9)).foregroundStyle(.white.opacity(0.8))
+                    }
+                    Link(destination: URL(string: "quotaglass://refresh")!) {
+                        Image(systemName: "arrow.clockwise").frame(width: 20, height: 16)
+                    }
+                    .accessibilityLabel("刷新额度")
                 }
-                .accessibilityLabel("刷新额度")
+                if size == .medium { layoutDots }
             }
+            if size == .small {
+                windows(for: reading)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    windows(for: reading).frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: size == .large ? 5 : 2) {
+                        let notes = size == .large ? reading.notes : Array(reading.notes.prefix(2))
+                        ForEach(Array(notes.enumerated()), id: \.offset) { _, row in
+                            if case .note(let label, let value) = row {
+                                HStack(spacing: 4) {
+                                    Text(label == "今天建议最多再用" ? "今日建议" : label)
+                                        .foregroundStyle(.white.opacity(0.84))
+                                    Spacer(minLength: 1)
+                                    Text(value).fontWeight(.medium)
+                                }
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.9)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .font(.system(size: size == .large ? 13 : 11))
+        .monospacedDigit()
+    }
+
+    private func windows(for reading: Reading) -> some View {
+        VStack(alignment: .leading, spacing: size == .large ? 5 : 2) {
             ForEach(reading.dial.hands, id: \.id) { hand in
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text(hand.title)
                     if hand.remaining != nil { Text(hand.value).fontWeight(.semibold) }
                     Spacer(minLength: 1)
@@ -155,21 +197,7 @@ private struct QuotaWidgetView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.92)
             }
-            if size == .large {
-                ForEach(Array(reading.notes.enumerated()), id: \.offset) { _, row in
-                    if case .note(let label, let value) = row {
-                        HStack {
-                            Text(label).foregroundStyle(.white.opacity(0.84))
-                            Spacer(minLength: 2)
-                            Text(value).fontWeight(.medium)
-                        }
-                        .lineLimit(1)
-                    }
-                }
-            }
         }
-        .font(.system(size: size == .small ? 11 : 13))
-        .monospacedDigit()
     }
 
     @ViewBuilder private func artwork(_ dial: Dial, width: CGFloat, gauge: Bool = false) -> some View {
