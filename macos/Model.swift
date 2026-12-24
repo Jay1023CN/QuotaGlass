@@ -1,22 +1,37 @@
-import Combine
 import Foundation
 
-final class Model: ObservableObject {
-    @Published var snapshot: Snapshot?
-    @Published var refreshing = false
-    @Published var failure: String?
-    @Published var onDesktop = UserDefaults.standard.bool(forKey: "onDesktop") {
+final class Model {
+    var onChange: (() -> Void)?
+
+    private(set) var snapshot: Snapshot?
+    private(set) var refreshing = false
+    private(set) var failure: String?
+    var onDesktop = UserDefaults.standard.bool(forKey: "onDesktop") {
         didSet { UserDefaults.standard.set(onDesktop, forKey: "onDesktop") }
     }
 
     let demo: Bool
+    /// A fixed state file to look at, never refreshed.
+    let still: Bool
+    /// Stands in for today when looking at festivals.
+    let pretendDate: Date?
     private let source: URL
     private var task: Process?
     private var timer: Timer?
 
-    init(demo: Bool) {
-        self.demo = demo
-        source = FileManager.default.homeDirectoryForCurrentUser
+    /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>.
+    init(arguments: [String]) {
+        func value(_ name: String) -> String? {
+            arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+        }
+        let file = value("--state")
+        still = file != nil
+        demo = still || arguments.contains("--demo")
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        pretendDate = value("--date").flatMap(format.date).map { $0.addingTimeInterval(12 * 3600) }
+        source = file.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QuotaGlass")
             .appendingPathComponent(demo ? "demo.json" : "state.json")
         load()
@@ -34,6 +49,7 @@ final class Model: ObservableObject {
     }
 
     func start() {
+        if still { return }
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refresh() }
     }
@@ -44,9 +60,10 @@ final class Model: ObservableObject {
     }
 
     func refresh() {
-        guard !refreshing else { return }
+        guard !refreshing, !still else { return }
         guard let node = nodePath() else {
             failure = "没有找到 Node.js，请安装 20 以上版本"
+            onChange?()
             return
         }
         let resources = Bundle.main.resourceURL!
@@ -66,6 +83,7 @@ final class Model: ObservableObject {
         refreshing = true
         failure = nil
         task = process
+        onChange?()
         do { try process.run() } catch { finish(succeeded: false) }
     }
 
@@ -73,6 +91,7 @@ final class Model: ObservableObject {
         refreshing = false
         task = nil
         if succeeded { load() } else { failure = "更新失败，右键面板可以重新刷新" }
+        onChange?()
     }
 
     private func load() {

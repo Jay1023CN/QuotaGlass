@@ -45,6 +45,22 @@ test('an announcement alone is not a reset and is reported once', () => {
   assert.equal(detectEvents({ providers: [p], announcements, ...seen, now: now + HOUR }).events.length, 1);
 });
 
+test('running low, running out and an expiring credit are each said once', () => {
+  const at = remaining => provider('codex', [w('7d', 10080, remaining, 50)], { bankPlan: { expiresAt: now + 6 * HOUR }, banked: { availableCount: 1 } });
+  const first = detectEvents({ providers: [at(9)], announcements: {}, ...start(provider('codex', [w('7d', 10080, 20, 50)])), now });
+  assert.deepEqual(first.events.map(e => e.kind), ['low', 'card-expiring']);
+  assert.deepEqual(detectEvents({ providers: [at(0)], announcements: {}, ...first, now }).events.map(e => e.kind), ['low', 'card-expiring', 'empty']);
+});
+
+test('a planned reset that is withdrawn or never lands is reported, an unreadable feed is not', () => {
+  const p = provider('codex', [w('7d', 10080, 20, 50)]);
+  const planned = at => detectEvents({ providers: [p], announcements: {}, scheduled: { at }, ...start(p), now: now - HOUR });
+  const after = (at, scheduled) => detectEvents({ providers: [p], announcements: {}, scheduled, ...planned(at), now }).events.map(e => e.kind);
+  assert.deepEqual(after(now + HOUR, null), ['scheduled', 'schedule-cancelled']);
+  assert.deepEqual(after(now + HOUR, undefined), ['scheduled']);
+  assert.deepEqual(after(now - 0.6 * HOUR, null), ['scheduled', 'schedule-missed']);
+});
+
 test('feed keeps the latest reset and an unexpired card, and drops partial ones', () => {
   const event = (id, date, extra) => ({ id, date, kind: 'reset', url: 'https://x.com/a/status/' + id, ...extra });
   const out = parseAnnouncements({ providers: { claude: { events: [

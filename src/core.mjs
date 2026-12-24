@@ -33,6 +33,12 @@ export function normalizedResetSignal(body,now=Date.now()){
  return {scheduled,latest,watch:!!d.active_watch,checkedAt:now};
 }
 export function duration(ms){if(!finite(ms)||ms<0)return '—';const m=Math.max(0,Math.round(ms/60000));if(m<60)return `${m}m`;const h=Math.floor(m/60);return h<24?`${h}h ${m%60}m`:`${Math.floor(h/24)}d ${h%24}h`;}
+// Nobody redeems a credit asleep, and little is used overnight: wait for morning, or go the evening before if that is too late.
+function wakingTime(t,latest,now){
+ const d=new Date(t);if(d.getHours()>=8)return t;
+ const morning=new Date(t).setHours(8,0,0,0);if(morning<=latest)return morning;
+ return Math.max(now,new Date(t).setHours(-1,0,0,0));
+}
 // A reset credit is not quota until the user redeems it and the account confirms a new window.
 export function bankedPlan(weekly,banked,history,now=Date.now(),publicDeadline=null){
  if(!weekly||!banked||!Number.isInteger(banked.availableCount)||banked.availableCount<=0)return null;
@@ -43,5 +49,5 @@ export function bankedPlan(weekly,banked,history,now=Date.now(),publicDeadline=n
  const f=forecast(weekly,history,now),buffer=Math.min(2*HOUR,(earliest-now)/2),lastSafe=earliest-buffer;
  if(normal<=lastSafe&&(!f.eta||f.eta>=normal))return {count:banked.availableCount,expiresAt:earliest,advice:'wait-for-natural-reset',plannedAt:null};
  const target=f.state==='depleting'&&f.eta?Math.min(lastSafe,Math.max(now,f.eta-0.5*HOUR)):lastSafe;
- return {count:banked.availableCount,expiresAt:earliest,advice:earliest-now<2*HOUR?'review-now':'manual-review-before-expiry',plannedAt:target};
+ return {count:banked.availableCount,expiresAt:earliest,advice:earliest-now<2*HOUR?'review-now':'manual-review-before-expiry',plannedAt:wakingTime(target,lastSafe,now)};
 }

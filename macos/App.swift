@@ -1,28 +1,16 @@
 import AppKit
-import Combine
-import SwiftUI
 
 let panelAnimation = 0.24
 
-/// Takes the first click even when another app is in front.
-private final class PanelHost<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-private func glass<Content: View>(around content: Content, size: NSSize, radius: Double) -> NSView {
-    let frame = NSRect(origin: .zero, size: size)
-    let host = PanelHost(rootView: content)
-    host.sizingOptions = []
-    host.frame = frame
-    host.autoresizingMask = [.width, .height]
+private func glass(around content: NSView, radius: Double) -> NSView {
+    let frame = content.frame
+    content.autoresizingMask = [.width, .height]
 
     if #available(macOS 26.0, *) {
         let glass = NSGlassEffectView(frame: frame)
         glass.style = .clear
         glass.cornerRadius = radius
-        // Clear glass has no backing of its own; a trace of black keeps white text readable.
-        glass.tintColor = NSColor.black.withAlphaComponent(0.2)
-        glass.contentView = host
+        glass.contentView = content
         return glass
     }
     let container = NSView(frame: frame)
@@ -33,11 +21,11 @@ private func glass<Content: View>(around content: Content, size: NSSize, radius:
     let blur = NSVisualEffectView(frame: frame)
     blur.blendingMode = .behindWindow
     blur.material = .hudWindow
+    blur.alphaValue = 0.35
     blur.state = .active
-    blur.alphaValue = 0.6
     blur.autoresizingMask = [.width, .height]
     container.addSubview(blur)
-    container.addSubview(host)
+    container.addSubview(content)
     return container
 }
 
@@ -60,40 +48,30 @@ private extension NSPanel {
 }
 
 final class GlassPanel: NSPanel {
-    let state = PanelState()
+    let view: PanelView
     var onCancel: (() -> Void)?
     private let model: Model
-    private let showMenu: () -> Void
 
     init(model: Model, showMenu: @escaping () -> Void) {
         self.model = model
-        self.showMenu = showMenu
-        let frame = NSRect(x: 0, y: 0, width: Metrics.width, height: 100)
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        view = PanelView(model: model, showMenu: showMenu)
+        super.init(
+            contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
         title = "QuotaGlass"
         makeClear()
-        contentView = glass(
-            around: QuotaPanel(
-                model: model, state: state,
-                resize: { [weak self] in self?.fit(animated: true) },
-                showMenu: showMenu
-            ),
-            size: frame.size, radius: Metrics.radius
-        )
+        contentView = glass(around: view, radius: Metrics.radius)
+        view.onResize = { [weak self] in self?.fit(animated: true) }
         fit(animated: false)
     }
 
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .rightMouseDown { showMenu() } else { super.sendEvent(event) }
-    }
-
     /// Match the content height, keeping the top edge where it is.
     func fit(animated: Bool) {
         var target = frame
-        target.size.height = model.panelHeight(expanded: state.expanded)
+        target.size.height = model.panelHeight(expanded: view.expanded)
         target.origin.y = frame.maxY - target.height
         guard target != frame else { return }
         if animated, isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -115,21 +93,22 @@ extension Model {
     }
 }
 
-/// A ring that follows whichever provider has the least left.
+/// Twelve marks that follow whichever provider has the least left.
 func statusImage(_ readings: [Reading]) -> NSImage {
     let lowest = readings.compactMap { $0.headline?.remaining }.min()
+    let count = 12
+    let lit = lowest.map { $0 > 0 ? max(1, Int(($0 / 100 * Double(count)).rounded())) : 0 } ?? 0
     let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
-        let center = NSPoint(x: rect.midX, y: rect.midY)
-        func arc(_ share: Double, alpha: Double) {
+        for index in 0..<count {
+            let angle = Double(index) / Double(count) * 2 * .pi
             let path = NSBezierPath()
-            path.appendArc(withCenter: center, radius: 6.5, startAngle: 90, endAngle: 90 - 360 * share, clockwise: true)
-            path.lineWidth = 2.6
+            path.move(to: NSPoint(x: rect.midX + 4.4 * sin(angle), y: rect.midY + 4.4 * cos(angle)))
+            path.line(to: NSPoint(x: rect.midX + 7.6 * sin(angle), y: rect.midY + 7.6 * cos(angle)))
+            path.lineWidth = 1.7
             path.lineCapStyle = .round
-            NSColor.black.withAlphaComponent(alpha).setStroke()
+            NSColor.black.withAlphaComponent(index < lit ? 1 : 0.3).setStroke()
             path.stroke()
         }
-        arc(0.9999, alpha: 0.3)
-        if let lowest, lowest > 0 { arc(min(lowest / 100, 0.9999), alpha: 1) }
         return true
     }
     image.isTemplate = true
@@ -140,17 +119,21 @@ func statusImage(_ readings: [Reading]) -> NSImage {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let model = Model(demo: CommandLine.arguments.contains("--demo"))
+    private let model: Model
     private let defaults = UserDefaults.standard
     private var item: NSStatusItem!
-    private var popup: GlassPanel!
+    /// Built when opened and thrown away when closed, so nothing is held in between.
+    private var popup: GlassPanel?
     private var desktop: GlassPanel?
     private var outsideClicks: Any?
-    private var updates: AnyCancellable?
     private var floating = false
     private var bubble: NSPanel?
-    private var waiting: [QuotaEvent] = []
+    private var waiting: [Bubble] = []
     private var lastEvent = 0.0
+
+    init(model: Model) {
+        self.model = model
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -158,15 +141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.action = #selector(statusClicked)
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
 
-        popup = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
-        popup.level = .popUpMenu
-        popup.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        popup.onCancel = { [weak self] in self?.closePopup() }
-
-        // This fires before the value lands, so read it on the next pass.
-        updates = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.modelChanged() }
-        // A demo starts from whatever its last run left behind.
-        lastEvent = model.demo
+        model.onChange = { [weak self] in self?.modelChanged() }
+        // A demo starts from whatever its last run left behind; a fixed state shows its bubble every time.
+        lastEvent = model.still ? 0 : model.demo
             ? model.snapshot?.events?.map(\.at).max() ?? 0
             : defaults.double(forKey: "lastEvent")
         modelChanged()
@@ -183,14 +160,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func modelChanged() {
         item.button?.image = statusImage(model.readings(now: Date().timeIntervalSince1970 * 1000))
-        popup.fit(animated: true)
-        desktop?.fit(animated: true)
+        for panel in [popup, desktop] {
+            panel?.view.reload()
+            panel?.fit(animated: true)
+        }
 
         let news = (model.snapshot?.events ?? []).filter { $0.at > lastEvent }
         guard let newest = news.map(\.at).max() else { return }
         lastEvent = newest
         if !model.demo { defaults.set(newest, forKey: "lastEvent") }
-        waiting += news
+        let now = Date().timeIntervalSince1970 * 1000
+        waiting += news.map { Bubble($0, now: now) }
         showNextBubble()
     }
 
@@ -205,22 +185,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return
         }
-        let event = waiting.removeFirst()
-        let size = NSSize(width: Metrics.width, height: Metrics.bubbleHeight)
+        let content = waiting.removeFirst()
+        let view = BubbleView(content) { [weak self] in
+            self?.closeBubble()
+            if let provider = content.provider { self?.openPopup(showing: provider) }
+        }
         let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: size),
+            contentRect: view.frame,
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
         panel.makeClear()
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = glass(
-            around: EventBubble(event: event) { [weak self] in
-                self?.openPopup(showing: event.provider)
-            },
-            size: size, radius: Metrics.bubbleRadius
-        )
-        let top = popup.isVisible ? popup.frame.minY - 8 : anchor.minY - 6
+        panel.contentView = glass(around: view, radius: Metrics.bubbleRadius)
+        let top = (popup?.frame.minY).map { $0 - 8 } ?? anchor.minY - 6
         panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor), y: top))
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -252,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if NSApp.currentEvent?.type == .rightMouseDown {
             closePopup()
             showMenu()
-        } else if popup.isVisible, popup.alphaValue == 1 {
+        } else if popup != nil {
             closePopup()
         } else {
             openPopup()
@@ -273,14 +251,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func openPopup(showing provider: String? = nil) {
         guard let anchor = buttonFrame else { return }
         closeBubble()
-        popup.state.open(provider)
-        popup.fit(animated: false)
-        popup.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor), y: anchor.minY - 6))
-        popup.alphaValue = 1
-        popup.makeKeyAndOrderFront(nil)
+        closePopup()
+        let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.onCancel = { [weak self] in self?.closePopup() }
+        panel.view.open(provider)
+        panel.fit(animated: false)
+        panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor), y: anchor.minY - 6))
+        panel.makeKeyAndOrderFront(nil)
+        popup = panel
+        greet(on: panel)
         DispatchQueue.main.async { [weak self] in self?.item.button?.highlight(true) }
 
-        guard outsideClicks == nil else { return }
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             // The menu bar button closes the panel itself.
             guard let self, self.buttonFrame?.contains(NSEvent.mouseLocation) != true else { return }
@@ -292,12 +275,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         item.button?.highlight(false)
-        guard popup.isVisible else { return }
-        popup.fade(to: 0, duration: 0.12) { [weak self] in
-            // Reopened while fading out.
-            guard let popup = self?.popup, popup.alphaValue == 0 else { return }
-            popup.orderOut(nil)
-        }
+        guard let panel = popup else { return }
+        popup = nil
+        panel.fade(to: 0, duration: 0.12) { panel.orderOut(nil) }
+    }
+
+    /// Festivals show once a day, the first time the panel opens.
+    private func greet(on panel: GlassPanel) {
+        let date = model.pretendDate ?? Date()
+        let readings = model.readings(now: Date().timeIntervalSince1970 * 1000)
+        let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
+        guard let festival = Festival.on(date, allFull: full) else { return }
+        let day = Calendar.current.dateComponents([.year, .month, .day, .hour], from: date)
+        let key = "\(day.year ?? 0)-\(day.month ?? 0)-\(day.day ?? 0) \(festival.name)"
+        guard model.pretendDate != nil || defaults.string(forKey: "greeted") != key else { return }
+        if model.pretendDate == nil { defaults.set(key, forKey: "greeted") }
+        panel.view.celebrate(festival, reversed: day.month == 4 && day.day == 1)
+        if day.month == 12, day.day == 31, day.hour == 23 { panel.view.showClock(for: 60) }
+        waiting.append(Bubble(festival))
+        showNextBubble()
     }
 
     // MARK: Desktop panel

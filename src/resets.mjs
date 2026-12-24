@@ -45,6 +45,7 @@ const budgetOf = w => w?.plan?.budgetToday ?? null;
 /**
  * Compare the account's new reading with the last real one and say why the plan changed.
  * Only the account's own numbers count as a reset; an announcement alone is reported as just that.
+ * `scheduled` is null when no reset is planned, and undefined when the feed could not be read.
  */
 export function detectEvents({ providers, announcements, scheduled, baseline, events = [], now = Date.now() }) {
   const next = structuredClone(baseline ?? {});
@@ -81,6 +82,7 @@ export function detectEvents({ providers, announcements, scheduled, baseline, ev
         durationMinutes: w.durationMinutes, from: before.remaining, to: w.remaining,
         budgetFrom: before.budget, budgetTo: budgetOf(w),
       });
+      if (p.id === 'codex') delete current.scheduled;
     } else if (old) {
       const budget = { budgetFrom: old.windows[main?.id]?.budget ?? null, budgetTo: budgetOf(main) };
       const justReset = events.some(e => e.provider === p.id && e.to != null && e.kind !== 'natural' && e.at > now - DAY / 2);
@@ -90,7 +92,29 @@ export function detectEvents({ providers, announcements, scheduled, baseline, ev
         add(latest.type === 'banked' ? 'card-announced' : 'announcement', { expiresAt: latest.expiresAt ?? null });
       } else if (p.id === 'codex' && scheduled && scheduled.at !== old.scheduled) {
         add('scheduled', { resetAt: scheduled.at, ...budget });
+      } else if (p.id === 'codex' && old.scheduled && old.scheduled < now - HOUR / 2) {
+        add('schedule-missed', { resetAt: old.scheduled, ...budget });
+        delete current.scheduled;
+      } else if (p.id === 'codex' && old.scheduled > now && scheduled === null) {
+        add('schedule-cancelled', { resetAt: old.scheduled, ...budget });
+        delete current.scheduled;
       }
+
+      if (live) {
+        const crossed = (x, limit) => x.remaining <= limit && old.windows[x.id]?.remaining > limit;
+        const empty = longest(p.windows.filter(x => crossed(x, 0)));
+        const low = longest(p.windows.filter(x => x.remaining > 0 && crossed(x, 10)));
+        const x = empty ?? low;
+        if (x) add(empty ? 'empty' : 'low', { durationMinutes: x.durationMinutes, left: x.remaining, resetAt: x.resetAt, runsOutAt: x.plan?.eta < x.resetAt ? x.plan.eta : null });
+      }
+    }
+
+    // One reminder in the last half day of a credit, whether the account holds it or it was only announced.
+    const held = p.bankPlan?.expiresAt ?? null;
+    const expiresAt = held ?? (card && current.usedCard !== card.id ? card.expiresAt : null);
+    if (expiresAt > now && expiresAt - now <= DAY / 2 && current.remindedOf !== expiresAt) {
+      add(held ? 'card-expiring' : 'public-card-expiring', { expiresAt });
+      current.remindedOf = expiresAt;
     }
 
     if (live) {

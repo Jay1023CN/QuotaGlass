@@ -1,32 +1,35 @@
 import AppKit
-import SwiftUI
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let arguments = CommandLine.arguments
+let model = Model(arguments: arguments)
 
-// --render <png> [--demo] [--expand <provider>] draws the panel without glass, for a quick look.
+// --render <png> [--expand <provider>] draws the panel on a plain gradient, without glass, for a quick look.
 if let index = arguments.firstIndex(of: "--render"), arguments.count > index + 1 {
-    let model = Model(demo: arguments.contains("--demo"))
-    let state = PanelState()
+    let view = PanelView(model: model, showMenu: {})
     if let expand = arguments.firstIndex(of: "--expand"), arguments.count > expand + 1 {
-        state.open(arguments[expand + 1])
+        view.open(arguments[expand + 1])
     }
-    app.appearance = NSAppearance(named: .darkAqua)
-    let panel = QuotaPanel(model: model, state: state, resize: {}, showMenu: {})
-        .background(
-            Color(red: 0.42, green: 0.44, blue: 0.68),
-            in: RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
-        )
-    let host = NSHostingView(rootView: panel)
-    host.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: model.panelHeight(expanded: state.expanded))
-    host.layoutSubtreeIfNeeded()
-    guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
-    host.cacheDisplay(in: host.bounds, to: bitmap)
+    view.settle()
+    view.setFrameSize(NSSize(width: Metrics.width, height: model.panelHeight(expanded: view.expanded)))
+    let size = view.bounds.size
+    guard let bitmap = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+    ) else { exit(1) }
+    bitmap.size = size
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    NSGradient(
+        starting: NSColor(srgbRed: 0.2, green: 0.4, blue: 0.85, alpha: 1),
+        ending: NSColor(srgbRed: 0.75, green: 0.45, blue: 0.5, alpha: 1)
+    )!.draw(in: view.bounds, angle: -45)
+    view.cacheDisplay(in: view.bounds, to: bitmap)
     try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: arguments[index + 1]))
     exit(0)
 }
 
-let delegate = AppDelegate()
+let delegate = AppDelegate(model: model)
 app.delegate = delegate
 app.run()

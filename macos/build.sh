@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/QuotaGlass.app/Contents/{MacOS,Resources/src}
 app=build/QuotaGlass.app
-swiftc -O -framework AppKit -framework SwiftUI macos/*.swift -o "$app/Contents/MacOS/QuotaGlass"
+swiftc -Osize -framework AppKit macos/*.swift -o "$app/Contents/MacOS/QuotaGlass"
 cp src/*.mjs "$app/Contents/Resources/src/"
 cp macos/icons/*.svg "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/LICENSE"

@@ -1,361 +1,484 @@
-import SwiftUI
+import AppKit
 
-final class PanelState: ObservableObject {
-    @Published private(set) var expanded: String?
+// Everything is drawn by hand in AppKit. SwiftUI alone would cost more memory than the rest of the app.
+
+private struct Tint {
+    let from: (Double, Double, Double)
+    let to: (Double, Double, Double)
+
+    func color(_ t: Double) -> NSColor {
+        NSColor(
+            srgbRed: from.0 + (to.0 - from.0) * t, green: from.1 + (to.1 - from.1) * t,
+            blue: from.2 + (to.2 - from.2) * t, alpha: 1
+        )
+    }
+
+    static let red = Tint(from: (1, 0.15, 0.22), to: (1, 0.5, 0.48))
+
+    /// Each provider runs from its deep color to a lighter one at the leading mark.
+    static func of(_ id: String) -> Tint {
+        switch id {
+        case "codex": return Tint(from: (0.18, 0.55, 1), to: (0.56, 0.89, 1))
+        case "claude": return Tint(from: (1, 0.35, 0.18), to: (1, 0.75, 0.54))
+        default: return Tint(from: (0.54, 0.30, 1), to: (0.88, 0.72, 1))
+        }
+    }
+}
+
+private func litMarks(_ remaining: Double, of count: Int) -> Int {
+    // Anything left at all lights one mark.
+    remaining > 0 ? min(count, max(1, Int((remaining / 100 * Double(count)).rounded()))) : 0
+}
+
+private let marks: [String: NSImage] = Dictionary(uniqueKeysWithValues: ["codex", "claude", "antigravity"].compactMap { id in
+    Bundle.main.url(forResource: id, withExtension: "svg").flatMap { NSImage(contentsOf: $0) }.map { (id, white($0)) }
+})
+
+private func white(_ image: NSImage) -> NSImage {
+    NSImage(size: image.size, flipped: false) { rect in
+        image.draw(in: rect)
+        NSColor.white.set()
+        rect.fill(using: .sourceAtop)
+        return true
+    }
+}
+
+/// White text and marks carry their own soft shadow, so the glass behind can stay clear.
+private func withShadow(_ draw: () -> Void) {
+    NSGraphicsContext.saveGraphicsState()
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.34)
+    shadow.shadowBlurRadius = 4
+    shadow.shadowOffset = NSSize(width: 0, height: -1)
+    shadow.set()
+    draw()
+    NSGraphicsContext.restoreGraphicsState()
+}
+
+private enum Side { case left, center, right }
+
+/// Draws one line, vertically centered in `rect`.
+private func text(_ string: String, in rect: NSRect, size: Double, weight: NSFont.Weight = .medium, side: Side = .left) {
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingTail
+    style.alignment = side == .left ? .left : side == .right ? .right : .center
+    let line = NSAttributedString(string: string, attributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
+        .foregroundColor: NSColor.white, .paragraphStyle: style,
+    ])
+    let height = line.size().height
+    withShadow { line.draw(in: NSRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)) }
+}
+
+private func stroke(from start: NSPoint, to end: NSPoint, width: Double, color: NSColor) {
+    let path = NSBezierPath()
+    path.move(to: start)
+    path.line(to: end)
+    path.lineWidth = width
+    path.lineCapStyle = .round
+    color.setStroke()
+    path.stroke()
+}
+
+private func drawDial(center: NSPoint, remaining: Double, tint: Tint, backwards: Bool) {
+    let count = 72, outer = 42.0, lit = litMarks(remaining, of: count)
+    for index in 0..<count {
+        let angle = Double(index) / Double(count) * 2 * .pi * (backwards ? -1 : 1)
+        let isLit = index < lit
+        // The leading mark reaches a little further in.
+        let inner = outer - (index == lit - 1 ? 11 : 8.5)
+        stroke(
+            from: NSPoint(x: center.x + inner * sin(angle), y: center.y - inner * cos(angle)),
+            to: NSPoint(x: center.x + outer * sin(angle), y: center.y - outer * cos(angle)),
+            width: isLit ? 1.9 : 1.5,
+            color: isLit ? tint.color(Double(index) / Double(max(1, lit - 1))) : NSColor.white.withAlphaComponent(0.34)
+        )
+    }
+}
+
+private func drawBar(in rect: NSRect, remaining: Double, tint: Tint) {
+    let count = 24, lit = litMarks(remaining, of: count)
+    for index in 0..<count {
+        let x = rect.minX + 1 + (rect.width - 2) * Double(index) / Double(count - 1)
+        stroke(
+            from: NSPoint(x: x, y: rect.midY - 4), to: NSPoint(x: x, y: rect.midY + 4), width: 1.6,
+            color: index < lit ? tint.color(Double(index) / Double(count - 1)) : NSColor.white.withAlphaComponent(0.32)
+        )
+    }
+}
+
+/// The three dials, and one provider's detail under them. The window's height decides how much detail shows.
+final class PanelView: NSView {
+    private let model: Model
+    private let showMenu: () -> Void
+    var onResize: (() -> Void)?
+    private(set) var expanded: String?
     /// Stays set while the detail closes, so it does not go blank on the way out.
-    @Published private(set) var shown: String?
+    private var shown: String?
+    private var hovered: Int?
+    private var readings: [Reading] = []
+    private var levels: [String: Double] = [:]
+    private var isClock = false
+    private var backwards = false
+    private var falling: (symbol: NSImage, start: Date)?
+    /// Runs only while something moves; otherwise the view wakes twice a minute to keep its times right.
+    private var animation: Timer?
+    private var idle: Timer?
+
+    init(model: Model, showMenu: @escaping () -> Void) {
+        self.model = model
+        self.showMenu = showMenu
+        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.rings))
+        layerContentsRedrawPolicy = .duringViewResize
+        reload()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        idle?.invalidate()
+        guard window != nil else {
+            animation?.invalidate()
+            return
+        }
+        idle = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.reload() }
+        animate()
+    }
+
+    func reload() {
+        readings = model.readings(now: Date().timeIntervalSince1970 * 1000)
+        needsDisplay = true
+        if window != nil { animate() }
+    }
 
     func open(_ id: String?) {
         expanded = id
         if let id { shown = id }
-    }
-}
-
-/// Deep at the start of a ring, bright at its leading edge.
-private let ringTints: [String: [Color]] = [
-    "codex": [rgb(0x1261FF), rgb(0x3AA2FF), rgb(0x7BE6FF)],
-    "claude": [rgb(0xE2441F), rgb(0xFF7D4D), rgb(0xFFC48F)],
-    "antigravity": [rgb(0x5A2BF0), rgb(0x9465FF), rgb(0xDCAEFF)],
-]
-
-private func rgb(_ hex: Int) -> Color {
-    Color(
-        red: Double(hex >> 16 & 0xFF) / 255,
-        green: Double(hex >> 8 & 0xFF) / 255,
-        blue: Double(hex & 0xFF) / 255
-    )
-}
-
-private func ringTint(_ id: String, remaining: Double) -> [Color] {
-    remaining <= 10 ? [rgb(0xC4001F), rgb(0xFF2D3D), rgb(0xFF8A80)] : ringTints[id] ?? [.white, .white, .white]
-}
-
-/// Part of a circle, measured clockwise from the top. The share animates.
-private struct Arc: Shape {
-    var from = 0.0
-    var share: Double
-    var inset = 0.0
-
-    var animatableData: Double {
-        get { share }
-        set { share = newValue }
+        needsDisplay = true
     }
 
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.addArc(
-            center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2 - inset,
-            startAngle: .degrees(from * 360 - 90), endAngle: .degrees((from + share) * 360 - 90), clockwise: false
-        )
-        return path
+    /// Skips the opening sweep, for still pictures.
+    func settle() {
+        for reading in readings { levels[reading.id] = target(reading) }
     }
-}
 
-/// A glowing tube resting in a groove cut into the glass.
-struct GlassRing: View {
-    let id: String
-    let remaining: Double
+    func celebrate(_ festival: Festival, reversed: Bool) {
+        backwards = reversed
+        let symbol = NSImage(systemSymbolName: festival.symbol, accessibilityDescription: nil)
+            ?? NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        guard let symbol, !reduceMotion else { return }
+        falling = (white(symbol), Date())
+        animate()
+    }
 
-    private let radius = 36.5
-    private let width = 10.0
-    private var share: Double { min(remaining / 100, 0.9999) }
-    private var line: StrokeStyle { StrokeStyle(lineWidth: width, lineCap: .round) }
+    /// Option-click a ring and the three dials tell the time for a moment.
+    func showClock(for seconds: Double = 10) {
+        guard !isClock else { return }
+        isClock = true
+        animate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.isClock = false }
+    }
 
-    var body: some View {
-        ZStack {
-            groove
-            if remaining > 0 {
-                let colors = ringTint(id, remaining: remaining)
-                Arc(share: share).stroke(colors[1], style: line).blur(radius: 6).opacity(0.5)
-                tube(colors)
-                glint
+    // MARK: Motion
+
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private func target(_ reading: Reading) -> Double { min(max(reading.headline?.remaining ?? 0, 0), 100) }
+
+    private func targets() -> [Double] {
+        isClock ? clockHands(Date()).map { $0.share * 100 } : readings.map(target)
+    }
+
+    private func animate() {
+        guard animation == nil || animation?.isValid == false else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self, self.step() else {
+                timer.invalidate()
+                return
             }
         }
-        .frame(width: radius * 2, height: radius * 2)
+        RunLoop.main.add(timer, forMode: .common)
+        animation = timer
     }
 
-    private var groove: some View {
-        ZStack {
-            Circle().stroke(rgb(0x080E32).opacity(0.2), lineWidth: width)
-            // Shade under the upper lips, light caught by the lower ones.
-            ZStack {
-                Arc(from: 0.75, share: 0.5, inset: -width / 2 - 0.6).stroke(.black.opacity(0.42), lineWidth: 2.4)
-                Arc(from: 0.25, share: 0.5, inset: width / 2 + 0.6).stroke(.black.opacity(0.42), lineWidth: 2.2)
-            }
-            .offset(y: 1.4)
-            .blur(radius: 1.6)
-            .mask(Circle().stroke(lineWidth: width))
-            Arc(from: 0.325, share: 0.35, inset: -width / 2 - 0.2).stroke(.white.opacity(0.3), lineWidth: 0.6)
-            Arc(from: 0.825, share: 0.35, inset: width / 2 + 0.2).stroke(.white.opacity(0.3), lineWidth: 0.6)
+    /// Eases every dial toward its value. Returns whether anything is still moving.
+    private func step() -> Bool {
+        var moving = isClock
+        for (reading, target) in zip(readings, targets()) {
+            let level = levels[reading.id] ?? 0
+            let next = reduceMotion || abs(target - level) < 0.2 ? target : level + (target - level) * 0.11
+            if next != level { moving = true }
+            levels[reading.id] = next
         }
-    }
-
-    private func tube(_ colors: [Color]) -> some View {
-        // The round cap reaches back past the top, so the gradient starts there too.
-        let cap = 0.035
-        let end = min(share + cap * 2, 0.99)
-        return ZStack {
-            Arc(share: share).stroke(
-                AngularGradient(
-                    stops: [
-                        .init(color: colors[0], location: 0),
-                        .init(color: colors[1], location: end * 0.55),
-                        .init(color: colors[2], location: end),
-                        .init(color: colors[0], location: 1),
-                    ],
-                    center: .center,
-                    startAngle: .degrees(-90 - cap * 360), endAngle: .degrees(270 - cap * 360)
-                ),
-                style: line
-            )
-            ZStack {
-                Arc(share: share, inset: width / 2)
-                    .stroke(rgb(0x00001E).opacity(0.3), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-                Arc(share: share, inset: 2.3 - width / 2)
-                    .stroke(.white.opacity(0.42), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
-            }
-            .blur(radius: 1.3)
-            Arc(share: share, inset: 0.3 - width / 2).stroke(.white.opacity(0.55), lineWidth: 0.7).blur(radius: 0.35)
+        if let start = falling?.start {
+            if Date().timeIntervalSince(start) > 5 { falling = nil }
+            moving = true
         }
-        .mask(Arc(share: share).stroke(style: line))
+        if moving { needsDisplay = true }
+        return moving
     }
 
-    private var glint: some View {
-        Circle()
-            .fill(RadialGradient(
-                stops: [
-                    .init(color: .white.opacity(0.62), location: 0),
-                    .init(color: .white.opacity(0.2), location: 0.45),
-                    .init(color: .clear, location: 1),
-                ],
-                center: .center, startRadius: 0, endRadius: width * 0.62
-            ))
-            .frame(width: width, height: width)
-            .offset(y: -radius)
-            .rotationEffect(.degrees(share * 360))
+    // MARK: Drawing
+
+    private func column(_ index: Int) -> NSRect {
+        let width = (bounds.width - 32) / Double(max(readings.count, 1))
+        return NSRect(x: 16 + width * Double(index), y: 0, width: width, height: Metrics.rings)
     }
-}
 
-/// The same tube, laid flat.
-struct LevelBar: View {
-    let id: String
-    let remaining: Double
-
-    var body: some View {
-        GeometryReader { proxy in
-            Capsule().fill(.black.opacity(0.24).shadow(.inner(color: .black.opacity(0.4), radius: 1, y: 1)))
-            Capsule()
-                .fill(LinearGradient(colors: ringTint(id, remaining: remaining), startPoint: .leading, endPoint: .trailing))
-                .overlay(Capsule().fill(LinearGradient(
-                    colors: [.white.opacity(0.45), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)
-                )))
-                .frame(width: proxy.size.width * min(max(remaining, 0), 100) / 100)
-        }
-        .frame(height: 6)
-    }
-}
-
-private let marks = Dictionary(uniqueKeysWithValues: ringTints.keys.compactMap { id in
-    Bundle.main.url(forResource: id, withExtension: "svg").flatMap(NSImage.init(contentsOf:)).map { (id, $0) }
-})
-
-struct ProviderMark: View {
-    let id: String
-    let size: Double
-
-    var body: some View {
-        if let mark = marks[id] {
-            Image(nsImage: mark).renderingMode(.template).resizable().scaledToFit().frame(width: size, height: size)
-        }
-    }
-}
-
-/// The small note that says why an allowance changed.
-struct EventBubble: View {
-    let event: QuotaEvent
-    let open: () -> Void
-
-    var body: some View {
+    override func draw(_ dirtyRect: NSRect) {
         let now = Date().timeIntervalSince1970 * 1000
-        Button(action: open) {
-            HStack(spacing: 14) {
-                ProviderMark(id: event.provider, size: 26)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(event.title(now: now)).font(.system(size: 13, weight: .semibold))
-                    ForEach(event.body(now: now), id: \.self) {
-                        Text($0).font(.system(size: 11.5, weight: .medium)).monospacedDigit()
-                    }
-                }
-                .lineLimit(1)
-                Spacer(minLength: 0)
+        let hands = isClock ? clockHands(Date()) : nil
+        let detail = readings.first { $0.id == shown }
+        let failure = model.failure == nil ? 0 : Metrics.failure
+        let reveal = detail.map { min(1, max(0, (bounds.height - Metrics.rings - failure) / Metrics.detail($0))) } ?? 0
+
+        for (index, reading) in readings.enumerated() {
+            let area = column(index)
+            let center = NSPoint(x: area.midX, y: 68)
+            var alpha = 1.0
+            if hands == nil {
+                if reading.isStale { alpha = 0.6 }
+                if reading.id != shown { alpha *= 1 - 0.55 * reveal }
             }
-            .padding(.horizontal, 20)
-            .frame(width: Metrics.width, height: Metrics.bubbleHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.3), radius: 2.5, y: 1)
-    }
-}
-
-struct QuotaRing: View {
-    let reading: Reading
-    let isDimmed: Bool
-    let toggle: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // Spelled out because the Command Line Tools ship without the macro behind @State.
-    private let hovering = State(initialValue: false)
-
-    private var remaining: Double { min(max(reading.headline?.remaining ?? 0, 0), 100) }
-
-    var body: some View {
-        Button(action: toggle) {
-            VStack(spacing: 4) {
-                ZStack {
-                    GlassRing(id: reading.id, remaining: remaining)
-                    ProviderMark(id: reading.id, size: 29)
-                        .foregroundStyle(LinearGradient(
-                            colors: [.white, .white.opacity(0.86)], startPoint: .top, endPoint: .bottom
-                        ))
-                        .opacity(reading.headline == nil ? 0.55 : 1)
-                }
-                .frame(width: 96, height: 96)
-                .animation(reduceMotion ? nil : .spring(duration: 0.8, bounce: 0.12), value: remaining)
-
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    if let headline = reading.headline {
-                        Text("\(Int(headline.remaining.rounded()))").font(.system(size: 21, weight: .semibold))
-                        Text("%").font(.system(size: 13, weight: .semibold)).opacity(0.8)
-                    } else {
-                        Text("—").font(.system(size: 21, weight: .semibold))
-                    }
-                }
-                .monospacedDigit()
-                .frame(height: 26)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.setAlpha(alpha)
+            if hovered == index, !reduceMotion {
+                let zoom = NSAffineTransform()
+                zoom.translateX(by: center.x, yBy: center.y)
+                zoom.scale(by: 1.035)
+                zoom.translateX(by: -center.x, yBy: -center.y)
+                zoom.concat()
             }
-            .scaleEffect(hovering.wrappedValue && !reduceMotion ? 1.04 : 1)
-            .opacity(isDimmed ? 0.45 : reading.isStale ? 0.6 : 1)
-            .contentShape(Rectangle())
+            let isLow = hands == nil && target(reading) <= 10
+            drawDial(
+                center: center, remaining: levels[reading.id] ?? 0,
+                tint: isLow ? .red : .of(reading.id), backwards: backwards
+            )
+            withShadow {
+                marks[reading.id]?.draw(
+                    in: NSRect(x: center.x - 13.5, y: center.y - 13.5, width: 27, height: 27),
+                    from: .zero, operation: .sourceOver, fraction: reading.headline == nil ? 0.55 : 1,
+                    respectFlipped: true, hints: nil
+                )
+            }
+            text(
+                hands?[index].text ?? reading.headline.map { percent($0.remaining) } ?? "—",
+                in: NSRect(x: area.minX, y: 122, width: area.width, height: 30),
+                size: 23, weight: .semibold, side: .center
+            )
+            NSGraphicsContext.restoreGraphicsState()
         }
-        .buttonStyle(.plain)
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering.wrappedValue = inside } }
-        .help(reading.name)
-        .accessibilityLabel(reading.name)
-        .accessibilityValue(reading.headline.map { "剩余 " + percent($0.remaining) } ?? "未连接")
-        .accessibilityHint("展开或收起明细")
+
+        if let detail, reveal > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.setAlpha(reveal)
+            draw(detail, now: now)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if let message = model.failure {
+            let y = bounds.height - Metrics.failure
+            text(message, in: NSRect(x: 24, y: y, width: bounds.width - 48, height: 20), size: 11.5, side: .center)
+        }
+        drawFalling()
     }
-}
 
-struct DetailLine: View {
-    let id: String
-    let line: Reading.Line
-    let now: Double
+    private var moreButton: NSRect {
+        NSRect(x: bounds.width - 24 - 20, y: Metrics.rings, width: 28, height: Metrics.detailHeader)
+    }
 
-    var body: some View {
-        HStack(spacing: 8) {
+    private func draw(_ reading: Reading, now: Double) {
+        let left = 24.0, width = bounds.width - 48
+        var row = NSRect(x: left, y: Metrics.rings, width: width, height: Metrics.detailHeader)
+        text(reading.name, in: row, size: 14, weight: .semibold)
+        text(
+            model.refreshing ? "正在更新" : updatedText(model.snapshot, now: now),
+            in: NSRect(x: left, y: row.minY, width: width - 28, height: row.height), size: 11.5, side: .right
+        )
+        NSColor.white.setFill()
+        for dot in 0..<3 {
+            let x = left + width - 14 + Double(dot) * 5
+            NSBezierPath(ovalIn: NSRect(x: x, y: row.midY - 1.5, width: 3, height: 3)).fill()
+        }
+
+        row.origin.y = row.maxY
+        row.size.height = Metrics.line
+        for line in reading.lines {
             switch line {
             case .window(let quota):
-                Text(quota.name).frame(width: 42, alignment: .leading)
-                LevelBar(id: id, remaining: quota.remaining)
-                Text(percent(quota.remaining)).frame(width: 34, alignment: .trailing)
-                Text(clock(quota.resetAt, now: now) + " 重置").frame(width: 102, alignment: .trailing)
+                text(quota.name, in: NSRect(x: left, y: row.minY, width: 44, height: row.height), size: 11.5)
+                drawBar(
+                    in: NSRect(x: left + 50, y: row.minY, width: 88, height: row.height),
+                    remaining: quota.remaining, tint: quota.remaining <= 10 ? .red : .of(reading.id)
+                )
+                text(
+                    percent(quota.remaining),
+                    in: NSRect(x: left + 142, y: row.minY, width: 38, height: row.height), size: 11.5, side: .right
+                )
+                text(clock(quota.resetAt, now: now) + " 重置", in: row, size: 11.5, side: .right)
             case .group(let name):
-                Text(name).fontWeight(.semibold)
-                Spacer(minLength: 0)
+                text(name, in: row, size: 11.5, weight: .semibold)
             case .note(let title, let value):
-                Text(title)
-                Spacer(minLength: 0)
-                Text(value)
+                text(title, in: row, size: 11.5)
+                text(value, in: row, size: 11.5, side: .right)
             }
+            row.origin.y += Metrics.line
         }
-        .font(.system(size: 11.5, weight: .medium))
-        .monospacedDigit()
-        .lineLimit(1)
-        .frame(height: Metrics.line)
+    }
+
+    private func drawFalling() {
+        guard let falling else { return }
+        let time = Date().timeIntervalSince(falling.start)
+        for index in 0..<16 {
+            // Scattered, but the same way every time.
+            let seed = Double(index)
+            let x = (seed * 0.618).truncatingRemainder(dividingBy: 1) * bounds.width
+            let speed = 46 + (seed * 0.377).truncatingRemainder(dividingBy: 1) * 40
+            let y = time * speed - 20 - seed * 7
+            let size = 8 + (seed * 0.271).truncatingRemainder(dividingBy: 1) * 7
+            falling.symbol.draw(
+                in: NSRect(x: x + sin(time * 1.4 + seed) * 7, y: y, width: size, height: size),
+                from: .zero, operation: .sourceOver, fraction: min(1, max(0, 5 - time)) * 0.8,
+                respectFlipped: true, hints: nil
+            )
+        }
+    }
+
+    // MARK: Pointer
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self
+        ))
+    }
+
+    private func ring(at event: NSEvent) -> Int? {
+        let point = convert(event.locationInWindow, from: nil)
+        return readings.indices.first { column($0).insetBy(dx: 4, dy: 16).contains(point) }
+    }
+
+    private func hover(_ index: Int?) {
+        guard hovered != index else { return }
+        hovered = index
+        needsDisplay = true
+    }
+
+    override func mouseMoved(with event: NSEvent) { hover(ring(at: event)) }
+    override func mouseExited(with event: NSEvent) { hover(nil) }
+    /// Rings and the more button take clicks; anywhere else drags a desktop panel.
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        if let index = ring(at: event) {
+            if event.modifierFlags.contains(.option) { showClock() } else { toggle(readings[index].id) }
+        } else if expanded != nil, moreButton.contains(convert(event.locationInWindow, from: nil)) {
+            showMenu()
+        } else if window?.isMovableByWindowBackground == true {
+            window?.performDrag(with: event)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) { showMenu() }
+
+    fileprivate func toggle(_ id: String) {
+        open(expanded == id ? nil : id)
+        onResize?()
+    }
+
+    // MARK: VoiceOver
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? {
+        readings.enumerated().map { index, reading in
+            let element = RingElement()
+            element.press = { [weak self] in self?.toggle(reading.id) }
+            element.setAccessibilityParent(self)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityLabel(reading.name)
+            element.setAccessibilityValue(reading.headline.map { "剩余 " + percent($0.remaining) } ?? "未连接")
+            element.setAccessibilityHelp("展开或收起明细")
+            element.setAccessibilityFrameInParentSpace(convertToParentSpace(column(index)))
+            return element
+        }
+    }
+
+    private func convertToParentSpace(_ rect: NSRect) -> NSRect {
+        NSRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
     }
 }
 
-struct QuotaPanel: View {
-    @ObservedObject var model: Model
-    @ObservedObject var state: PanelState
-    let resize: () -> Void
-    let showMenu: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private final class RingElement: NSAccessibilityElement {
+    var press: (() -> Void)?
 
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            content(now: context.date.timeIntervalSince1970 * 1000)
-        }
-        .foregroundStyle(.white)
-        .frame(width: Metrics.width)
-        .frame(maxHeight: .infinity, alignment: .top)
+    override func accessibilityPerformPress() -> Bool {
+        press?()
+        return true
+    }
+}
+
+/// What the small bubble says: why an allowance changed, or a greeting.
+struct Bubble {
+    let title: String
+    let lines: [String]
+    let provider: String?
+    let symbol: String?
+
+    init(_ event: QuotaEvent, now: Double) {
+        title = event.title(now: now)
+        lines = event.body(now: now)
+        provider = event.provider
+        symbol = nil
     }
 
-    private func content(now: Double) -> some View {
-        let readings = model.readings(now: now)
-        return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(readings) { reading in
-                    QuotaRing(
-                        reading: reading,
-                        isDimmed: state.expanded != nil && state.expanded != reading.id,
-                        toggle: { toggle(reading.id) }
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.horizontal, 11)
-            .frame(height: Metrics.rings)
+    init(_ festival: Festival) {
+        title = festival.name
+        lines = [festival.greeting]
+        provider = nil
+        symbol = festival.symbol
+    }
+}
 
-            if let reading = readings.first(where: { $0.id == state.shown }) {
-                let isOpen = state.expanded != nil
-                detail(reading, now: now)
-                    .frame(height: isOpen ? Metrics.detail(reading) : 0, alignment: .top)
-                    .clipped()
-                    .opacity(isOpen ? 1 : 0)
-                    .accessibilityHidden(!isOpen)
-            }
+final class BubbleView: NSView {
+    private let bubble: Bubble
+    private let action: () -> Void
 
-            if let failure = model.failure {
-                Text(failure)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .frame(height: Metrics.failure, alignment: .top)
-            }
-        }
-        .shadow(color: .black.opacity(0.3), radius: 2.5, y: 1)
+    init(_ bubble: Bubble, action: @escaping () -> Void) {
+        self.bubble = bubble
+        self.action = action
+        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.bubbleHeight))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityValue(([bubble.title] + bubble.lines).joined(separator: "，"))
     }
 
-    private func detail(_ reading: Reading, now: Double) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(reading.name).font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Text(model.refreshing ? "正在更新" : updatedText(model.snapshot, now: now))
-                    .font(.system(size: 11.5, weight: .medium))
-                Button(action: showMenu) {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("更多")
-                .accessibilityLabel("更多")
-            }
-            .frame(height: Metrics.detailHeader)
-            ForEach(Array(reading.lines.enumerated()), id: \.offset) { _, line in
-                DetailLine(id: reading.id, line: line, now: now)
-            }
-        }
-        .padding(.horizontal, 24)
-        .help(reading.help)
-    }
+    required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func toggle(_ id: String) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: panelAnimation)) {
-            state.open(state.expanded == id ? nil : id)
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { action() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let icon = bubble.provider.flatMap { marks[$0] }
+            ?? bubble.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }.map(white)
+        withShadow {
+            icon?.draw(
+                in: NSRect(x: 22, y: bounds.midY - 13, width: 26, height: 26),
+                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
+            )
         }
-        resize()
+        let height = 20 + Double(bubble.lines.count) * 17
+        var row = NSRect(x: 64, y: bounds.midY - height / 2, width: bounds.width - 84, height: 20)
+        text(bubble.title, in: row, size: 13, weight: .semibold)
+        row.origin.y += 20
+        row.size.height = 17
+        for line in bubble.lines {
+            text(line, in: row, size: 11.5)
+            row.origin.y += 17
+        }
     }
 }

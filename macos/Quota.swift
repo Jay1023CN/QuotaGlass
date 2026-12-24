@@ -31,6 +31,7 @@ struct BankPlan: Decodable {
     let count: Int
     let expiresAt: Double?
     let plannedAt: Double?
+    let advice: String?
 }
 
 struct Provider: Decodable, Identifiable {
@@ -58,6 +59,8 @@ struct QuotaEvent: Decodable, Identifiable {
     let count: Int?
     let expiresAt: Double?
     let resetAt: Double?
+    let left: Double?
+    let runsOutAt: Double?
 
     private var name: String { ["codex": "Codex", "claude": "Claude"][provider] ?? "Antigravity" }
 
@@ -71,6 +74,12 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-announced": return "\(name) 发了重置券"
         case "announcement": return provider == "codex" ? "Tibo 宣布重置 Codex 额度" : "官方宣布重置 \(name) 额度"
         case "scheduled": return "Codex 预计\(clock(resetAt ?? now, now: now)) 重置"
+        case "schedule-missed": return "预告的重置还没到账"
+        case "schedule-cancelled": return "Codex 的重置预告取消了"
+        case "low": return "\(name) 只剩 \(percent(left ?? 0))"
+        case "empty": return "\(name) \(durationMinutes.map(durationName) ?? "")额度用完了"
+        case "card-expiring": return "\(name) 重置券快到期了"
+        case "public-card-expiring": return "\(name) 官方重置券快到期了"
         default: return (to ?? 0) >= 95 ? "\(name) 额度提前重置了" : "\(name) 额度变多了"
         }
     }
@@ -85,6 +94,14 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added":
             if let expiresAt { lines.append(clock(expiresAt, now: now) + " 到期") }
         case "scheduled": lines.append("来自公告，以账户实际重置为准")
+        case "schedule-missed", "schedule-cancelled": lines.append("已按原来的重置时间安排用量")
+        case "low":
+            if let runsOutAt { lines.append("照现在的速度，\(clock(runsOutAt, now: now)) 用完") }
+            if let resetAt { lines.append(clock(resetAt, now: now) + " 重置") }
+        case "empty": if let resetAt { lines.append(clock(resetAt, now: now) + " 恢复") }
+        case "card-expiring", "public-card-expiring":
+            if let expiresAt { lines.append(clock(expiresAt, now: now) + " 到期") }
+            lines.append(kind == "card-expiring" ? "需要你手动使用，过期作废" : "符合条件的话，记得去用")
         default: break
         }
         if let from, let to {
@@ -187,13 +204,13 @@ struct Reading: Identifiable {
 
         let budgetWindow = groups.count > 1 ? nil : live.last
         if isStale {
-            lines.append(.note("这是上次读到的数据，还没更新", ""))
+            if !live.isEmpty { lines.append(.note("这是上次读到的数据，还没更新", "")) }
         } else {
             if let runningOut, runningOut.remaining > 0 {
                 lines.append(.note("预计用完", clock(runningOut.runsOutAt!, now: now)))
             }
             if let budget = budgetWindow?.plan?.budgetToday {
-                lines.append(.note("今天建议最多用", percent(budget)))
+                lines.append(.note("今天建议最多再用", percent(budget)))
             }
         }
         if let scheduledReset, scheduledReset > now {
@@ -204,12 +221,17 @@ struct Reading: Identifiable {
             lines.append(.note("重置券 \(bank.count) 张", expiry))
             if let planned = bank.plannedAt {
                 lines.append(.note("建议使用时间", clock(planned, now: now) + " 前"))
+            } else if bank.advice == "wait-for-public-reset" {
+                lines.append(.note("重置券先留着", "等官方重置"))
+            } else if bank.advice == "wait-for-natural-reset" {
+                lines.append(.note("重置券先留着", "等到点重置"))
             }
         }
         if let expiry = provider.publicCard?.expiresAt, expiry > now {
             lines.append(.note("官方重置券，符合条件可用", clock(expiry, now: now) + " 到期"))
         }
-        if let event {
+        // Lines above already say these.
+        if let event, !["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"].contains(event.kind) {
             lines.append(.note(event.title(now: now), clock(event.at, now: now)))
         }
         self.lines = lines
@@ -230,13 +252,24 @@ func updatedText(_ snapshot: Snapshot?, now: Double) -> String {
     return minutes < 60 ? "\(minutes) 分钟前更新" : "\(minutes / 60) 小时前更新"
 }
 
+/// Hours, minutes and seconds as shares of a dial.
+func clockHands(_ date: Date) -> [(share: Double, text: String)] {
+    let time = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+    let hour = time.hour ?? 0, minute = time.minute ?? 0, second = time.second ?? 0
+    return [
+        (Double(hour % 12 * 60 + minute) / 720, String(format: "%02d", hour)),
+        (Double(minute) / 60, String(format: "%02d", minute)),
+        (Double(second) / 60, String(format: "%02d", second)),
+    ]
+}
+
 /// Fixed metrics, so the panel and its contents can grow together.
 enum Metrics {
     static let bubbleHeight: Double = 84
     static let bubbleRadius: Double = 24
-    static let width: Double = 320
-    static let radius: Double = 36
-    static let rings: Double = 168
+    static let width: Double = 340
+    static let radius: Double = 38
+    static let rings: Double = 180
     static let detailHeader: Double = 30
     static let line: Double = 26
     static let detailBottom: Double = 14
@@ -248,5 +281,50 @@ enum Metrics {
 
     static func panel(_ readings: [Reading], expanded: String?, failed: Bool) -> Double {
         rings + (readings.first { $0.id == expanded }.map(detail) ?? 0) + (failed ? failure : 0)
+    }
+}
+
+/// A small surprise the first time the panel opens on a day worth marking.
+struct Festival {
+    let name: String
+    let greeting: String
+    let symbol: String
+
+    static func on(_ date: Date, allFull: Bool) -> Festival? {
+        let day = Calendar(identifier: .gregorian).dateComponents([.month, .day, .hour], from: date)
+        let lunar = Calendar(identifier: .chinese)
+        let moon = lunar.dateComponents([.month, .day], from: date)
+        let tomorrow = lunar.dateComponents([.month, .day], from: date.addingTimeInterval(86400))
+
+        if tomorrow.month == 1, tomorrow.day == 1 { return Festival(name: "除夕快乐", greeting: "辛苦一年，额度明年再用", symbol: "fireworks") }
+        if moon.isLeapMonth != true {
+            switch (moon.month, moon.day) {
+            case (1, 1): return Festival(name: "新年好", greeting: "祝你今年额度常满", symbol: "fireworks")
+            case (1, 15): return Festival(name: "元宵快乐", greeting: "圆环也是圆的", symbol: "circle.fill")
+            case (5, 5): return Festival(name: "端午安康", greeting: "吃个粽子再写", symbol: "leaf.fill")
+            case (7, 7): return Festival(name: "七夕快乐", greeting: "今天可以少写一点代码", symbol: "heart.fill")
+            case (8, 15): return Festival(name: "中秋快乐", greeting: "月亮满格，额度也是", symbol: "moon.fill")
+            case (9, 9): return Festival(name: "重阳快乐", greeting: "登高望远，歇歇眼睛", symbol: "leaf.fill")
+            default: break
+            }
+        }
+        switch (day.month, day.day) {
+        case (1, 1): return Festival(name: "元旦快乐", greeting: "新的一年，从满格开始", symbol: "sparkles")
+        case (2, 14): return Festival(name: "情人节快乐", greeting: "代码可以等，人不能等", symbol: "heart.fill")
+        case (3, 14): return Festival(name: "π 日快乐", greeting: "三个圆环，3.14159", symbol: "circle")
+        case (4, 1): return Festival(name: "愚人节快乐", greeting: "圆环倒着转，数字是真的", symbol: "theatermasks.fill")
+        case (5, 1): return Festival(name: "劳动节快乐", greeting: "让 AI 劳动，你休息", symbol: "sun.max.fill")
+        case (6, 1): return Festival(name: "儿童节快乐", greeting: "今天的 bug 可以明天修", symbol: "balloon.fill")
+        case (10, 1): return Festival(name: "国庆快乐", greeting: "放假也有额度", symbol: "star.fill")
+        case (10, 24): return Festival(name: "程序员节快乐", greeting: "1024，一切正常", symbol: "chevron.left.forwardslash.chevron.right")
+        case (10, 31): return Festival(name: "万圣节快乐", greeting: "不给额度就捣蛋", symbol: "moon.stars.fill")
+        case (12, 24): return Festival(name: "平安夜快乐", greeting: "今晚早点休息", symbol: "snowflake")
+        case (12, 25): return Festival(name: "圣诞快乐", greeting: "愿你收到一张重置券", symbol: "snowflake")
+        case (12, 31): return Festival(name: "今年最后一天", greeting: "一起倒数", symbol: "sparkles")
+        default: break
+        }
+        if allFull { return Festival(name: "三家都满格", greeting: "难得一见，放手去用", symbol: "sparkles") }
+        if (2..<5).contains(day.hour ?? 12) { return Festival(name: "夜深了", greeting: "额度会恢复，你也需要", symbol: "moon.zzz.fill") }
+        return nil
     }
 }
