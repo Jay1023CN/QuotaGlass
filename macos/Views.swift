@@ -44,7 +44,7 @@ private struct Words {
         self.key = key
         let full = Self.measure(rows, size: 13.5)
         // A long row takes slightly smaller letters rather than an ellipsis.
-        let (lines, titles, values, captions, plain) = full.width > limit
+        let (lines, titles, values, plain) = full.width > limit
             ? Self.measure(rows, size: max(11.5, 13.5 * limit / full.width)) : full
         let first = Self.first, gap = Self.gap
         width = plain
@@ -76,7 +76,7 @@ private struct Words {
 
     private static func measure(
         _ rows: [(color: NSColor, title: String, value: String, caption: String)], size: Double
-    ) -> (lines: [Line], titles: Double, values: Double, captions: Double, width: Double) {
+    ) -> (lines: [Line], titles: Double, values: Double, width: Double) {
         func line(_ string: String, _ weight: NSFont.Weight, _ opacity: Double) -> NSAttributedString {
             NSAttributedString(string: string, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
@@ -87,7 +87,7 @@ private struct Words {
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0
         let captions = lines.map { $0.2.size().width }.max() ?? 0
         return (
-            lines, titles, values, captions, (first + titles + gap + values + (captions > 0 ? gap + captions : 0)).rounded(.up)
+            lines, titles, values, (first + titles + gap + values + (captions > 0 ? gap + captions : 0)).rounded(.up)
         )
     }
 
@@ -828,7 +828,7 @@ final class PanelView: NSView {
             choose(choices[index])
         } else if isCorner(point) {
             window?.makeKey()
-            stretch = (event.locationInWindow.x, zoom)
+            stretch = (Double(event.locationInWindow.x), zoom)
         } else if isEdge(point) {
             window?.makeKey()
             pull = Pull(from: point, height: stage)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures>
+# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures> <touch|states>
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 out="$1"; mkdir -p "$out/states"
@@ -20,6 +20,7 @@ screencapture -x "$out/desktop.png"
 ls "/System/Library/Desktop Pictures" > "$out/wallpapers.txt"
 wallpaper "$(ls /System/Library/Desktop\ Pictures/*.heic | head -1)"
 
+if [ "$2" = touch ]; then
 start 平时; sleep 5; shot rings
 at click 172 55; sleep 1; shot detail
 at click 172 55; sleep 1; shot closed
@@ -33,7 +34,9 @@ at drag 338 130 480 230; sleep 1; shot enlarged
 at drag 10 90 60 140; sleep 1; shot moved
 ps -o rss=,%cpu= -p $pid > "$out/usage.txt"; footprint $pid 2>/dev/null | head -5 >> "$out/usage.txt"
 stop
+else
 for name in "$out"/states/*.json; do
   name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 430 420; stop
 done
 for day in 2026-12-25 2027-02-14 2027-02-06; do start 平时 --date $day; shot "d-$day" 430 260; stop; done
+fi
