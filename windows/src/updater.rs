@@ -100,13 +100,18 @@ fn invoke(args: &[&str], seconds: u64) -> io::Result<Vec<u8>> {
     let stderr = err.join().map_err(|_| other("更新输出异常"))??;
     if bytes.len() > MAX_JSON { return Err(other("发布信息过大，已停止")); }
     if !status.success() {
-        let error = String::from_utf8_lossy(&stderr).to_ascii_lowercase();
-        if ["http 401","http 403","http 404","gh auth login","not logged"].iter().any(|s| error.contains(s)) {
-            return Err(other("GitHub 登录或私有仓库权限不可用；可打开发布页手动更新"));
-        }
-        return Err(other("GitHub 网络或请求失败，请稍后重试"));
+        return Err(other(classify_gh_error(&stderr)));
     }
     Ok(bytes)
+}
+
+fn classify_gh_error(stderr: &[u8]) -> &'static str {
+    let error = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if ["http 401","http 403","http 404","gh auth login","not logged"].iter().any(|s| error.contains(s)) {
+        "GitHub 登录或私有仓库权限不可用；可打开发布页手动更新"
+    } else {
+        "GitHub 网络或请求失败，请稍后重试"
+    }
 }
 
 fn request_page(page: u32) -> io::Result<Vec<Value>> {
@@ -492,6 +497,46 @@ mod tests {
         fs::remove_file(&target).unwrap();
         fs::remove_file(&settings).unwrap();
         fs::remove_dir(&root).unwrap();
+    }
+
+    #[test]
+    fn failures_never_expose_cli_output() {
+        assert!(classify_gh_error(b"HTTP 401 private-value").contains("登录"));
+        assert!(classify_gh_error(b"Please run gh auth login").contains("登录"));
+        assert!(classify_gh_error(b"connection reset private-value").contains("网络"));
+        assert!(!classify_gh_error(b"HTTP 401 private-value").contains("private-value"));
+    }
+
+    #[test]
+    fn rejects_corrupt_incomplete_or_wrong_platform_downloads() {
+        let root=std::env::temp_dir().join(format!("quotaglass-update-package-{}-{}",std::process::id(),epoch_ms()));
+        fs::create_dir(&root).unwrap();
+        let mut exe=vec![0u8;256];
+        exe[..2].copy_from_slice(b"MZ");
+        exe[0x3c..0x40].copy_from_slice(&64u32.to_le_bytes());
+        exe[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+        let digest=sha256(&exe).unwrap();
+        let sums=format!("{digest}  {ASSET}\r\n").into_bytes();
+        let mut req=Request{candidate:Candidate{tag:"windows-v999.0.0".into(),notes:"更新".into(),digest,
+            size:exe.len() as u64,sums_digest:sha256(&sums).unwrap(),sums_size:sums.len() as u64},
+            target:"QuotaGlass.exe".into(),original_digest:"a".repeat(64)};
+        fs::write(root.join(ASSET),&exe).unwrap();
+        fs::write(root.join(SUMS),&sums).unwrap();
+        assert!(verify_download(&root,&req).is_ok());
+        fs::write(root.join(ASSET),&exe[..255]).unwrap();
+        assert!(verify_download(&root,&req).is_err());
+        exe[200]=1; fs::write(root.join(ASSET),&exe).unwrap();
+        assert!(verify_download(&root,&req).is_err());
+        exe[200]=0; exe[69]=0xaa;
+        req.candidate.digest=sha256(&exe).unwrap();
+        let sums=format!("{}  {ASSET}\r\n",req.candidate.digest).into_bytes();
+        req.candidate.sums_digest=sha256(&sums).unwrap();
+        fs::write(root.join(ASSET),&exe).unwrap();
+        fs::write(root.join(SUMS),&sums).unwrap();
+        assert!(verify_download(&root,&req).is_err());
+        req.candidate.tag="macos-v999.0.0".into();
+        assert!(verify_download(&root,&req).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
