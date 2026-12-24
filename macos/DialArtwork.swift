@@ -102,7 +102,9 @@ func figure(_ value: String, center: NSPoint, size: Double, opacity: Double) {
 
 /// `lit` may end between two marks: the leading one then fades in, which keeps a moving ring smooth.
 func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint: Tint, isLow: Bool, look: Festival, glow: Glow) {
-    let count = 72, unlit = NSBezierPath(), clear = 0.34
+    let count = 72, unlit = NSBezierPath(), clear = 0.3
+    // What is used up stays in the provider's light color, or the ring turns gray on a gray background.
+    let pale = tint.inner.color(0).blended(withFraction: 0.35, of: .white) ?? .white
     unlit.lineWidth = 1.5
     unlit.lineCapStyle = .round
     for index in 0..<count {
@@ -118,14 +120,13 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
             unlit.line(to: end)
             continue
         }
-        var color = NSColor.white
+        var color = pale
         var opacity = clear + (1 - clear) * share
         if share > 0 {
             color = isLow ? tint.color(0) : look.color(index).map(NSColor.init(hex:)) ?? tint.color(min(1, Double(index) / max(1, lit - 1)) * 0.75)
             let party = look.glow(index, phase: glow.partyPhase, strength: glow.party)
             let bright = max(party, light, isLow ? glow.warning : 0, glow.flash) * 0.7
             if bright > 0 { color = color.blended(withFraction: bright, of: .white) ?? color }
-            if party < 0 { opacity *= 1 + party * 0.75 }
         } else {
             opacity += 0.5 * light
         }
@@ -137,8 +138,56 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
         color.withAlphaComponent(opacity * mark.opacity).setStroke()
         path.stroke()
     }
-    NSColor.white.withAlphaComponent(clear).setStroke()
+    pale.withAlphaComponent(clear).setStroke()
     unlit.stroke()
+}
+
+/// A little of each provider's light on the glass behind its dial, and a fine bright rim.
+/// The system's glass alone turns flat gray over a gray window.
+final class LightView: NSView {
+    private var lights: [String: CAGradientLayer] = [:]
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ dials: [(spot: Spot, provider: String, strength: Double)], size: NSSize, zoom: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.cornerRadius = Metrics.radius * zoom
+        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+        for (id, light) in lights where !dials.contains(where: { $0.provider == id }) {
+            light.removeFromSuperlayer()
+            lights[id] = nil
+        }
+        for dial in dials {
+            let light = lights[dial.provider] ?? add(dial.provider), reach = (70 + 60 * dial.spot.scale) * zoom
+            light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
+            light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
+            light.opacity = Float(dial.strength)
+        }
+        CATransaction.commit()
+    }
+
+    private func add(_ provider: String) -> CAGradientLayer {
+        let light = CAGradientLayer(), color = Tint.of(provider).color(0.15)
+        light.type = .radial
+        light.colors = [0.3, 0.16, 0].map { color.withAlphaComponent($0).cgColor }
+        light.locations = [0, 0.5, 1]
+        light.startPoint = CGPoint(x: 0.5, y: 0.5)
+        light.endPoint = CGPoint(x: 1, y: 1)
+        layer?.addSublayer(light)
+        lights[provider] = light
+        return light
+    }
 }
 
 extension NSColor {

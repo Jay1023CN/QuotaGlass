@@ -43,10 +43,16 @@ place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
 for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 720 460; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
 stop
 elif [ "$2" = places ]; then
+for shade in 24 128 248; do
+  python3 -c "import struct,sys,zlib
+c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',64,64,8,2,0,0,0))+c(b'IDAT',zlib.compress((b'\0'+bytes([$shade]*192))*64))+c(b'IEND',b''))" > "$out/plain$shade.png"
+  wallpaper "$PWD/$out/plain$shade.png"
+  start 平时; at click 262 80; sleep 1; shot "w-$shade" 684 460; stop
+done
 for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name "$name.heic")"
   start 平时; at click 262 80; sleep 1; shot "w-$name" 684 460; stop
-done
 done
 start 平时; at right 180 170; sleep 1.5; screencapture -x "$out/menu.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
