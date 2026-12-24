@@ -5,7 +5,7 @@ Private, local-first personal tool. A single clean desktop widget for Codex, Cla
 ## Use on your own devices
 
 - **macOS:** run `./macos/build.sh`, then double-click `build/QuotaGlass.app`. Click the ring in the menu bar to open the panel, and click a provider's ring for its details. Right-click the panel or the menu bar icon to refresh, pin the panel to the desktop, keep it in front, or quit. It is not a registered WidgetKit widget. A native WidgetKit extension requires full Xcode and separate registration; the current app is a buildable desktop-level equivalent.
-- **Windows:** with Node.js 20+ installed, double-click `windows/Open-QuotaGlass.cmd`. Uses WPF, no browser or account transmission. Right-click to quit.
+- **Windows:** with Node.js 20+ installed, double-click `windows/Open-Light-Tray.cmd` for the minimal native .NET tray mode (no persistent PowerShell, WPF, Electron or webview). The tray refreshes with the same core; its menu can switch to the original desktop widget. For the original WPF desktop widget directly, use `windows/Open-QuotaGlass.cmd`. Right-click to quit. The Google CLI is an external official binary, not bundled in the project.
 - Both refresh every five minutes; no persistent Node, Python or browser process. Windows checks the refresh process only while it is running. Recent Codex telemetry reads at most 12 recent files, at most 512 KiB each; the old archive is not walked. The `--demo` flag is visibly separate from live usage.
 
 ## Data sources
