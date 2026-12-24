@@ -1,7 +1,7 @@
 //! The tray icon, the panels it opens, and what happens when.
 
 use crate::festival::{self, Festival};
-use crate::paint::{bubble, pixel_size, tray, Backdrop, Hit, Icon, BUBBLE, MARGIN};
+use crate::paint::{bubble, pixel_size, tray, Backdrop, Hit, BUBBLE, MARGIN};
 use crate::panel::{Content, Panel, MINUTES, MOTION};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
@@ -54,22 +54,22 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
     last_event: f64,
-    greeted: String,
+    /// The last year whose end was counted down.
+    counted_down: i64,
     opened: bool,
     pinned: Option<(i32, i32)>,
     in_front: bool,
 }
 
 struct Note {
-    provider: Option<String>,
-    symbol: &'static str,
+    provider: String,
     title: String,
     body: Vec<String>,
 }
 
 struct Bubble {
     window: HWND,
-    provider: Option<String>,
+    provider: String,
 }
 
 impl Drop for Bubble {
@@ -306,7 +306,8 @@ impl App {
         (panel.left, panel.edge, panel.grows_up) = (left, edge, grows_up);
         panel.look_behind(&content!(self), false);
         panel.turn(provider.and_then(|id| self.readings.iter().position(|r| r.id == id)), true);
-        self.greet(&mut panel);
+        panel.wear(self.festival());
+        self.count_down_year(&mut panel);
         panel.draw(&content!(self));
         unsafe {
             SetWindowTextW(window, wide(&format!("QuotaGlass {}", summary(&self.readings).replace('\n', "，"))).as_ptr());
@@ -326,25 +327,17 @@ impl App {
         }
     }
 
-    /// Festivals show once a day, the first time the panel opens.
-    fn greet(&mut self, panel: &mut Panel) {
-        let today = local(self.today());
+    fn festival(&self) -> Option<Festival> {
         let all_full = self.readings.iter().all(|r| r.headline.is_some_and(|h| h >= 99.5));
-        let Some(festival) = festival::on(today, all_full) else { return };
-        let key = format!("{} {}", today.day, festival.name);
-        if self.options.date.is_none() {
-            if self.settings.greeted == key || self.still() {
-                return;
-            }
-            self.settings.greeted = key;
-            self.save();
-        }
-        panel.celebrate(&festival, festival::is_april_fools(today));
-        if festival::is_last_hour(today) {
-            panel.show_clock(60);
-        }
-        let Festival { name, greeting, symbol } = festival;
-        self.waiting.push(Note { provider: None, symbol, title: name.into(), body: vec![greeting.into()] });
+        festival::on(local(self.today()), all_full)
+    }
+
+    /// In the year's last hour, the first opening counts the seconds for a minute.
+    fn count_down_year(&mut self, panel: &mut Panel) {
+        let Some(year) = festival::ending_year(local(self.today())).filter(|y| self.settings.counted_down != *y) else { return };
+        self.settings.counted_down = year;
+        self.save();
+        panel.show_clock(60);
     }
 
     fn pin(&mut self, on: bool) {
@@ -361,6 +354,7 @@ impl App {
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("QuotaGlass"));
         let mut panel = Panel::new(window, true, &screen);
         (panel.left, panel.edge) = (x, y);
+        panel.wear(self.festival());
         panel.fit_on(&screen, &content!(self));
         self.settings.pinned = Some((panel.left, panel.edge));
         self.save();
@@ -404,8 +398,7 @@ impl App {
         // After a night asleep, yesterday's news is only noise.
         let fresh = |at: f64| self.still() || now - at < 6.0 * HOUR;
         let notes: Vec<Note> = news.iter().filter(|e| fresh(e.at)).map(|e| Note {
-            provider: Some(e.provider.clone()),
-            symbol: "",
+            provider: e.provider.clone(),
             title: event_title(e, now),
             body: event_body(e, now),
         }).collect();
@@ -415,7 +408,7 @@ impl App {
 
     fn tell(&mut self, title: &str, body: &str) {
         self.bubble = None;
-        self.waiting.insert(0, Note { provider: Some("claude".into()), symbol: "", title: title.into(), body: vec![body.into()] });
+        self.waiting.insert(0, Note { provider: "claude".into(), title: title.into(), body: vec![body.into()] });
         self.show_bubble();
     }
 
@@ -438,8 +431,7 @@ impl App {
         let top = if up { edge - pixels(BUBBLE.1) } else { edge };
         let (x, y) = (left - pixels(MARGIN), top - pixels(MARGIN));
         let behind: Option<Backdrop> = system::backdrop(x, y, BUBBLE, screen.scale);
-        let icon = note.provider.as_deref().map_or(Icon::Symbol(note.symbol), Icon::Provider);
-        let canvas = bubble(icon, &note.title, &note.body, screen.scale, &mut Fonts::default(), behind.as_ref());
+        let canvas = bubble(&note.provider, &note.title, &note.body, screen.scale, &mut Fonts::default(), behind.as_ref());
         debug_assert_eq!((canvas.width, canvas.height), pixel_size(BUBBLE, screen.scale));
         let title = format!("{}，{}", note.title, note.body.join("，"));
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, wide(&title).as_ptr());
@@ -478,6 +470,10 @@ impl App {
             }
             MINUTES => {
                 self.readings = readings(self.state.as_ref(), when::now());
+                let festival = self.festival();
+                if let Some(p) = self.panel(window) {
+                    p.wear(festival);
+                }
                 if self.pinned.as_ref().is_some_and(|p| p.window == window) && self.dragging.is_none() {
                     self.look_behind_pinned();
                 } else {
@@ -495,11 +491,8 @@ impl App {
 
     fn click(&mut self, window: HWND, at: POINT) -> After {
         if self.bubble.as_ref().is_some_and(|b| b.window == window) {
-            let provider = self.bubble.take().and_then(|mut b| b.provider.take());
-            match provider {
-                Some(id) => self.open_popup(Some(&id)),
-                None => self.show_bubble(),
-            }
+            let provider = self.bubble.take().map(|mut b| std::mem::take(&mut b.provider));
+            self.open_popup(provider.as_deref());
             return After::Nothing;
         }
         match self.hit(window, at) {

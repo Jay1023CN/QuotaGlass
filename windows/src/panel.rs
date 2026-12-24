@@ -1,6 +1,6 @@
 //! One glass panel on screen: where it sits, what is moving on it, and its pixels.
 
-use crate::festival::Festival;
+use crate::festival::{Festival, PLAY_TIME};
 use crate::paint::*;
 use crate::refresh::State;
 use crate::system::{backdrop, backdrop_behind, present, reduce_motion, Screen};
@@ -37,8 +37,7 @@ pub struct Panel {
     last_step: Instant,
     shown_at: Instant,
     clock_until: Option<Instant>,
-    falling: Option<(&'static str, Instant)>,
-    backwards: bool,
+    festival: Option<Festival>,
     fonts: Fonts,
     backdrop: Option<Backdrop>,
     sheet: Option<Canvas>,
@@ -65,7 +64,7 @@ impl Panel {
         Self {
             window, pinned, left: 0, edge: 0, grows_up: false, scale: screen.scale, detail: None, hovered: None,
             focus: None, open_from: 0.0, open: 0.0, is_open: false, turned: now, levels: HashMap::new(), last_step: now,
-            shown_at: now, clock_until: None, falling: None, backwards: false, fonts: Fonts::default(), backdrop: None,
+            shown_at: now, clock_until: None, festival: None, fonts: Fonts::default(), backdrop: None,
             sheet: None,
         }
     }
@@ -117,12 +116,13 @@ impl Panel {
         self.move_on();
     }
 
-    pub fn celebrate(&mut self, festival: &Festival, backwards: bool) {
-        self.backwards = backwards;
-        if !reduce_motion() {
-            self.falling = Some((festival.symbol, Instant::now()));
-        }
-        self.move_on();
+    pub fn wear(&mut self, festival: Option<Festival>) {
+        self.festival = festival;
+    }
+
+    /// Seconds into the festival movement; past its end when motion is reduced.
+    fn time(&self) -> f64 {
+        if reduce_motion() { PLAY_TIME } else { self.shown_at.elapsed().as_secs_f64().min(PLAY_TIME) }
     }
 
     /// Run the motion timer; `step` stops it once nothing moves.
@@ -180,10 +180,7 @@ impl Panel {
                 moving = true;
             }
         }
-        if self.falling.is_some_and(|(_, start)| start.elapsed().as_secs_f64() > FALL_TIME) {
-            self.falling = None;
-        }
-        moving |= self.falling.is_some() || self.alpha() < 1.0;
+        moving |= (self.festival.is_some() && self.time() < PLAY_TIME) || self.alpha() < 1.0;
         if !moving {
             unsafe { KillTimer(self.window, MOTION) };
         }
@@ -211,8 +208,8 @@ impl Panel {
             updated,
             failure: content.failure,
             is_clock: self.clock_until.is_some(),
-            backwards: self.backwards,
-            falling: self.falling.map(|(symbol, start)| (symbol, start.elapsed().as_secs_f64())),
+            festival: self.festival,
+            time: self.time(),
         })
     }
 

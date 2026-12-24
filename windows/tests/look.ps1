@@ -23,7 +23,15 @@ function Memory($process, $name) {
     if ($process.HasExited) { throw 'QuotaGlass ended early' }
 }
 
-# Live, with nothing signed in: the panel opens by itself the first time.
+# A stand-in Codex, installed the way npm does it, and one reply from Claude Code.
+$codex = Join-Path $env:TEMP 'codex.cmd'
+Set-Content $codex ('@node "{0}" %*' -f (Join-Path $PSScriptRoot 'fake-codex.mjs'))
+$env:QUOTAGLASS_CODEX = $codex
+$soon = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($soon + 11000) + '},"seven_day":{"used_percentage":51,"resets_at":' + ($soon + 200000) + '}}}'
+'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
+
+# Live: the panel opens by itself the first time.
 $live = Start-Process $Program -PassThru
 Start-Sleep 4; Picture 'first-run'; Memory $live 'panel open'
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
@@ -36,7 +44,14 @@ Start-Sleep 2; Picture 'keyboard'
 Start-Sleep 20; Memory $live 'tray only, later'
 Get-ChildItem $env:QUOTAGLASS_DATA_DIR | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length } | Tee-Object (Join-Path $Out 'files.txt')
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Encoding utf8 | Set-Content (Join-Path $Out 'state.json') -Encoding utf8
+$left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*fake-codex*')
+if ($left.Count) { throw 'A refresh left its tools running' }
 Stop-Process $live
+
+# Pinned, in front so the runner's own window does not hide it.
+Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[420,40],"inFront":true,"opened":true}'
+$p = Start-Process $Program -PassThru
+Start-Sleep 5; Picture 'pinned'; Memory $p 'pinned'; Stop-Process $p
 
 $shots = @(Get-ChildItem $Scenarios -Filter *.json | Where-Object { $_.BaseName -in '展开明细', '快用完了' })
 foreach ($file in $shots) {
@@ -44,4 +59,4 @@ foreach ($file in $shots) {
     Start-Sleep 3; Picture $file.BaseName; Memory $p $file.BaseName; Stop-Process $p
 }
 $p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
-Start-Sleep -Milliseconds 2800; Picture 'festival'; Stop-Process $p
+Start-Sleep -Milliseconds 2800; Picture 'festival'; Memory $p 'festival, moving'; Stop-Process $p

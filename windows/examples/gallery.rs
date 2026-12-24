@@ -6,11 +6,13 @@ fn main() {}
 
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
+    use quotaglass::festival::{self, Festival, PLAY_TIME};
     use quotaglass::paint::*;
     use quotaglass::refresh::State;
     use quotaglass::sources::read_json;
     use quotaglass::text::Fonts;
     use quotaglass::view::{event_body, event_title, readings, updated_text};
+    use quotaglass::when::{days_from_civil, Local};
     use std::collections::HashMap;
     use std::path::PathBuf;
 
@@ -31,8 +33,16 @@ fn main() -> std::io::Result<()> {
     let mut fonts = Fonts::default();
     let mut files: Vec<PathBuf> = std::fs::read_dir(from)?.flatten().map(|e| e.path()).collect();
     files.sort();
-    let mut slowest = 0.0f64;
-    for file in files {
+    let mut times: Vec<f64> = Vec::new();
+    let mut jobs: Vec<(PathBuf, String, Option<Festival>)> =
+        files.iter().map(|f| (f.clone(), f.file_stem().unwrap_or_default().to_string_lossy().into_owned(), None)).collect();
+    if let Some(usual) = files.iter().find(|f| f.file_stem().is_some_and(|n| n == "平时")) {
+        let days = (0..365).map(|d| Local { day: days_from_civil(2027, 1, 1) + d, hour: 12, minute: 0, second: 0 });
+        let mut festivals: Vec<Festival> = days.filter_map(|d| festival::on(d, false)).collect();
+        festivals.dedup();
+        jobs.extend(festivals.into_iter().map(|f| (usual.clone(), format!("节日-{}", f.name), Some(f))));
+    }
+    for (file, name, festival) in jobs {
         let Some(state) = read_json::<State>(&file) else { continue };
         let now = state.providers.iter().flat_map(|p| &p.windows).map(|w| w.observed_at).fold(0.0, f64::max);
         let readings = readings(Some(&state), now);
@@ -43,7 +53,7 @@ fn main() -> std::io::Result<()> {
         let scene = Scene {
             readings: &readings, dials: &dials, levels: &levels, detail, open: detail.is_some() as u8 as f64,
             hovered: None, focus: None, updated: &updated, failure: state.failure.as_deref(), is_clock: false,
-            backwards: false, falling: None,
+            festival, time: PLAY_TIME,
         };
         let backdrop = |size: (f64, f64)| {
             let (w, h) = Backdrop::size(size.0, size.1);
@@ -58,12 +68,10 @@ fn main() -> std::io::Result<()> {
         let behind = backdrop(scene.size());
         let start = std::time::Instant::now();
         let mut canvases = vec![scene.paint(scale, &mut fonts, Some(&behind), &mut None)];
-        slowest = slowest.max(start.elapsed().as_secs_f64());
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
         for e in &state.events {
-            let icon = Icon::Provider(&e.provider);
-            canvases.push(bubble(icon, &event_title(e, now), &event_body(e, now), scale, &mut fonts, Some(&backdrop(BUBBLE))));
+            canvases.push(bubble(&e.provider, &event_title(e, now), &event_body(e, now), scale, &mut fonts, Some(&backdrop(BUBBLE))));
         }
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         for (i, canvas) in canvases.iter().enumerate() {
             let mut bytes = Vec::with_capacity(54 + canvas.pixels.len() * 4);
             bytes.extend(b"BM");
@@ -82,6 +90,6 @@ fn main() -> std::io::Result<()> {
             std::fs::write(to.join(format!("{name}{}.bmp", if i > 0 { format!("-提示{i}") } else { String::new() })), bytes)?;
         }
     }
-    println!("slowest panel: {:.1} ms", slowest * 1000.0);
+    println!("first panel {:.1} ms, last {:.1} ms", times[0], times[times.len() - 1]);
     Ok(())
 }

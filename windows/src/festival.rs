@@ -1,14 +1,51 @@
-//! A small surprise the first time the panel opens on a day worth marking. The list matches the Mac version.
+//! How the rings dress up on a day worth marking. The share that is lit never changes.
+//! The list matches `Festival` in the Mac version.
 
 use crate::when::{civil, Local};
+use std::f64::consts::{PI, TAU};
+use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+pub const MARKS: usize = 72;
+/// The movement plays for this many seconds when the panel opens, then the rings rest.
+pub const PLAY_TIME: f64 = 6.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Shape {
+    #[default]
+    Ring,
+    Heart,
+    Crescent,
+    Wave,
+    /// Every nth mark is longer.
+    Rays(usize),
+    /// Each mark is as long as its digit.
+    Digits(&'static [u8]),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Motion {
+    #[default]
+    Still,
+    Twinkle,
+    Chase,
+    Breathe,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Festival {
     pub name: &'static str,
-    pub greeting: &'static str,
-    /// A character from Segoe UI Symbol.
-    pub symbol: &'static str,
+    /// Colors taken in turn, `run` marks at a time. Empty keeps each provider's own.
+    pub palette: &'static [u32],
+    pub run: usize,
+    pub shape: Shape,
+    pub motion: Motion,
+    pub reversed: bool,
 }
+
+/// The digits of pi, as many as there are marks.
+const DIGITS: &[u8] = b"314159265358979323846264338327950288419716939937510582097494459230781640";
+/// "1024" in ASCII, where a one is a long mark.
+const BITS: &[u8] = b"11881118118811111188118111881811";
 
 /// Month and day of 春节, 元宵, 端午, 七夕, 中秋 and 重阳, from 2026 on.
 const LUNAR: [[u16; 6]; 20] = [
@@ -34,10 +71,6 @@ const LUNAR: [[u16; 6]; 20] = [
     [217, 303, 619, 819, 925, 1018],
 ];
 
-const fn festival(name: &'static str, greeting: &'static str, symbol: &'static str) -> Option<Festival> {
-    Some(Festival { name, greeting, symbol })
-}
-
 fn date(day: i64) -> (i64, u16) {
     let (year, month, day) = civil(day);
     (year, (month * 100 + day) as u16)
@@ -48,45 +81,123 @@ fn lunar(day: i64) -> Option<usize> {
     LUNAR.get(usize::try_from(year - 2026).ok()?)?.iter().position(|d| *d == date)
 }
 
+const fn dress(name: &'static str, palette: &'static [u32], run: usize, shape: Shape, motion: Motion) -> Option<Festival> {
+    Some(Festival { name, palette, run, shape, motion, reversed: false })
+}
+
 pub fn on(now: Local, all_full: bool) -> Option<Festival> {
+    use {Motion::*, Shape::*};
     if lunar(now.day + 1) == Some(0) {
-        return festival("除夕快乐", "辛苦一年，额度明年再用", "🎆");
+        return dress("除夕", &[0xFFD24D, 0xFF5B4A, 0xFF8FC0], 1, Rays(3), Twinkle);
     }
     match lunar(now.day) {
-        Some(0) => return festival("新年好", "祝你今年额度常满", "🎆"),
-        Some(1) => return festival("元宵快乐", "圆环也是圆的", "●"),
-        Some(2) => return festival("端午安康", "吃个粽子再写", "🍃"),
-        Some(3) => return festival("七夕快乐", "今天可以少写一点代码", "❤"),
-        Some(4) => return festival("中秋快乐", "月亮满格，额度也是", "🌕"),
-        Some(_) => return festival("重阳快乐", "登高望远，歇歇眼睛", "🍁"),
+        Some(0) => return dress("春节", &[0xFFD24D, 0xFF3B30, 0xFF3B30, 0xFF3B30], 1, Rays(4), Chase),
+        Some(1) => return dress("元宵", &[0xFFD27A, 0xFFF0C8], 3, Ring, Breathe),
+        Some(2) => return dress("端午", &[0x3FCF7F, 0x8BE8A8], 2, Wave, Still),
+        Some(3) => return dress("七夕", &[0xFF7AB8, 0xC89BFF], 4, Heart, Breathe),
+        Some(4) => return dress("中秋", &[0xFFE08A, 0xFFF1C2], 6, Crescent, Breathe),
+        Some(_) => return dress("重阳", &[0xFFB52E, 0xFFDD66], 1, Rays(2), Still),
         None => {}
     }
+    const RED: u32 = 0xFF3B30;
     match date(now.day).1 {
-        101 => festival("元旦快乐", "新的一年，从满格开始", "✨"),
-        214 => festival("情人节快乐", "代码可以等，人不能等", "❤"),
-        314 => festival("π 日快乐", "今天的圆环多转了 0.14 圈", "○"),
-        401 => festival("愚人节快乐", "圆环倒着转，数字是真的", "🎭"),
-        501 => festival("劳动节快乐", "让 AI 劳动，你休息", "☀"),
-        601 => festival("儿童节快乐", "今天的 bug 可以明天修", "🎈"),
-        1001 => festival("国庆快乐", "放假也有额度", "★"),
-        1024 => festival("程序员节快乐", "1024，一切正常", "⌨"),
-        1031 => festival("万圣节快乐", "不给额度就捣蛋", "🎃"),
-        1224 => festival("平安夜快乐", "今晚早点休息", "❄"),
-        1225 => festival("圣诞快乐", "愿你收到一张重置券", "❄"),
-        1231 => festival("今年最后一天", "一起倒数", "✨"),
-        _ if all_full => festival("三家都满格", "难得一见，放手去用", "✨"),
-        _ if (2..5).contains(&now.hour) => festival("夜深了", "额度会恢复，你也需要", "🌙"),
+        101 => dress("元旦", &[0xFFD96B, 0xFFFFFF], 6, Rays(6), Chase),
+        214 => dress("情人节", &[0xFF4D7D, 0xFF9DB8], 3, Heart, Breathe),
+        314 => dress("π 日", &[], 1, Digits(DIGITS), Chase),
+        401 => Some(Festival { name: "愚人节", run: 1, reversed: true, ..Default::default() }),
+        501 => dress("劳动节", &[0xFFC02E, 0xFFE27A], 3, Rays(6), Chase),
+        601 => dress("儿童节", &[0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], 4, Wave, Still),
+        1001 => dress("国庆", &[0xFFD84A, RED, RED, RED, RED, RED, RED, RED, RED], 1, Rays(9), Twinkle),
+        1024 => dress("10 月 24 日", &[0x3BE37E], 1, Digits(BITS), Chase),
+        1031 => dress("万圣节", &[0xFF8A1F, 0xA45BFF], 6, Ring, Twinkle),
+        1224 | 1225 => dress("圣诞", &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], 3, Ring, Twinkle),
+        1231 => dress("12 月 31 日", &[0xFFE3A0], 1, Ring, Chase),
+        _ if all_full => {
+            dress("三家都满格", &[0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], 12, Ring, Chase)
+        }
+        _ if (2..5).contains(&now.hour) => dress("深夜", &[0x8FA0FF, 0xC4CCFF], 6, Ring, Breathe),
         _ => None,
     }
 }
 
-pub fn is_april_fools(now: Local) -> bool {
-    date(now.day).1 == 401
+/// The year now ending, in its last hour.
+pub fn ending_year(now: Local) -> Option<i64> {
+    let (year, day) = date(now.day);
+    (day == 1231 && now.hour == 23).then_some(year)
 }
 
-/// The last hour of the year, when the dials count down with you.
-pub fn is_last_hour(now: Local) -> bool {
-    date(now.day).1 == 1231 && now.hour == 23
+/// Evenly spaced points around a heart, clockwise from its notch, with y pointing down.
+fn heart() -> &'static [(f64, f64)] {
+    static POINTS: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
+    POINTS.get_or_init(|| {
+        let outline: Vec<(f64, f64)> = (0..=720)
+            .map(|step| {
+                let t = step as f64 / 720.0 * TAU;
+                let y = 13.0 * t.cos() + 2.5 - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+                (16.0 * t.sin().powi(3) * 2.7, y * -2.7)
+            })
+            .collect();
+        let mut lengths = vec![0.0];
+        for pair in outline.windows(2) {
+            lengths.push(lengths[lengths.len() - 1] + (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1));
+        }
+        let total = lengths[lengths.len() - 1];
+        (0..MARKS).map(|i| outline[lengths.partition_point(|l| *l < total * i as f64 / MARKS as f64)]).collect()
+    })
+}
+
+impl Festival {
+    pub fn color(&self, i: usize) -> Option<[f64; 3]> {
+        let hex = self.palette.get(i / self.run.max(1) % self.palette.len().max(1))?;
+        Some([16, 8, 0].map(|shift| (hex >> shift & 0xFF) as f64 / 255.0))
+    }
+
+    /// How much brighter (up to 1) or fainter (down to -1) a mark is, `time` seconds after opening.
+    pub fn glow(&self, i: usize, time: f64) -> f64 {
+        // The last second eases the movement out.
+        let strength = (PLAY_TIME - time).clamp(0.0, 1.0);
+        let group = i / self.run.max(1);
+        strength
+            * match self.motion {
+                Motion::Still => 0.0,
+                Motion::Twinkle => 0.7 * (time * 5.0 + (group % 4) as f64 * 1.9 + group as f64 * 0.7).sin(),
+                Motion::Breathe => 0.55 * (time * 2.6).sin(),
+                Motion::Chase => (1.0 - (time * 40.0 - i as f64).rem_euclid(MARKS as f64) / 16.0).max(0.0),
+            }
+    }
+
+    /// The inner and outer end of a mark, from the ring's center with y pointing down.
+    pub fn mark(&self, i: usize, leading: bool, time: f64) -> ((f64, f64), (f64, f64)) {
+        let turn = i as f64 / MARKS as f64 * TAU * if self.reversed { -1.0 } else { 1.0 };
+        // The leading mark reaches a little further in.
+        let (mut outer, mut length) = (42.0, if leading { 11.0 } else { 8.5 });
+        match self.shape {
+            Shape::Ring => {}
+            Shape::Heart => {
+                let point = heart()[i];
+                let scale = 1.0 - if leading { 9.5 } else { 7.0 } / point.0.hypot(point.1);
+                return ((point.0 * scale, point.1 * scale), point);
+            }
+            Shape::Crescent => length = 4.0 + 9.0 * (1.0 + (turn - 1.25 * PI).cos()) / 2.0 + if leading { 2.5 } else { 0.0 },
+            Shape::Wave => {
+                let swing = 1.0 + 1.2 * (PLAY_TIME - time).clamp(0.0, 1.0);
+                outer += swing * (turn * 6.0 - time.min(PLAY_TIME) * 5.0).sin();
+            }
+            Shape::Rays(every) => {
+                if i % every == 0 {
+                    outer += 3.0;
+                    length += 3.0;
+                }
+            }
+            Shape::Digits(digits) => {
+                outer += 1.0;
+                length = 4.0 + (digits[i % digits.len()] - b'0') as f64 + if leading { 1.5 } else { 0.0 };
+            }
+        }
+        let (sin, cos) = turn.sin_cos();
+        let inner = outer - length;
+        ((inner * sin, -inner * cos), (outer * sin, -outer * cos))
+    }
 }
 
 #[cfg(test)]
@@ -101,13 +212,29 @@ mod tests {
 
     #[test]
     fn lunar_and_fixed_days() {
-        assert_eq!(name(2027, 2, 5, 12), "除夕快乐");
-        assert_eq!(name(2027, 2, 6, 12), "新年好");
-        assert_eq!(name(2030, 2, 3, 12), "新年好");
-        assert_eq!(name(2026, 9, 25, 12), "中秋快乐");
-        assert_eq!(name(2026, 12, 24, 3), "平安夜快乐");
-        assert_eq!(name(2026, 11, 3, 3), "夜深了");
+        assert_eq!(name(2027, 2, 5, 12), "除夕");
+        assert_eq!(name(2027, 2, 6, 12), "春节");
+        assert_eq!(name(2030, 2, 3, 12), "春节");
+        assert_eq!(name(2026, 9, 25, 12), "中秋");
+        assert_eq!(name(2026, 12, 24, 3), "圣诞");
+        assert_eq!(name(2026, 11, 3, 3), "深夜");
         assert_eq!(name(2026, 11, 3, 12), "");
-        assert_eq!(name(2090, 1, 1, 12), "元旦快乐");
+        assert_eq!(name(2090, 1, 1, 12), "元旦");
+    }
+
+    #[test]
+    fn marks_stay_inside_their_column() {
+        let days = (0..366).map(|d| Local { day: days_from_civil(2027, 1, 1) + d, hour: 12, minute: 0, second: 0 });
+        for festival in days.filter_map(|d| on(d, true)) {
+            for i in 0..MARKS {
+                for time in [0.0, 0.4, 3.0, PLAY_TIME] {
+                    let (inner, outer) = festival.mark(i, true, time);
+                    let glow = festival.glow(i, time);
+                    assert!(inner.0.hypot(inner.1) < outer.0.hypot(outer.1) && outer.0.hypot(outer.1) < 52.0, "{}", festival.name);
+                    assert!(outer.0.abs() < 50.0 && (-1.0..=1.0).contains(&glow), "{}", festival.name);
+                }
+                assert_eq!(festival.glow(i, PLAY_TIME), 0.0);
+            }
+        }
     }
 }

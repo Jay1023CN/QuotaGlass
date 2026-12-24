@@ -234,7 +234,7 @@ pub fn event_title(e: &Event, now: f64) -> String {
         "announced" if codex => "Tibo 重置了 Codex 额度".into(),
         "announced" => format!("官方重置了 {name} 额度"),
         "card" => format!("已用重置券，{name} 额度恢复"),
-        "card-likely" => format!("{name} 额度恢复，应该是用了重置券"),
+        "card-likely" => format!("{name} 应该是用了重置券"),
         "card-added" => format!("{name} 多了一张重置券"),
         "card-announced" => format!("{name} 发了重置券"),
         "announcement" if codex => "Tibo 宣布重置 Codex 额度".into(),

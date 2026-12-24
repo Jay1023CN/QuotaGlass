@@ -42,7 +42,6 @@ impl Fonts {
                 Font::Text => (&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"], 400),
                 Font::Strong => (&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"], 700),
                 Font::Number => (&["Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI"], 600),
-                Font::Symbol => (&["Segoe UI Symbol"], 400),
             };
             let make = |name: &str| unsafe {
                 CreateFontW(

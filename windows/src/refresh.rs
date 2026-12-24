@@ -107,9 +107,9 @@ pub fn run(fetch: fn(&str, &str) -> Option<Vec<u8>>) -> std::io::Result<()> {
             }
             let now = crate::when::now();
             let signal = get("codex-resets.com", "/api/v1/status").map(|body| parse_signal(&body, now));
-            // This one changes rarely, so a copy serves for half an hour.
+            // This one changes rarely, so a copy serves for ten minutes.
             let feeds = match cached {
-                Some(copy) if now - copy.checked_at < 30.0 * MINUTE => Some(copy),
+                Some(copy) if now - copy.checked_at < 10.0 * MINUTE => Some(copy),
                 copy => get("claude-resets.com", "/api/resets")
                     .map(|body| FeedCache { checked_at: now, feeds: parse_announcements(&body, now) })
                     .or(copy),

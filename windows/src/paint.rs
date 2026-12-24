@@ -1,6 +1,7 @@
 //! Drawing the panel in plain memory: glass, tick rings, marks and text, with no graphics runtime loaded.
 //! Sizes are in points; `scale` turns them into pixels.
 
+use crate::festival::{Festival, Shape, MARKS};
 use crate::view::{Dial, Line, Reading};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -23,7 +24,7 @@ pub fn detail_height(r: &Reading) -> f64 {
 
 /// Room for five rings, more when a sixth shows up.
 pub fn panel_width(readings: &[Reading]) -> f64 {
-    24.0 + GAP * 2.0 + readings.iter().map(|r| r.dials.len()).sum::<usize>().max(5) as f64 * 96.0
+    24.0 + GAP * 2.0 + readings.iter().map(|r| r.dials.len()).sum::<usize>().max(5) as f64 * 100.0
 }
 
 #[derive(Clone)]
@@ -46,8 +47,6 @@ pub enum Font {
     Text,
     Strong,
     Number,
-    /// Small pictures for festivals.
-    Symbol,
 }
 
 pub trait Type {
@@ -274,22 +273,31 @@ fn glass(canvas: &mut Canvas, (width, height): (f64, f64), radius: f64, scale: f
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn ring(canvas: &mut Canvas, id: &str, level: f64, low: bool, center: (f64, f64), scale: f64, zoom: f64, alpha: f64, backwards: bool) {
-    const COUNT: usize = 72;
-    let lit = lit_marks(level, COUNT);
-    for i in 0..COUNT {
-        let turn = if backwards { -1.0 } else { 1.0 };
-        let (sin, cos) = (turn * i as f64 / COUNT as f64 * std::f64::consts::TAU).sin_cos();
-        let at = |r: f64| ((center.0 + sin * r * zoom) * scale, (center.1 - cos * r * zoom) * scale);
-        if i < lit {
-            // The leading mark reaches a little further in.
-            let inner = if i == lit - 1 { 31.0 } else { 33.5 };
-            let color = tint(id, if low { 0.0 } else { 100.0 }, i as f64 / (lit.max(2) - 1) as f64);
-            canvas.stroke(at(inner), at(42.0), 1.9 * scale, color, alpha);
-        } else {
-            canvas.stroke(at(33.5), at(42.0), 1.5 * scale, WHITE, 0.34 * alpha);
+/// How one ring looks right now.
+struct Look<'a> {
+    provider: &'a str,
+    level: f64,
+    low: bool,
+    zoom: f64,
+    alpha: f64,
+    festival: Festival,
+    time: f64,
+}
+
+fn ring(canvas: &mut Canvas, look: &Look, (x, y): (f64, f64), scale: f64) {
+    let lit = lit_marks(look.level, MARKS);
+    for i in 0..MARKS {
+        let (inner, outer) = look.festival.mark(i, i + 1 == lit, look.time);
+        let at = |p: (f64, f64)| ((x + p.0 * look.zoom) * scale, (y + p.1 * look.zoom) * scale);
+        if i >= lit {
+            canvas.stroke(at(inner), at(outer), 1.5 * scale, WHITE, 0.34 * look.alpha);
+            continue;
         }
+        let own = tint(look.provider, if look.low { 0.0 } else { 100.0 }, i as f64 / (lit.max(2) - 1) as f64);
+        let color = look.festival.color(i).filter(|_| !look.low).unwrap_or(own);
+        let glow = look.festival.glow(i, look.time);
+        let (color, alpha) = if glow > 0.0 { (mix(color, WHITE, glow * 0.7), 1.0) } else { (color, 1.0 + glow * 0.75) };
+        canvas.stroke(at(inner), at(outer), 1.9 * scale, color, alpha * look.alpha);
     }
 }
 
@@ -347,13 +355,12 @@ pub struct Scene<'a> {
     pub updated: &'a str,
     pub failure: Option<&'a str>,
     pub is_clock: bool,
-    pub backwards: bool,
-    /// A symbol raining down, and for how many seconds it has.
-    pub falling: Option<(&'a str, f64)>,
+    /// What the rings wear today, and for how many seconds the panel has been open.
+    pub festival: Option<Festival>,
+    pub time: f64,
 }
 
 pub const FAILURE: f64 = 34.0;
-pub const FALL_TIME: f64 = 5.0;
 
 impl Scene<'_> {
     pub fn size(&self) -> (f64, f64) {
@@ -394,8 +401,9 @@ impl Scene<'_> {
         // Text and marks cast a shadow; the ticks stay crisp without one.
         let mut layer = Canvas::new(w, h);
         let mut pen = Pen { canvas: &mut layer, fonts, scale };
-        // Behind the figures, so they stay readable.
-        self.fall(&mut pen, width, height);
+        let festival = self.festival.filter(|_| !self.is_clock).unwrap_or_default();
+        // A heart leaves less room, and more of it below the notch.
+        let (logo, drop) = if festival.shape == Shape::Heart { (21.0, 3.0) } else { (27.0, 0.0) };
         let (columns, column) = self.columns();
         for (i, dial) in self.dials.iter().enumerate() {
             let (x, y) = (MARGIN + columns[i], MARGIN + 64.0);
@@ -406,8 +414,8 @@ impl Scene<'_> {
             let low = !self.is_clock && dial.remaining.unwrap_or(0.0) <= 10.0;
             let zoom = if self.hovered == Some(i) { 1.035 } else { 1.0 };
             let level = self.levels.get(&dial.id).copied().unwrap_or(0.0);
-            ring(&mut canvas, &dial.provider, level, low, (x, y), scale, zoom, alpha, self.backwards);
-            mark(pen.canvas, &dial.provider, x, y, 27.0 * zoom, scale, if dial.remaining.is_none() { 0.55 * alpha } else { alpha });
+            ring(&mut canvas, &Look { provider: &dial.provider, level, low, zoom, alpha, festival, time: self.time }, (x, y), scale);
+            mark(pen.canvas, &dial.provider, x, y + drop, logo * zoom, scale, if dial.remaining.is_none() { 0.55 * alpha } else { alpha });
             pen.figure(&dial.value, x, MARGIN + 127.0, alpha);
             pen.text(&dial.title, Font::Strong, 12.0, x, MARGIN + 151.0, 0.5, alpha, column - 2.0);
             pen.text(&dial.caption, Font::Text, 11.5, x, MARGIN + 168.0, 0.5, 0.82 * alpha, column);
@@ -456,21 +464,6 @@ impl Scene<'_> {
         }
     }
 
-    fn fall(&self, pen: &mut Pen, width: f64, height: f64) {
-        let Some((symbol, time)) = self.falling else { return };
-        for i in 0..16 {
-            // Scattered, but the same way every time.
-            let seed = i as f64;
-            let x = MARGIN + (seed * 0.618).fract() * width + (time * 1.4 + seed).sin() * 7.0;
-            let y = MARGIN + time * (46.0 + (seed * 0.377).fract() * 40.0) - 20.0 - seed * 7.0;
-            let edge = (y - MARGIN).min(MARGIN + height - y).min(x - MARGIN).min(MARGIN + width - x);
-            let alpha = (FALL_TIME - time).clamp(0.0, 1.0) * ((edge - 10.0) / 10.0).clamp(0.0, 1.0) * 0.8;
-            if alpha > 0.0 {
-                pen.text(symbol, Font::Symbol, 13.0 + (seed * 0.271).fract() * 9.0, x, y, 0.5, alpha, 60.0);
-            }
-        }
-    }
-
     /// Which ring, or the more button, lies at a point given in points from the canvas corner.
     pub fn hit(&self, x: f64, y: f64) -> Hit {
         let (x, y) = (x - MARGIN, y - MARGIN);
@@ -502,26 +495,15 @@ pub fn pixel_size((width, height): (f64, f64), scale: f64) -> (usize, usize) {
     (pixels(width), pixels(height))
 }
 
-#[derive(Clone, Copy)]
-pub enum Icon<'a> {
-    Provider(&'a str),
-    Symbol(&'a str),
-}
-
 /// The small note that says why an allowance changed.
-pub fn bubble(icon: Icon, title: &str, body: &[String], scale: f64, fonts: &mut dyn Type, backdrop: Option<&Backdrop>) -> Canvas {
+pub fn bubble(provider: &str, title: &str, body: &[String], scale: f64, fonts: &mut dyn Type, backdrop: Option<&Backdrop>) -> Canvas {
     let (w, h) = pixel_size(BUBBLE, scale);
     let mut canvas = Canvas::new(w, h);
     glass(&mut canvas, BUBBLE, 24.0, scale, backdrop);
     let mut layer = Canvas::new(canvas.width, canvas.height);
     let mut pen = Pen { canvas: &mut layer, fonts, scale };
     let (x, middle) = (MARGIN + 62.0, MARGIN + BUBBLE.1 / 2.0);
-    match icon {
-        Icon::Provider(id) => mark(pen.canvas, id, x - 27.0, middle, 26.0, scale, 1.0),
-        Icon::Symbol(symbol) => {
-            pen.text(symbol, Font::Symbol, 25.0, x - 27.0, middle, 0.5, 1.0, 50.0);
-        }
-    }
+    mark(pen.canvas, provider, x - 27.0, middle, 26.0, scale, 1.0);
     let limit = MARGIN + BUBBLE.0 - 16.0 - x;
     let mut y = middle - 9.0 * body.len() as f64;
     pen.text(title, Font::Strong, 13.0, x, y, 0.0, 1.0, limit);
@@ -537,7 +519,8 @@ pub fn bubble(icon: Icon, title: &str, body: &[String], scale: f64, fonts: &mut 
 pub fn tray(size: usize, lowest: Option<f64>, light_taskbar: bool) -> Canvas {
     let mut canvas = Canvas::new(size, size);
     let s = size as f64;
-    let count = 12;
+    // Small icons have no room for more.
+    let count = if size < 24 { 12 } else { 20 };
     let lit = lit_marks(lowest.unwrap_or(0.0), count);
     let ink = if light_taskbar { [0.1; 3] } else { WHITE };
     let color = if lowest.is_some_and(|v| v <= 10.0) { [1.0, 0.29, 0.31] } else { ink };
@@ -545,7 +528,7 @@ pub fn tray(size: usize, lowest: Option<f64>, light_taskbar: bool) -> Canvas {
         let (sin, cos) = (i as f64 / count as f64 * std::f64::consts::TAU).sin_cos();
         let at = |r: f64| (s / 2.0 + sin * r * s, s / 2.0 - cos * r * s);
         let on = i < lit;
-        canvas.stroke(at(0.27), at(0.45), s * 0.095, if on { color } else { ink }, if on { 1.0 } else { 0.35 });
+        canvas.stroke(at(0.27), at(0.45), s * if count == 12 { 0.095 } else { 0.067 }, if on { color } else { ink }, if on { 1.0 } else { 0.35 });
     }
     canvas
 }
