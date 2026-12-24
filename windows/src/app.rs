@@ -1,16 +1,17 @@
 //! The tray icon, the panels it opens, and what happens when.
 
 use crate::festival::{self, Festival};
-use crate::paint::{bubble, pixel_size, tray, Backdrop, Hit, BUBBLE, MARGIN};
-use crate::panel::{Content, Panel, MINUTES, MOTION};
+use crate::capsule::Capsule;
+use crate::paint::{tray, Hit, CAPSULE};
+use crate::panel::{Content, Panel, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
 use crate::system::{self, wide, Screen};
-use crate::text::Fonts;
-use crate::view::{event_body, event_title, readings, summary, Reading};
+use crate::view::{event_line, readings, reasons_to_cheer, summary, Reading};
 use crate::when::{self, local, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -41,11 +42,11 @@ const SHOW: u32 = WM_APP + 2;
 
 const REFRESH: usize = 10;
 const SOON: usize = 11;
-const BUBBLE_ENDS: usize = 12;
-const BUBBLE_WAITS: usize = 13;
+const CAPSULE_ENDS: usize = 12;
+const CAPSULE_WAITS: usize = 13;
 
 const EVERY: u32 = 5 * 60_000;
-const BUBBLE_TIME: u32 = 8_000;
+const CAPSULE_TIME: u32 = 6_500;
 
 static MAIN: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -54,6 +55,8 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
     last_event: f64,
+    /// The last reset of each provider that was celebrated.
+    cheered: HashMap<String, f64>,
     /// The last year whose end was counted down.
     counted_down: i64,
     opened: bool,
@@ -63,19 +66,7 @@ struct Settings {
 
 struct Note {
     provider: String,
-    title: String,
-    body: Vec<String>,
-}
-
-struct Bubble {
-    window: HWND,
-    provider: String,
-}
-
-impl Drop for Bubble {
-    fn drop(&mut self) {
-        unsafe { DestroyWindow(self.window) };
-    }
+    text: String,
 }
 
 #[derive(Default)]
@@ -94,11 +85,15 @@ struct App {
     readings: Vec<Reading>,
     failure: Option<String>,
     refresh: Option<(Child, Instant)>,
+    /// The running refresh was asked for, as opposed to the one every five minutes.
+    asked: bool,
+    /// What each ring showed last.
+    seen: RefCell<HashMap<String, f64>>,
     popup: Option<Panel>,
     popup_closed: Option<Instant>,
     pinned: Option<Panel>,
     dragging: Option<POINT>,
-    bubble: Option<Bubble>,
+    capsule: Option<Capsule>,
     waiting: Vec<Note>,
     icon: HICON,
 }
@@ -124,6 +119,8 @@ macro_rules! content {
             readings: &$app.readings,
             state: $app.state.as_ref(),
             refreshing: $app.refresh.is_some(),
+            asked: $app.asked && $app.refresh.is_some(),
+            seen: &$app.seen,
             failure: $app.failure.as_deref(),
         }
     };
@@ -157,11 +154,13 @@ impl App {
             state,
             options,
             refresh: None,
+            asked: false,
+            seen: RefCell::default(),
             popup: None,
             popup_closed: None,
             pinned: None,
             dragging: None,
-            bubble: None,
+            capsule: None,
             waiting: Vec::new(),
             icon: null_mut(),
         }
@@ -184,14 +183,14 @@ impl App {
 
     // ---- Refresh ----
 
-    fn refresh(&mut self) {
+    fn refresh(&mut self, asked: bool) {
         if self.still() || self.refresh.is_some() {
             return;
         }
         // A short process of its own does the reading, so its memory goes back to Windows each time.
         let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").creation_flags(0x0800_0000).spawn());
         match started {
-            Ok(child) => self.refresh = Some((child, Instant::now())),
+            Ok(child) => (self.refresh, self.asked) = (Some((child, Instant::now())), asked),
             Err(_) => self.failed(),
         }
         self.redraw();
@@ -223,7 +222,7 @@ impl App {
         // Away from the computer, half an hour between looks is enough.
         let age = self.state.as_ref().map_or(f64::MAX, |s| when::now() - s.updated_at);
         if system::idle_minutes() < 30 || age > 29.0 * MINUTE {
-            self.refresh();
+            self.refresh(false);
         }
     }
 
@@ -234,9 +233,34 @@ impl App {
             p.fit_on(&system::screen_at(POINT { x: p.left, y: p.edge }), &content!(self));
         }
         for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
-            panel.move_on();
+            panel.notice(&content!(self));
         }
+        self.cheer();
         self.redraw();
+    }
+
+    fn is_moving(&self) -> bool {
+        [&self.popup, &self.pinned].into_iter().flatten().any(Panel::is_moving) || self.capsule.as_ref().is_some_and(Capsule::is_moving)
+    }
+
+    /// Show the next moment of everything that moves.
+    fn next_frame(&mut self) {
+        let mut is_new = false;
+        for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten().filter(|p| p.is_moving()) {
+            panel.step(&content!(self));
+            if let Some((provider, at)) = panel.cheered().filter(|(p, at)| self.settings.cheered.get(*p) != Some(at)) {
+                self.settings.cheered.insert(provider.to_owned(), at);
+                is_new = true;
+            }
+            panel.draw(&content!(self));
+        }
+        if is_new {
+            self.save();
+        }
+        if self.capsule.as_mut().is_some_and(|c| c.is_moving() && !c.step()) {
+            self.capsule = None;
+            self.show_capsule();
+        }
     }
 
     fn redraw(&mut self) {
@@ -250,8 +274,7 @@ impl App {
     fn update_icon(&mut self, action: NOTIFY_ICON_MESSAGE) {
         unsafe {
             let size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()).max(16) as usize;
-            let lowest = self.readings.iter().filter_map(|r| r.headline).min_by(f64::total_cmp);
-            let icon = system::icon(&tray(size, lowest, system::light_taskbar()));
+            let icon = system::icon(&tray(size, self.lowest(), system::light_taskbar()));
             let mut data = self.icon_data();
             data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
             data.uCallbackMessage = FROM_TRAY;
@@ -266,6 +289,10 @@ impl App {
             }
             DestroyIcon(std::mem::replace(&mut self.icon, icon));
         }
+    }
+
+    fn lowest(&self) -> Option<f64> {
+        self.readings.iter().filter_map(|r| r.headline).min_by(f64::total_cmp)
     }
 
     fn icon_data(&self) -> NOTIFYICONDATAW {
@@ -295,17 +322,17 @@ impl App {
     // ---- Panels ----
 
     fn open_popup(&mut self, provider: Option<&str>) {
-        self.bubble = None;
+        self.capsule = None;
         self.popup = None;
-        system::settle();
+        system::wait_for_screen();
         self.readings = readings(self.state.as_ref(), when::now());
 
         let (left, edge, grows_up, screen) = self.place(crate::paint::panel_width(&self.readings));
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("QuotaGlass"));
-        let mut panel = Panel::new(window, false, &screen);
+        let mut panel = Panel::new(window, false, &screen, &content!(self));
         (panel.left, panel.edge, panel.grows_up) = (left, edge, grows_up);
         panel.look_behind(&content!(self), false);
-        panel.turn(provider.and_then(|id| self.readings.iter().position(|r| r.id == id)), true);
+        panel.turn(provider.and_then(|id| self.readings.iter().position(|r| r.id == id)), &content!(self), true);
         panel.wear(self.festival());
         self.count_down_year(&mut panel);
         panel.draw(&content!(self));
@@ -315,9 +342,10 @@ impl App {
             SetForegroundWindow(window);
         }
         self.popup = Some(panel);
-        self.show_bubble();
+        self.cheer();
+        self.show_capsule();
         if self.state.as_ref().is_none_or(|s| when::now() - s.updated_at > 2.0 * MINUTE) {
-            self.refresh();
+            self.refresh(false);
         }
     }
 
@@ -352,7 +380,7 @@ impl App {
         };
         let (x, y) = self.settings.pinned.unwrap_or((screen.work.left + 24, screen.work.top + 24));
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("QuotaGlass"));
-        let mut panel = Panel::new(window, true, &screen);
+        let mut panel = Panel::new(window, true, &screen, &content!(self));
         (panel.left, panel.edge) = (x, y);
         panel.wear(self.festival());
         panel.fit_on(&screen, &content!(self));
@@ -385,9 +413,9 @@ impl App {
         [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window)
     }
 
-    // ---- Bubbles ----
+    // ---- News ----
 
-    /// Queue a bubble for everything that happened since the last one shown.
+    /// Say what happened since the last time, one line for each thing.
     fn announce(&mut self) {
         let Some(state) = &self.state else { return };
         let now = when::now();
@@ -396,51 +424,56 @@ impl App {
         self.settings.last_event = newest;
         self.save();
         // After a night asleep, yesterday's news is only noise.
-        let fresh = |at: f64| self.still() || now - at < 6.0 * HOUR;
-        let notes: Vec<Note> = news.iter().filter(|e| fresh(e.at)).map(|e| Note {
-            provider: e.provider.clone(),
-            title: event_title(e, now),
-            body: event_body(e, now),
-        }).collect();
-        self.waiting.extend(notes);
-        self.show_bubble();
+        let oldest = if self.still() { 0.0 } else { now - 6.0 * HOUR };
+        for e in news.iter().filter(|e| e.at > oldest) {
+            let text = event_line(e, now);
+            if self.waiting.iter().all(|n| n.text != text) {
+                self.waiting.push(Note { provider: e.provider.clone(), text });
+            }
+        }
+        self.show_capsule();
     }
 
-    fn tell(&mut self, title: &str, body: &str) {
-        self.bubble = None;
-        self.waiting.insert(0, Note { provider: "claude".into(), title: title.into(), body: vec![body.into()] });
-        self.show_bubble();
+    /// Celebrate each reset once, on a panel that is open now or on the next one to open.
+    fn cheer(&mut self) {
+        let (Some(panel), Some(state)) = (self.popup.as_mut().or(self.pinned.as_mut()), &self.state) else { return };
+        for e in reasons_to_cheer(&state.events, |provider| self.settings.cheered.get(provider).copied().unwrap_or(0.0)) {
+            // Some of it may be used again by now.
+            let is_full = |r: &Reading| r.id == e.provider && r.dial.hands.iter().any(|h| h.remaining.is_some_and(|left| left >= 95.0));
+            if self.readings.iter().any(is_full) {
+                panel.cheer(&e.provider, e.at);
+            }
+        }
     }
 
-    fn show_bubble(&mut self) {
-        if self.bubble.is_some() || self.waiting.is_empty() {
+    fn tell(&mut self, text: &str) {
+        self.capsule = None;
+        self.waiting.insert(0, Note { provider: "claude".into(), text: text.into() });
+        self.show_capsule();
+    }
+
+    fn show_capsule(&mut self) {
+        if self.capsule.is_some() || self.waiting.is_empty() {
             return;
         }
         if system::is_busy() && self.popup.is_none() {
-            unsafe { SetTimer(self.main, BUBBLE_WAITS, 60_000, None) };
+            unsafe { SetTimer(self.main, CAPSULE_WAITS, 60_000, None) };
             return;
         }
         let note = self.waiting.remove(0);
-        let (mut left, mut edge, up, screen) = self.place(BUBBLE.0);
+        let (left, mut edge, up, screen) = self.place(CAPSULE);
         let pixels = |points: f64| (points * screen.scale).round() as i32;
         if let Some(p) = &self.popup {
-            // Beside the open panel, on the side it grows toward.
-            left = p.left;
+            // Clear of the open panel, on the side it grows toward.
             edge = if up { p.glass_top() - pixels(8.0) } else { p.glass_bottom() + pixels(8.0) };
         }
-        let top = if up { edge - pixels(BUBBLE.1) } else { edge };
-        let (x, y) = (left - pixels(MARGIN), top - pixels(MARGIN));
-        let behind: Option<Backdrop> = system::backdrop(x, y, BUBBLE, screen.scale);
-        let canvas = bubble(&note.provider, &note.title, &note.body, screen.scale, &mut Fonts::default(), behind.as_ref());
-        debug_assert_eq!((canvas.width, canvas.height), pixel_size(BUBBLE, screen.scale));
-        let title = format!("{}，{}", note.title, note.body.join("，"));
-        let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, wide(&title).as_ptr());
-        system::present(window, &canvas, x, y, 1.0);
+        let top = if up { edge - pixels(CAPSULE) } else { edge };
+        let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, wide(&note.text).as_ptr());
+        self.capsule = Some(Capsule::new(window, (note.provider, note.text), self.lowest(), (left, top), &screen));
         unsafe {
             ShowWindow(window, SW_SHOWNOACTIVATE);
-            SetTimer(self.main, BUBBLE_ENDS, BUBBLE_TIME, None);
+            SetTimer(self.main, CAPSULE_ENDS, CAPSULE_TIME, None);
         }
-        self.bubble = Some(Bubble { window, provider: note.provider });
     }
 
     // ---- Messages ----
@@ -450,23 +483,17 @@ impl App {
             REFRESH => self.on_clock(),
             SOON => {
                 unsafe { KillTimer(self.main, SOON) };
-                self.refresh();
+                self.refresh(false);
             }
-            BUBBLE_ENDS => {
-                unsafe { KillTimer(self.main, BUBBLE_ENDS) };
-                self.bubble = None;
-                self.show_bubble();
-            }
-            BUBBLE_WAITS => {
-                unsafe { KillTimer(self.main, BUBBLE_WAITS) };
-                self.show_bubble();
-            }
-            MOTION => {
-                let content = content!(self);
-                if let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window) {
-                    p.step(&content);
-                    p.draw(&content);
+            CAPSULE_ENDS => {
+                unsafe { KillTimer(self.main, CAPSULE_ENDS) };
+                if let Some(c) = &mut self.capsule {
+                    c.leave();
                 }
+            }
+            CAPSULE_WAITS => {
+                unsafe { KillTimer(self.main, CAPSULE_WAITS) };
+                self.show_capsule();
             }
             MINUTES => {
                 self.readings = readings(self.state.as_ref(), when::now());
@@ -490,13 +517,13 @@ impl App {
     }
 
     fn click(&mut self, window: HWND, at: POINT) -> After {
-        if self.bubble.as_ref().is_some_and(|b| b.window == window) {
-            let provider = self.bubble.take().map(|mut b| std::mem::take(&mut b.provider));
+        if self.capsule.as_ref().is_some_and(|b| b.window == window) {
+            let provider = self.capsule.take().map(|mut b| std::mem::take(&mut b.provider));
             self.open_popup(provider.as_deref());
             return After::Nothing;
         }
         match self.hit(window, at) {
-            Hit::Ring(i) => {
+            Hit::Dial(i) => {
                 let alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
                 self.press(window, i, alt);
             }
@@ -529,23 +556,19 @@ impl App {
             return;
         }
         let hit = self.hit(window, at);
-        let is_bubble = self.bubble.as_ref().is_some_and(|b| b.window == window);
+        let is_capsule = self.capsule.as_ref().is_some_and(|b| b.window == window);
         unsafe {
-            let hand = is_bubble || matches!(hit, Hit::Ring(_) | Hit::More);
+            let hand = is_capsule || matches!(hit, Hit::Dial(_) | Hit::More);
             SetCursor(LoadCursorW(null_mut(), if hand { IDC_HAND } else { IDC_ARROW }));
             let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
             TrackMouseEvent(&mut leave);
         }
-        self.hover(window, if let Hit::Ring(i) = hit { Some(i) } else { None });
+        self.hover(window, if let Hit::Dial(i) = hit { Some(i) } else { None });
     }
 
     fn hover(&mut self, window: HWND, ring: Option<usize>) {
-        let content = content!(self);
-        if let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window) {
-            if p.hovered != ring {
-                p.hovered = ring;
-                p.draw(&content);
-            }
+        if let Some(p) = self.panel(window) {
+            p.hover(ring);
         }
     }
 
@@ -567,13 +590,13 @@ impl App {
     fn key(&mut self, window: HWND, key: VIRTUAL_KEY) -> After {
         match key {
             VK_ESCAPE => self.close_popup(),
-            VK_F5 => self.refresh(),
+            VK_F5 => self.refresh(true),
             VK_APPS => return After::Menu(window),
             VK_LEFT | VK_RIGHT | VK_TAB => {
                 let back = key == VK_LEFT || (key == VK_TAB && unsafe { GetKeyState(VK_SHIFT as i32) } < 0);
                 let content = content!(self);
                 if let Some(p) = &mut self.popup {
-                    let count = p.ring_count(&content);
+                    let count = p.dial_count(&content);
                     p.focus = Some(match p.focus.filter(|f| *f < count) {
                         None if back => count - 1,
                         None => 0,
@@ -614,12 +637,12 @@ impl App {
 
     fn command(&mut self, command: u32) {
         match command {
-            1 => self.refresh(),
+            1 => self.refresh(true),
             2 => {
                 let on = self.pinned.is_none();
                 if on {
                     self.close_popup();
-                    system::settle();
+                    system::wait_for_screen();
                 }
                 self.pin(on);
             }
@@ -635,9 +658,9 @@ impl App {
             5 => {
                 let result = std::env::current_exe().map_or(Connected::Failed, |me| connect_claude(&claude_settings(), &me));
                 match result {
-                    Connected::Done | Connected::Already => self.tell("Claude Code 已接上", "下次用 Claude Code 后就会显示额度"),
-                    Connected::Occupied => self.tell("没有改动 Claude Code", "你已经有自己的状态栏，或关掉了钩子"),
-                    Connected::Failed => self.tell("没接上 Claude Code", "它的设置文件读不了，没有改动"),
+                    Connected::Done | Connected::Already => self.tell("Claude Code 已接上，下次用过后显示额度"),
+                    Connected::Occupied => self.tell("没有改动，Claude Code 已有自己的状态栏或关掉了钩子"),
+                    Connected::Failed => self.tell("没接上，Claude Code 的设置文件读不了"),
                 }
             }
             6 => system::open_link("https://codex-resets.com/zh-CN"),
@@ -792,7 +815,7 @@ pub fn run(options: Options) {
             if app.settings.pinned.is_some() {
                 app.pin(true);
             }
-            app.refresh();
+            app.refresh(false);
             app.announce();
             if app.still() {
                 let provider = app.state.as_ref().and_then(|s| s.provider.clone());
@@ -825,13 +848,16 @@ fn repair_claude(me: &std::path::Path) {
 }
 
 /// Wait for messages and for a running refresh to end, on one thread and without polling.
+/// While something moves, go round once for every picture the screen shows.
 fn listen() {
     unsafe {
         loop {
             let child = with_app(|app| app.refresh.as_ref().map(|(c, _)| c.as_raw_handle() as HANDLE)).flatten();
             let handles = [child.unwrap_or(null_mut())];
             let count = child.is_some() as u32;
-            let woke = MsgWaitForMultipleObjectsEx(count, handles.as_ptr(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            let moving = with_app(|app| app.is_moving()).unwrap_or(false);
+            let wait = if moving { 0 } else { INFINITE };
+            let woke = MsgWaitForMultipleObjectsEx(count, handles.as_ptr(), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if count == 1 && woke == WAIT_OBJECT_0 {
                 with_app(|app| app.refreshed());
             }
@@ -842,6 +868,13 @@ fn listen() {
                 }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
+            }
+            if moving {
+                let started = Instant::now();
+                with_app(|app| app.next_frame());
+                if !system::wait_for_screen() || started.elapsed() < Duration::from_millis(2) {
+                    std::thread::sleep(Duration::from_millis(12));
+                }
             }
         }
     }

@@ -5,7 +5,6 @@ use crate::paint::{Font, Mask, Type};
 use crate::system::wide;
 use std::collections::HashMap;
 use std::ptr::null_mut;
-use std::rc::Rc;
 use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::*;
 
@@ -14,12 +13,11 @@ const FINER: usize = 4;
 pub struct Fonts {
     dc: HDC,
     fonts: HashMap<(Font, i32), HFONT>,
-    masks: HashMap<(String, Font, i32), Rc<Mask>>,
 }
 
 impl Default for Fonts {
     fn default() -> Self {
-        Self { dc: unsafe { CreateCompatibleDC(null_mut()) }, fonts: HashMap::new(), masks: HashMap::new() }
+        Self { dc: unsafe { CreateCompatibleDC(null_mut()) }, fonts: HashMap::new() }
     }
 }
 
@@ -69,7 +67,7 @@ impl Fonts {
         })
     }
 
-    fn draw(&mut self, text: &str, font: Font, height: i32) -> Mask {
+    fn fine(&mut self, text: &str, font: Font, height: i32) -> Mask {
         let handle = self.font(font, height);
         let letters: Vec<u16> = text.encode_utf16().collect();
         let count = letters.len() as i32;
@@ -103,15 +101,8 @@ impl Fonts {
 }
 
 impl Type for Fonts {
-    fn mask(&mut self, text: &str, font: Font, pixels: f64) -> Rc<Mask> {
-        let height = (pixels * FINER as f64).round() as i32;
-        let key = (text.to_owned(), font, height);
-        if let Some(mask) = self.masks.get(&key) {
-            return mask.clone();
-        }
-        let mask = Rc::new(self.draw(text, font, height));
-        self.masks.insert(key, mask.clone());
-        mask
+    fn draw(&mut self, text: &str, font: Font, pixels: f64) -> Mask {
+        self.fine(text, font, (pixels * FINER as f64).round() as i32)
     }
 }
 
@@ -119,7 +110,8 @@ impl Type for Fonts {
 pub struct Picture {
     pub bitmap: HBITMAP,
     bits: *mut [u8; 4],
-    count: usize,
+    pub width: usize,
+    pub height: usize,
 }
 
 impl Picture {
@@ -138,15 +130,15 @@ impl Picture {
         };
         let mut bits = null_mut();
         let bitmap = unsafe { CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
-        (!bitmap.is_null() && !bits.is_null()).then(|| Self { bitmap, bits: bits.cast(), count: width * height })
+        (!bitmap.is_null() && !bits.is_null()).then(|| Self { bitmap, bits: bits.cast(), width, height })
     }
 
     pub fn pixels(&self) -> &[[u8; 4]] {
-        unsafe { std::slice::from_raw_parts(self.bits, self.count) }
+        unsafe { std::slice::from_raw_parts(self.bits, self.width * self.height) }
     }
 
     pub fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
-        unsafe { std::slice::from_raw_parts_mut(self.bits, self.count) }
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.width * self.height) }
     }
 }
 

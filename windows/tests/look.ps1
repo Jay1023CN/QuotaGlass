@@ -55,10 +55,25 @@ Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[420
 $p = Start-Process $Program -PassThru
 Start-Sleep 5; Picture 'pinned'; Memory $p 'pinned'; Stop $p
 
-$shots = @(Get-ChildItem $Scenarios -Filter *.json | Where-Object { $_.BaseName -in '展开明细', '快用完了' })
-foreach ($file in $shots) {
-    $p = Start-Process $Program -ArgumentList '--state', ('"' + $file.FullName + '"') -PassThru
-    Start-Sleep 3; Picture $file.BaseName; Memory $p $file.BaseName; Stop $p
+function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
+foreach ($name in '展开明细', '快用完了') {
+    $p = Start-Process $Program -ArgumentList '--state', (Scenario $name) -PassThru
+    Start-Sleep 3; Picture $name; Memory $p $name; Stop $p
+}
+
+# How much one processor core works while something moves, and once it has come to rest.
+function Work($process, $name, $seconds) {
+    $process.Refresh(); $before = $process.TotalProcessorTime; $clock = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Milliseconds ($seconds * 1000)
+    $process.Refresh()
+    $line = '{0}: {1:N1} % of one core, {2:N1} MB private' -f $name,
+        (100 * ($process.TotalProcessorTime - $before).TotalSeconds / $clock.Elapsed.TotalSeconds), ($process.PrivateMemorySize64 / 1MB)
+    Write-Output $line
+    Add-Content (Join-Path $Out 'memory.txt') $line
 }
 $p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
-Start-Sleep -Milliseconds 2800; Picture 'festival'; Memory $p 'festival, moving'; Stop $p
+Start-Sleep 2; Work $p 'festival, moving' 3; Picture 'festival'; Start-Sleep 5; Work $p 'festival, at rest' 5; Stop $p
+
+# The rings fill up in about a second, then the marks fly.
+$p = Start-Process $Program -ArgumentList '--state', (Scenario '每周到点重置') -PassThru
+Start-Sleep -Milliseconds 1200; Work $p 'confetti' 0.8; Picture 'confetti'; Start-Sleep 9; Picture 'after confetti'; Stop $p

@@ -6,8 +6,13 @@ use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 pub const MARKS: usize = 72;
-/// The movement plays for this many seconds when the panel opens, then the rings rest.
-pub const PLAY_TIME: f64 = 6.0;
+/// The movement plays for this many seconds when the panel opens, then fades out within another.
+pub const PLAY_TIME: f64 = 5.0;
+
+/// Where a ring lies: its outer radius, and how long its marks are compared with a ring of their own.
+pub type Band = (f64, f64);
+pub const OUTER: Band = (52.0, 0.95);
+pub const INNER: Band = (37.0, 0.75);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Shape {
@@ -152,50 +157,46 @@ impl Festival {
         Some([16, 8, 0].map(|shift| (hex >> shift & 0xFF) as f64 / 255.0))
     }
 
-    /// How much brighter (up to 1) or fainter (down to -1) a mark is, `time` seconds after opening.
-    pub fn glow(&self, i: usize, time: f64) -> f64 {
-        // The last second eases the movement out.
-        let strength = (PLAY_TIME - time).clamp(0.0, 1.0);
+    /// How much brighter (up to 1) or fainter (down to -1) a mark is. `strength` fades the movement in and out,
+    /// and `phase` slows down with it, so everything comes to rest gently.
+    pub fn glow(&self, i: usize, phase: f64, strength: f64) -> f64 {
         let group = i / self.run.max(1);
         strength
             * match self.motion {
                 Motion::Still => 0.0,
-                Motion::Twinkle => 0.7 * (time * 5.0 + (group % 4) as f64 * 1.9 + group as f64 * 0.7).sin(),
-                Motion::Breathe => 0.55 * (time * 2.6).sin(),
-                Motion::Chase => (1.0 - (time * 40.0 - i as f64).rem_euclid(MARKS as f64) / 16.0).max(0.0),
+                Motion::Twinkle => 0.7 * (phase * 5.0 + (group % 4) as f64 * 1.9 + group as f64 * 0.7).sin(),
+                Motion::Breathe => 0.55 * (phase * 2.6).sin(),
+                Motion::Chase => (1.0 - (phase * 40.0 - i as f64).rem_euclid(MARKS as f64) / 16.0).max(0.0),
             }
     }
 
     /// The inner and outer end of a mark, from the ring's center with y pointing down.
-    pub fn mark(&self, i: usize, leading: bool, time: f64) -> ((f64, f64), (f64, f64)) {
+    /// `lead` is 1 for the leading mark, which reaches a little further in, and 0 for all others.
+    pub fn mark(&self, i: usize, (radius, long): Band, lead: f64, phase: f64, strength: f64) -> ((f64, f64), (f64, f64)) {
         let turn = i as f64 / MARKS as f64 * TAU * if self.reversed { -1.0 } else { 1.0 };
-        // The leading mark reaches a little further in.
-        let (mut outer, mut length) = (42.0, if leading { 11.0 } else { 8.5 });
+        let (mut outer, mut length) = (radius, 8.5 + 2.5 * lead);
         match self.shape {
             Shape::Ring => {}
             Shape::Heart => {
-                let point = heart()[i];
-                let scale = 1.0 - if leading { 9.5 } else { 7.0 } / point.0.hypot(point.1);
+                let point = (heart()[i].0 * radius / 42.0, heart()[i].1 * radius / 42.0);
+                let scale = 1.0 - (7.0 + 2.5 * lead) * long / point.0.hypot(point.1);
                 return ((point.0 * scale, point.1 * scale), point);
             }
-            Shape::Crescent => length = 4.0 + 9.0 * (1.0 + (turn - 1.25 * PI).cos()) / 2.0 + if leading { 2.5 } else { 0.0 },
-            Shape::Wave => {
-                let swing = 1.0 + 1.2 * (PLAY_TIME - time).clamp(0.0, 1.0);
-                outer += swing * (turn * 6.0 - time.min(PLAY_TIME) * 5.0).sin();
-            }
+            Shape::Crescent => length = 4.0 + 9.0 * (1.0 + (turn - 1.25 * PI).cos()) / 2.0 + 2.5 * lead,
+            Shape::Wave => outer += long * (1.0 + 1.2 * strength) * (turn * 6.0 - phase * 5.0).sin(),
             Shape::Rays(every) => {
                 if i % every == 0 {
-                    outer += 3.0;
+                    outer += 3.0 * long;
                     length += 3.0;
                 }
             }
             Shape::Digits(digits) => {
                 outer += 1.0;
-                length = 4.0 + (digits[i % digits.len()] - b'0') as f64 + if leading { 1.5 } else { 0.0 };
+                length = 4.0 + (digits[i % digits.len()] - b'0') as f64 + 1.5 * lead;
             }
         }
         let (sin, cos) = turn.sin_cos();
-        let inner = outer - length;
+        let inner = outer - length * long;
         ((inner * sin, -inner * cos), (outer * sin, -outer * cos))
     }
 }
@@ -227,13 +228,13 @@ mod tests {
         let days = (0..366).map(|d| Local { day: days_from_civil(2027, 1, 1) + d, hour: 12, minute: 0, second: 0 });
         for festival in days.filter_map(|d| on(d, true)) {
             for i in 0..MARKS {
-                for time in [0.0, 0.4, 3.0, PLAY_TIME] {
-                    let (inner, outer) = festival.mark(i, true, time);
-                    let glow = festival.glow(i, time);
-                    assert!(inner.0.hypot(inner.1) < outer.0.hypot(outer.1) && outer.0.hypot(outer.1) < 52.0, "{}", festival.name);
-                    assert!(outer.0.abs() < 50.0 && (-1.0..=1.0).contains(&glow), "{}", festival.name);
+                for (phase, strength) in [(0.0, 0.0), (0.4, 0.8), (3.0, 1.0), (PLAY_TIME, 0.0)] {
+                    let (inner, outer) = festival.mark(i, OUTER, 1.0, phase, strength);
+                    let glow = festival.glow(i, phase, strength);
+                    assert!(inner.0.hypot(inner.1) < outer.0.hypot(outer.1) && outer.0.hypot(outer.1) < 63.0, "{}", festival.name);
+                    assert!(outer.0.abs() < 57.0 && (-1.0..=1.0).contains(&glow), "{}", festival.name);
                 }
-                assert_eq!(festival.glow(i, PLAY_TIME), 0.0);
+                assert_eq!(festival.glow(i, PLAY_TIME, 0.0), 0.0);
             }
         }
     }

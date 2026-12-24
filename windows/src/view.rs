@@ -20,15 +20,21 @@ pub enum Line {
     Group(String),
 }
 
-/// One ring with its three lines of text.
+/// One allowance: a ring, and three lines of text under the dial.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Dial {
+pub struct Hand {
     pub id: String,
-    pub provider: String,
     pub remaining: Option<f64>,
     pub value: String,
     pub title: String,
     pub caption: String,
+}
+
+/// One provider's dial. The last hand is the outer ring; a shorter window goes inside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dial {
+    pub provider: String,
+    pub hands: Vec<Hand>,
     pub is_stale: bool,
 }
 
@@ -37,12 +43,14 @@ pub fn clock_dials(now: Local) -> Vec<Dial> {
     let (h, m, s) = (now.hour, now.minute, now.second);
     [("codex", "时", h, (h % 12 * 60 + m) as f64 / 7.2), ("claude", "分", m, m as f64 / 0.6), ("antigravity", "秒", s, s as f64 / 0.6)]
         .map(|(provider, title, digits, share)| Dial {
-            id: format!("{provider}-clock"),
             provider: provider.into(),
-            remaining: Some(share),
-            value: format!("{digits:02}"),
-            title: title.into(),
-            caption: String::new(),
+            hands: vec![Hand {
+                id: format!("{provider}-clock"),
+                remaining: Some(share),
+                value: format!("{digits:02}"),
+                title: title.into(),
+                caption: String::new(),
+            }],
             is_stale: false,
         })
         .into()
@@ -54,8 +62,7 @@ pub struct Reading {
     pub id: String,
     pub name: &'static str,
     pub headline: Option<f64>,
-    /// One ring for each length of window.
-    pub dials: Vec<Dial>,
+    pub dial: Dial,
     /// The windows on the left of the detail, everything else on the right.
     pub windows: Vec<Line>,
     pub notes: Vec<Line>,
@@ -67,6 +74,11 @@ fn short_name(id: &str) -> &'static str {
         "claude" => "Claude",
         _ => "Antigravity",
     }
+}
+
+/// Where there is little room.
+fn nickname(id: &str) -> &'static str {
+    if id == "antigravity" { "Anti" } else { short_name(id) }
 }
 
 fn note(title: impl Into<String>, value: impl Into<String>) -> Line {
@@ -127,7 +139,13 @@ impl Reading {
             }
             let main = if groups.len() > 1 { None } else { live.last() };
             if let Some(budget) = main.and_then(|w| w.budget()) {
-                lines.push(note("今天建议最多再用", percent(budget)));
+                // After a change of plan, say what it was before.
+                let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);
+                let value = match before.map(percent).filter(|b| *b != percent(budget)) {
+                    Some(before) => format!("{before} → {}", percent(budget)),
+                    None => percent(budget),
+                };
+                lines.push(note("今天建议最多再用", value));
             }
         }
         if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
@@ -152,39 +170,38 @@ impl Reading {
         }
 
         let name = short_name(&p.id);
-        let short = if p.id == "antigravity" { "Anti" } else { name };
-        let mut dials: Vec<Dial> = Vec::new();
+        let mut hands: Vec<Hand> = Vec::new();
         for w in &live {
-            let length = quota_name(w);
-            let id = p.id.clone() + &length;
-            let dial = Dial {
-                provider: p.id.clone(),
+            let title = quota_name(w);
+            let hand = Hand {
+                id: p.id.clone() + &title,
                 remaining: Some(w.remaining),
                 value: percent(w.remaining),
-                title: format!("{short} {length}"),
+                title,
                 caption: countdown(w.reset_at, now) + "重置",
-                is_stale,
-                id,
             };
             // Separate pools of the same length share a ring, which follows the tighter one.
-            match dials.iter_mut().find(|d| d.id == dial.id) {
-                Some(shared) if dial.remaining < shared.remaining => *shared = dial,
+            match hands.iter_mut().find(|h| h.id == hand.id) {
+                Some(shared) if hand.remaining < shared.remaining => *shared = hand,
                 Some(_) => {}
-                None => dials.push(dial),
+                None => hands.push(hand),
             }
         }
-        if dials.is_empty() {
-            dials.push(Dial {
+        // A dial has room for two rings: the shortest and the longest window.
+        if hands.len() > 2 {
+            hands.drain(1..hands.len() - 1);
+        }
+        if hands.is_empty() {
+            hands.push(Hand {
                 id: p.id.clone(),
-                provider: p.id.clone(),
                 remaining: None,
                 value: "—".into(),
-                title: short.into(),
+                title: nickname(&p.id).into(),
                 caption: if p.windows.is_empty() { "未连接" } else { "等待更新" }.into(),
-                is_stale,
             });
         }
-        Self { id: p.id.clone(), name, headline: headline.map(|w| w.remaining), dials, windows, notes: lines }
+        let dial = Dial { provider: p.id.clone(), hands, is_stale };
+        Self { id: p.id.clone(), name, headline: headline.map(|w| w.remaining), dial, windows, notes: lines }
     }
 }
 
@@ -248,37 +265,43 @@ pub fn event_title(e: &Event, now: f64) -> String {
     }
 }
 
-pub fn event_body(e: &Event, now: f64) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
+/// The one line on the capsule: what happened, and the one thing worth knowing about it.
+pub fn event_line(e: &Event, now: f64) -> String {
+    let name = nickname(&e.provider);
+    let codex = e.provider == "codex";
+    let time = |t: Option<f64>| clock(t.unwrap_or(now), now);
+    let full = |why: &str| if e.to.unwrap_or(0.0) >= 95.0 { format!("{name} 回满了{why}") } else { format!("{name} 额度变多了{why}") };
     match e.kind.as_str() {
-        "announcement" => lines.push("你的账户更新后，会重新规划用量".into()),
-        "card-announced" => lines.push("符合条件的账户可以使用".into()),
-        "scheduled" => lines.push("来自公告，以账户实际重置为准".into()),
-        "schedule-missed" | "schedule-cancelled" => lines.push("已按原来的重置时间安排用量".into()),
-        "low" => {
-            lines.extend(e.runs_out_at.map(|t| format!("照现在的速度，{} 用完", clock(t, now))));
-            lines.extend(e.reset_at.map(|t| clock(t, now) + " 重置"));
-        }
-        "empty" => lines.extend(e.reset_at.map(|t| clock(t, now) + " 恢复")),
-        _ => {}
+        "natural" => full("，到点重置"),
+        "announced" => full(if codex { "，Tibo 重置" } else { "，官方重置" }),
+        "card" => full("，用了重置券"),
+        "card-likely" => full("，应该是用了重置券"),
+        "early" if e.to.unwrap_or(0.0) >= 95.0 => format!("{name} 提前回满了"),
+        "card-added" => format!("{name} 多了一张重置券"),
+        "card-announced" => format!("{name} 官方发了重置券"),
+        "announcement" => format!("{}宣布重置 {name}，等到账", if codex { "Tibo " } else { "官方" }),
+        "scheduled" => format!("{name} 预计{} 重置", time(e.reset_at)),
+        "schedule-missed" => format!("{name} 预告的重置还没到"),
+        "schedule-cancelled" => format!("{name} 的重置预告取消了"),
+        "low" => match e.runs_out_at {
+            Some(t) => format!("{name} 只剩 {}，{} 用完", percent(e.left.unwrap_or(0.0)), clock(t, now)),
+            None => format!("{name} 只剩 {}，{} 重置", percent(e.left.unwrap_or(0.0)), time(e.reset_at)),
+        },
+        "empty" => format!("{name} {}用完了，{} 恢复", e.duration_minutes.map(duration_name).unwrap_or_default(), time(e.reset_at)),
+        "card-expiring" => format!("{name} 重置券{} 到期", time(e.expires_at)),
+        "public-card-expiring" => format!("{name} 重置券{} 到期", time(e.expires_at)),
+        _ => full(""),
     }
-    if let Some(t) = e.expires_at {
-        lines.push(clock(t, now) + " 到期");
+}
+
+/// The last reset of each provider that is newer than what `cheered` has for it.
+/// An announcement alone is no reset. A five-hour window on schedule gets no event at all.
+pub fn reasons_to_cheer(events: &[Event], cheered: impl Fn(&str) -> f64) -> Vec<&Event> {
+    const RESETS: [&str; 5] = ["natural", "announced", "card", "card-likely", "early"];
+    let mut found: Vec<&Event> = Vec::new();
+    for e in events.iter().filter(|e| RESETS.contains(&e.kind.as_str()) && e.at > cheered(&e.provider)) {
+        found.retain(|f| f.provider != e.provider);
+        found.push(e);
     }
-    match e.kind.as_str() {
-        "card-expiring" => lines.push("需要你手动使用，过期作废".into()),
-        "public-card-expiring" => lines.push("符合条件的话，记得去用".into()),
-        _ => {}
-    }
-    if let (Some(from), Some(to)) = (e.from, e.to) {
-        let name = e.duration_minutes.map(duration_name).unwrap_or_default();
-        lines.push(format!("{name}额度 {} → {}", percent(from), percent(to)));
-    }
-    if let (Some(from), Some(to)) = (e.budget_from.map(percent), e.budget_to.map(percent)) {
-        if from != to {
-            lines.push(format!("今天建议用量 {from} → {to}"));
-        }
-    }
-    lines.truncate(2);
-    lines
+    found
 }

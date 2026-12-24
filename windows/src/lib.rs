@@ -1,9 +1,12 @@
 pub mod festival;
+pub mod motion;
 pub mod paint;
 pub mod plan;
 pub mod refresh;
 pub mod resets;
 pub mod sources;
+#[cfg(windows)]
+pub mod capsule;
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]

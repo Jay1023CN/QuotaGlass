@@ -1,6 +1,6 @@
 //! Small pieces of Windows used around the panel.
 
-use crate::paint::{Backdrop, Canvas, BLEED, CELL, MARGIN};
+use crate::paint::{Area, Backdrop, Canvas, BLEED, CELL, MARGIN};
 use crate::text::Picture;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStringExt;
@@ -272,15 +272,13 @@ pub fn backdrop_behind(window: HWND, left: i32, top: i32, size: (f64, f64), scal
     }
 }
 
-/// Wait until windows just hidden are gone from the screen.
-pub fn settle() {
-    unsafe { DwmFlush() };
+/// Wait until the screen shows what was drawn last. False when the desktop is not composed right now.
+pub fn wait_for_screen() -> bool {
+    unsafe { DwmFlush() == 0 }
 }
 
-/// Show a canvas as the whole content of a layered window.
-pub fn present(window: HWND, canvas: &Canvas, left: i32, top: i32, alpha: f64) {
-    let Some(mut picture) = Picture::new(canvas.width, canvas.height) else { return };
-    picture.pixels_mut().copy_from_slice(&canvas.pixels);
+/// Show a picture as the whole content of a layered window. `touched` is the part that changed since last time.
+pub fn present(window: HWND, picture: &Picture, left: i32, top: i32, alpha: f64, touched: Option<Area>) {
     unsafe {
         let memory = CreateCompatibleDC(null_mut());
         let old = SelectObject(memory, picture.bitmap);
@@ -290,10 +288,20 @@ pub fn present(window: HWND, canvas: &Canvas, left: i32, top: i32, alpha: f64) {
             SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0) as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        UpdateLayeredWindow(
-            window, null_mut(), &POINT { x: left, y: top }, &SIZE { cx: canvas.width as i32, cy: canvas.height as i32 },
-            memory, &POINT { x: 0, y: 0 }, 0, &blend, ULW_ALPHA,
-        );
+        let part = touched.unwrap_or(Area { left: 0, top: 0, right: 0, bottom: 0 });
+        let dirty = RECT { left: part.left as i32, top: part.top as i32, right: part.right as i32, bottom: part.bottom as i32 };
+        UpdateLayeredWindowIndirect(window, &UPDATELAYEREDWINDOWINFO {
+            cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            hdcDst: null_mut(),
+            pptDst: &POINT { x: left, y: top },
+            psize: &SIZE { cx: picture.width as i32, cy: picture.height as i32 },
+            hdcSrc: memory,
+            pptSrc: &POINT { x: 0, y: 0 },
+            crKey: 0,
+            pblend: &blend,
+            dwFlags: ULW_ALPHA,
+            prcDirty: &dirty,
+        });
         SelectObject(memory, old);
         DeleteDC(memory);
     }
