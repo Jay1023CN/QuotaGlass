@@ -126,7 +126,7 @@ final class Updates {
           [ -e "$alive" ] && { rm -rf "$old" "$alive"; exit; }
           sleep 0.5
         done
-        pkill -f "^$app/Contents/MacOS/"
+        pkill -f "$app/Contents/MacOS/"
         sleep 0.5
         rm -rf "$app"
         mv "$old" "$app"

@@ -132,6 +132,39 @@ private final class ConfettiView: NSView {
     }
 }
 
+/// The card after a shake: a globe full of whatever suits the day, clipped to the glass.
+private final class GlobeView: NSView {
+    private let charm: Festival.Charm, colors: [NSColor], zoom: Double
+    var time = 0.0 { didSet { needsDisplay = true } }
+
+    init(frame: NSRect, charm: Festival.Charm, colors: [NSColor], zoom: Double) {
+        self.charm = charm
+        self.colors = colors
+        self.zoom = zoom
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = Metrics.radius * zoom
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        for index in 0..<Flake.count {
+            let flake = Flake(index, at: time)
+            guard flake.opacity > 0.02 else { continue }
+            drawCharm(
+                charm, at: NSPoint(x: flake.x * bounds.width, y: flake.y * bounds.height), size: 2.9 * flake.size * zoom,
+                turn: flake.turn, color: colors[flake.color % colors.count], opacity: 0.92 * flake.opacity, seed: index
+            )
+        }
+    }
+}
+
 /// The dials, and one provider's detail under them. It is as large as the panel can get; `size` is how much of it shows.
 final class PanelView: NSView {
     private let model: Model
@@ -169,6 +202,8 @@ final class PanelView: NSView {
     private var refilling: Set<String> = []
     private var cheer: Cheer?
     private var confetti: ConfettiView?
+    private var globe: GlobeView?
+    private var shaken = 0.0
     /// Exists only while something moves; otherwise the view wakes twice a minute to keep its times right.
     private var frames: CADisplayLink?
     private var idle: Timer?
@@ -241,7 +276,10 @@ final class PanelView: NSView {
     func reload() {
         readings = model.visible(model.readings(now: Date().timeIntervalSince1970 * 1000))
         let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
-        festival = Festival.on(model.pretendDate ?? Date(), allFull: full)
+        let today = Festival.on(model.pretendDate ?? Date(), allFull: full)
+        // The card is there all day, so a festival that begins gets its entrance too.
+        if window != nil, let today, today.name != festival?.name { opened = CACurrentMediaTime() }
+        festival = today
         let nowLow = Set(readings.flatMap(\.dial.hands).filter { ($0.remaining ?? 100) <= 10 }.map(\.id))
         if !nowLow.isSubset(of: low) { warned = CACurrentMediaTime() }
         low = nowLow
@@ -348,7 +386,7 @@ final class PanelView: NSView {
     var isPulling: Bool { hold?.isDragging == true || pull?.share != nil || stretch != nil }
 
     /// Closed and still, so nothing is lost if the app starts again.
-    var isAtRest: Bool { expanded == nil && hold == nil && pull == nil && stretch == nil && cheer == nil && frames == nil }
+    var isAtRest: Bool { expanded == nil && hold == nil && pull == nil && stretch == nil && cheer == nil && globe == nil && frames == nil }
 
     private func animate() {
         guard frames == nil else { return }
@@ -462,6 +500,7 @@ final class PanelView: NSView {
         let search = ease("search", from: 0, to: isSearching ? 1 : 0, speed: 8, seconds)
         glow.party = springs["party"]?.value ?? 0
         glow.partyPhase += seconds * glow.party
+        glow.age = isParty || party ? now - opened : .infinity
         glow.search = springs["search"]?.value ?? 0
         glow.searchPhase += seconds
         let isLit = hadLight || party || search || isParty || isSearching || isWarning
@@ -520,6 +559,15 @@ final class PanelView: NSView {
             confetti?.time = now - cheer.start
             if now - cheer.start >= cheer.length || isClock { endCheer() }
         }
+        if let globe {
+            moving = true
+            globe.time = now - shaken
+            if globe.frame.size != superview?.bounds.size, let holder = superview { globe.frame = holder.bounds }
+            if globe.time >= Flake.longest {
+                globe.removeFromSuperview()
+                self.globe = nil
+            }
+        }
         if ease("detail", from: 1, to: 1, speed: 16, seconds) {
             setNeedsDisplay(NSRect(x: 0, y: stage, width: size.width, height: size.height - stage))
             moving = true
@@ -544,6 +592,20 @@ final class PanelView: NSView {
         if reset != nil {
             throwConfetti(from: spot, tint: .of(dial.provider))
         }
+    }
+
+    /// The card is a snow globe: shaking it stirs up what the day has to offer.
+    private func shake() {
+        guard !reduceMotion, let holder = superview else { return }
+        globe?.removeFromSuperview()
+        let look = festival ?? .none
+        let colors = look.shaken.isSnow ? [NSColor.white] : look.palette.isEmpty
+            ? readings.flatMap { [Tint.of($0.id).color(0.2), Tint.of($0.id).color(1)] } + [.white] : look.palette.map(NSColor.init(hex:))
+        let view = GlobeView(frame: holder.bounds, charm: look.shaken, colors: colors, zoom: zoom)
+        holder.addSubview(view)
+        globe = view
+        shaken = CACurrentMediaTime()
+        animate()
     }
 
     /// The pieces get a window of their own, for as long as they fly, so the card need not be redrawn under them.
@@ -582,7 +644,7 @@ final class PanelView: NSView {
 
     private func dialArea(_ id: String) -> NSRect {
         guard let spot = spot(id) else { return .zero }
-        let reach = 60 * spot.scale
+        let reach = 69 * spot.scale
         return NSRect(x: spot.x - reach, y: spot.y - reach, width: reach * 2, height: reach * 2)
     }
 
@@ -740,6 +802,7 @@ final class PanelView: NSView {
                     isLow: isLow, look: look, glow: light ?? glow
                 )
             }
+            drawFestival(look, opening: max(0, min(1, spot.opening)), age: glow.age)
             NSGraphicsContext.restoreGraphicsState()
             drawLogo(
                 id, center: NSPoint(x: center.x, y: center.y + spot.logoY * scale), size: spot.logoSize * scale,
@@ -941,6 +1004,7 @@ final class PanelView: NSView {
         } else if window?.isMovableByWindowBackground == true {
             window?.makeKey()
             carry = window.map(Carry.init)
+            carry?.onShake = { [weak self] in self?.shake() }
         } else if let id = words(at: point) {
             toggle(id)
         }

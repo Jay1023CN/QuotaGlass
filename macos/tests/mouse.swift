@@ -35,6 +35,12 @@ case "up": post(.leftMouseUp, from)
 case "right":
     CGEvent(mouseEventSource: nil, mouseType: .rightMouseDown, mouseCursorPosition: from, mouseButton: .right)!.post(tap: .cghidEventTap)
     CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp, mouseCursorPosition: from, mouseButton: .right)!.post(tap: .cghidEventTap)
+case "shake":
+    post(.leftMouseDown, from)
+    for step in 0...100 {
+        post(.leftMouseDragged, CGPoint(x: from.x + 60 * sin(Double(step) / 100 * 6 * .pi), y: from.y))
+    }
+    post(.leftMouseUp, from)
 case "drag", "hold":
     let to = CGPoint(x: numbers[2], y: numbers[3])
     post(.leftMouseDown, from)

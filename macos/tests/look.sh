@@ -48,7 +48,7 @@ for shade in 24 128 248; do
 c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
 sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',64,64,8,2,0,0,0))+c(b'IDAT',zlib.compress((b'\0'+bytes([$shade]*192))*64))+c(b'IEND',b''))" > "$out/plain$shade.png"
   wallpaper "$PWD/$out/plain$shade.png"
-  start 平时; at click 262 80; sleep 1; shot "w-$shade" 684 460; stop
+  start 平时; shot "c-$shade" 684 374; at click 262 80; sleep 1; shot "w-$shade" 684 460; stop
 done
 for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name "$name.heic")"
@@ -68,6 +68,10 @@ else
 for name in "$out"/states/*.json; do
   name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 684 420; stop
 done
-for day in 2026-12-25 2027-02-14 2027-02-06; do start 平时 --date $day; shot "d-$day" 684 374; stop; done
+for day in 2026-12-25 2026-12-31 2027-01-01 2027-02-05 2027-02-06 2027-02-20 2027-02-14 2027-03-14 2027-04-01 2027-05-01 2027-06-01 2027-06-09 2027-08-08 2027-09-15 2027-10-01 2027-10-08 2027-10-24 2027-10-31; do
+  start 平时 --date $day; shot "d-$day" 684 374
+  at shake 262 205; shot "e-$day" 684 374; stop
+done
+start 平时 --date 2027-03-02; at shake 262 205; shot "e-ordinary" 684 374; sleep 1; shot "e-ordinary-2" 684 374; stop
 fi
 exit 0

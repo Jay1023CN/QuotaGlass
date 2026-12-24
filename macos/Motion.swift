@@ -38,6 +38,8 @@ struct Spring {
 struct Glow {
     /// A festival's own movement.
     var party = 0.0, partyPhase = 0.0
+    /// Seconds since the festival began to dress the rings.
+    var age = Double.infinity
     /// A light going round while a refresh you asked for is running.
     var search = 0.0, searchPhase = 0.0
     /// One slow swell when little is left.
@@ -110,5 +112,58 @@ struct Piece {
         length = (3.8 + 2 * random(7)) * (0.25 + 0.75 * flutter)
         opacity = min(1, (life - time) / (life * 0.4)) * (0.6 + 0.4 * flutter)
         color = min(3, Int(random(8) * 4))
+    }
+}
+
+/// One thing in a card that was shaken: whirled up, then sinking like snow in a globe. In shares of the card.
+struct Flake {
+    static let count = 90
+    static let longest = 5.0
+
+    let x, y, size, turn, opacity: Double
+    let color: Int
+
+    init(_ index: Int, at time: Double) {
+        func random(_ seed: Double) -> Double {
+            let value = sin(Double(index) * 91.7 + seed * 269.5) * 43758.5453
+            return value - value.rounded(.down)
+        }
+        let whirl = exp(-1.5 * time), rise = 0.9 * random(1)
+        let sway = 0.035 * sin(time * (1 + random(2)) + random(3) * 6.3) + 0.16 * (random(4) - 0.5) * sin(time * 7) * whirl
+        x = random(5) + sway
+        // It leaves the bottom at once and comes back down slowly.
+        let height = rise * (1 - exp(-6 * time)) + 0.1, sunk = (0.13 + 0.16 * random(6)) * max(0, time - 0.35)
+        y = min(0.985, 1.05 - height + sunk)
+        size = 0.7 + 0.6 * random(7)
+        turn = random(8) * 6.3 + time * (random(9) - 0.5) * 5
+        opacity = min(1, time * 8) * min(1, max(0, (Self.longest - 0.6 * random(10) - time) / 1.1))
+        color = Int(random(11) * 12)
+    }
+}
+
+/// Notices a card being shaken: a few quick turns from side to side.
+struct ShakeSense {
+    private var last = 0.0, extreme = 0.0, heading = 0.0
+    private var turns: [Double] = []
+
+    init(_ x: Double) {
+        last = x
+        extreme = x
+    }
+
+    mutating func moved(to x: Double, at time: Double) -> Bool {
+        let step = x - last
+        last = x
+        if step * heading > 0 || heading == 0 {
+            if step != 0 { heading = step > 0 ? 1 : -1 }
+            extreme = x
+        } else if abs(x - extreme) > 24 {
+            heading = -heading
+            extreme = x
+            turns = turns.filter { time - $0 < 1.1 } + [time]
+        }
+        guard turns.count >= 4 else { return false }
+        turns = []
+        return true
     }
 }
