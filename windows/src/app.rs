@@ -66,6 +66,8 @@ struct Settings {
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
+    /// Seasonal decoration is opt-in; quota warnings remain active.
+    festive: bool,
 }
 
 struct Note {
@@ -380,12 +382,14 @@ impl App {
     }
 
     fn festival(&self) -> Option<Festival> {
+        if !self.settings.festive { return None; }
         let all_full = self.readings.iter().all(|r| r.headline.is_some_and(|h| h >= 99.5));
         festival::on(local(self.today()), all_full)
     }
 
     /// In the year's last hour, the first opening counts the seconds for a minute.
     fn count_down_year(&mut self, panel: &mut Panel) {
+        if !self.settings.festive { return; }
         let Some(year) = festival::ending_year(local(self.today())).filter(|y| self.settings.counted_down != *y) else { return };
         self.settings.counted_down = year;
         self.save();
@@ -783,6 +787,15 @@ impl App {
                 self.save();
                 self.reload();
             }
+            14 => {
+                self.settings.festive = !self.settings.festive;
+                self.save();
+                let festival = self.festival();
+                for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
+                    panel.wear(festival);
+                }
+                self.redraw();
+            }
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             _ => {}
         }
@@ -800,9 +813,9 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
-    let Some((busy, pinned, in_front, count, layout, show_all)) = with_app(|app| {
+    let Some((busy, pinned, in_front, count, layout, show_all, festive)) = with_app(|app| {
         let count = app.readings.len();
-        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all)
+        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, app.settings.festive)
     }) else {
         return;
     };
@@ -822,6 +835,7 @@ fn show_menu(owner: HWND) {
         add(2, "固定在桌面", pinned, true);
         add(3, "桌面面板保持在最前", in_front, pinned);
         add(13, "显示未连接的", show_all, true);
+        add(14, "节日动效", festive, true);
         add(4, "开机自动启动", system::starts_with_windows().is_some(), true);
         if !claude_connected(&claude_settings()) {
             add(5, "接上 Claude Code 状态栏", false, true);

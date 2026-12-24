@@ -22,7 +22,7 @@ impl Layout {
     /// The part of the glass that holds the dials.
     pub fn height(self) -> f64 {
         match self {
-            Layout::Ring => 236.0,
+            Layout::Ring => 218.0,
             Layout::Gauge => 192.0,
             Layout::Hero => 266.0,
         }
@@ -31,9 +31,9 @@ impl Layout {
     pub fn width(self, count: usize) -> f64 {
         match count {
             _ if self == Layout::Hero => 580.0,
-            0 | 1 => 300.0,
-            2 => 420.0,
-            _ => 580.0,
+            0 | 1 => 270.0,
+            2 => 404.0,
+            _ => 568.0,
         }
     }
 }
@@ -97,7 +97,7 @@ pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, in
         }
         Layout::Hero => new(138.0, 108.0, 1.6, 0.0, -17.0, 0.56, 7.0, 25.0, 1.0, 138.0 - width / 2.0, 204.0),
         Layout::Gauge => new(across, 98.0, 1.44, 1.0, -20.0, 0.5, 3.0, 21.5, 1.0, across - width / 2.0, 127.0),
-        Layout::Ring => new(across, 92.0, 1.29, 0.0, -14.0, 0.54, 6.0, 21.5, 1.0, across - width / 2.0, 174.0),
+        Layout::Ring => new(across, 82.0, 1.14, 0.0, -14.0, 0.54, 6.0, 21.5, 1.0, across - width / 2.0, 155.0),
     };
     // A heart leaves less room, and more of it below the notch.
     if in_heart && p.gauge == 0.0 {
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn the_edge_gives_a_little_and_snaps() {
-        assert_eq!((pulled(192.0), pulled(236.0)), (0.0, 1.0));
+        assert_eq!((pulled(Layout::Gauge.height()), pulled(Layout::Ring.height())), (0.0, 1.0));
         assert!(pulled(100.0) > -0.18 && pulled(400.0) < 1.18);
         assert_eq!((released(0.2, 0.0), released(0.2, 400.0)), (Layout::Gauge, Layout::Ring));
     }
