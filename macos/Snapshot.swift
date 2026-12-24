@@ -11,6 +11,7 @@ struct Quota: Decodable, Identifiable {
     let label: String
     let remaining: Double
     let resetAt: Double
+    var observedAt: Double?
     let durationMinutes: Int?
     let group: String?
     let plan: Plan?
@@ -344,9 +345,11 @@ struct Reading: Identifiable {
     ]
 }
 
-func updatedText(_ snapshot: Snapshot?, now: Double) -> String {
+/// When the numbers of `provider` were true, which can be well before the last look at them.
+func updatedText(_ snapshot: Snapshot?, provider: String, now: Double) -> String {
     guard let snapshot else { return "正在读取额度" }
-    let minutes = Int((now - snapshot.updatedAt) / 60000)
+    let read = snapshot.providers.first { $0.id == provider }?.windows.compactMap(\.observedAt).max()
+    let minutes = Int((now - (read ?? snapshot.updatedAt)) / 60000)
     if minutes < 1 { return "刚刚更新" }
     return minutes < 60 ? "\(minutes) 分钟前更新" : "\(minutes / 60) 小时前更新"
 }

@@ -1,7 +1,7 @@
 //! Public reset announcements, and why an allowance changed. The rules match `src/resets.mjs`.
 
 use crate::plan::{epoch_ms, BankPlan, Banked, Quota, Schedule};
-use crate::when::{DAY, HOUR};
+use crate::when::{DAY, HOUR, MINUTE};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -96,10 +96,6 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
 }
 
 pub type Baselines = BTreeMap<String, Baseline>;
-
-/// Small status pages that follow the official accounts, one per provider.
-pub const PAGES: [(&str, &str); 3] =
-    [("codex", "codex-resets.com"), ("claude", "claude-reset.com"), ("antigravity", "antigravity-resets.com")];
 
 /// Whether a link leads to a post by the provider itself. Nothing else on those pages counts.
 fn is_official(id: &str, url: &str) -> bool {
@@ -217,28 +213,27 @@ pub fn detect_events(
         };
 
         if let Some(old) = old {
+            let on_time = |before: &Reading| before.reset_at <= now + MINUTE;
             let risen = longest(p.windows.iter().filter(|w| {
                 live && old.windows.get(&w.id).is_some_and(|before| {
                     // A short window coming back on time is routine.
-                    w.remaining - before.remaining >= 5.0 && (before.reset_at > now || w.minutes() > 1440)
+                    w.remaining - before.remaining >= 5.0 && (!on_time(before) || w.minutes() > 1440)
                 })
             }));
             if let Some(w) = risen {
                 let before = &old.windows[&w.id];
                 let announced = latest.filter(|l| {
-                    l.kind == "regular" && l.at > now - 3.0 * DAY && old.explained_by.as_ref() != Some(&l.id)
+                    l.kind == "regular" && old.seen.as_ref().and_then(Option::as_ref) != Some(&l.id)
+                        && l.at > now - 15.0 * MINUTE && l.at <= w.observed_at && old.explained_by.as_ref() != Some(&l.id)
+                        && w.minutes() == 10080 && w.reset_at > before.reset_at
                 });
-                let unused = card.filter(|c| old.used_card.as_ref() != Some(&c.id));
-                let kind = if before.reset_at <= now {
+                let kind = if on_time(before) {
                     "natural"
                 } else if count.is_some_and(|c| old.cards.is_some_and(|o| o > c)) {
                     "card"
                 } else if let Some(l) = announced {
                     current.explained_by = Some(l.id.clone());
                     "announced"
-                } else if let Some(c) = unused {
-                    current.used_card = Some(c.id.clone());
-                    "card-likely"
                 } else {
                     "early"
                 };

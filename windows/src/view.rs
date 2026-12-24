@@ -120,9 +120,9 @@ impl Reading {
             windows.push(note(
                 match p.id.as_str() {
                     _ if !p.windows.is_empty() => "已到重置时间，等下次更新",
-                    "codex" => "登录 Codex 后会自动显示",
-                    "claude" => "接上 Claude Code 状态栏后显示",
-                    _ => "安装并登录 agy 后会自动显示",
+                    "codex" => "等待 Codex 本地会话记录",
+                    "claude" => "等待 Claude 本地缓存或状态栏",
+                    _ => "等待 Antigravity 本地额度快照",
                 },
                 "",
             ));
@@ -161,7 +161,8 @@ impl Reading {
         }
         if let Some(bank) = &p.bank_plan {
             let expiry = bank.expires_at.map_or("到期时间未知".into(), |t| if t > now { countdown(t, now) + "到期" } else { "已到期".into() });
-            lines.push(note(format!("重置券 {} 张", bank.count), expiry));
+            let label = if bank.advice == "cached" { "上次记录的重置券" } else { "重置券" };
+            lines.push(note(format!("{label} {} 张", bank.count), expiry));
             if bank.advice == "wait-for-natural-reset" {
                 lines.push(note("重置券先留着", "等到点重置"));
             } else if let Some(at) = bank.planned_at {
@@ -242,9 +243,12 @@ pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
         .collect()
 }
 
-pub fn updated_text(state: Option<&State>, now: f64) -> String {
+pub fn updated_text(state: Option<&State>, provider: Option<&str>, now: f64) -> String {
     let Some(state) = state else { return "正在读取额度".into() };
-    match ((now - state.updated_at) / MINUTE) as i64 {
+    let observed = state.providers.iter().filter(|p| Some(p.id.as_str()) == provider)
+        .flat_map(|p| &p.windows).filter(|w| w.reset_at > now).map(|w| w.observed_at).min_by(f64::total_cmp);
+    if provider.is_some() && observed.is_none() { return "暂无读数".into() }
+    match ((now - observed.unwrap_or(state.updated_at)) / MINUTE) as i64 {
         ..1 => "刚刚更新".into(),
         m @ 1..60 => format!("{m} 分钟前更新"),
         m => format!("{} 小时前更新", m / 60),
@@ -315,11 +319,12 @@ pub fn event_line(e: &Event, now: f64) -> String {
 /// The last reset of each provider that is newer than what `cheered` has for it.
 /// An announcement alone is no reset. A five-hour window on schedule gets no event at all.
 pub fn reasons_to_cheer(events: &[Event], cheered: impl Fn(&str) -> f64) -> Vec<&Event> {
-    const RESETS: [&str; 5] = ["natural", "announced", "card", "card-likely", "early"];
     let mut found: Vec<&Event> = Vec::new();
-    for e in events.iter().filter(|e| RESETS.contains(&e.kind.as_str()) && e.at > cheered(&e.provider)) {
+    for e in events.iter().filter(|e| e.to.is_some() && e.at > cheered(&e.provider)) {
         found.retain(|f| f.provider != e.provider);
-        found.push(e);
+        if matches!(e.kind.as_str(), "announced" | "card") && e.duration_minutes == Some(10080) && e.to >= Some(95.0) {
+            found.push(e);
+        }
     }
     found
 }

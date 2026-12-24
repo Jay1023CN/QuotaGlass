@@ -687,7 +687,7 @@ impl Panel {
             clarity: self.value("detail", "").unwrap_or(1.0),
             is_open: self.is_open,
             focus: self.focus,
-            updated: &if content.refreshing { "正在更新".to_owned() } else { updated_text(content.state, now()) },
+            updated: &if content.refreshing { "正在更新".to_owned() } else { updated_text(content.state, self.detail.and_then(|i| content.readings.get(i)).map(|r| r.id.as_str()), now()) },
             failure: content.failure,
             is_clock: self.clock_until.is_some(),
             festival: self.festival,

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures> <touch|states>
+# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures> <touch|states|places>
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 out="$1"; mkdir -p "$out/states"
@@ -42,8 +42,14 @@ stop
 place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
 for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 560 420; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
 stop
-defaults read com.apple.universalaccess > "$out/access.txt" 2>&1
-system_profiler SPDisplaysDataType >> "$out/access.txt"
+elif [ "$2" = places ]; then
+for name in Sonoma "iMac Silver" "Radial Sky Blue" "Mac Purple" "iMac Green"; do
+  wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name "$name.heic")"
+  start 平时; at click 172 55; sleep 1; shot "w-$name" 500 460; stop
+done
+start 平时; at right 172 100; sleep 1.5; screencapture -x "$out/menu.png"; stop
+top=$((height - 200)); start 平时; at click 172 55; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
+mouse click $((left + 172)) $((height - dock - 227)); sleep 1; screencapture -x "$out/low-closed.png"; stop
 else
 for name in "$out"/states/*.json; do
   name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 500 460; stop

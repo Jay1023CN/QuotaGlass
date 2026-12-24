@@ -1,4 +1,4 @@
-// Plays the pointer for macos/tests/look.sh: mouse <click|alt-click|drag|hold|scroll> x y [x2 y2]. `hold` ends without letting go.
+// Plays the pointer for macos/tests/look.sh: mouse <click|alt-click|right|drag|hold|scroll> x y [x2 y2]. `hold` ends without letting go.
 import AppKit
 
 let arguments = CommandLine.arguments
@@ -17,6 +17,9 @@ usleep(80000)
 switch arguments[1] {
 case "move": break
 case "up": post(.leftMouseUp, from)
+case "right":
+    CGEvent(mouseEventSource: nil, mouseType: .rightMouseDown, mouseCursorPosition: from, mouseButton: .right)!.post(tap: .cghidEventTap)
+    CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp, mouseCursorPosition: from, mouseButton: .right)!.post(tap: .cghidEventTap)
 case "drag", "hold":
     let to = CGPoint(x: numbers[2], y: numbers[3])
     post(.leftMouseDown, from)

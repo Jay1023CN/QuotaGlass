@@ -80,12 +80,14 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     const live = p.status === 'live';
     const count = live && p.banked ? p.banked.availableCount : null;
 
+    // Deadlines are rounded, and a reading may fall just before one.
+    const onTime = before => before.resetAt <= now + 60000;
     const risen = live && old
       ? p.windows.filter(w => {
           const before = old.windows[w.id];
           if (!before || w.remaining - before.remaining < 5) return false;
           // A short window coming back on time is routine.
-          return before.resetAt > now || (w.durationMinutes ?? 0) > 1440;
+          return !onTime(before) || (w.durationMinutes ?? 0) > 1440;
         })
       : [];
     const w = longest(risen);
@@ -94,7 +96,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       const before = old.windows[w.id];
       const announced = latest?.type === 'regular' && latest.at > now - 3 * DAY && old.explainedBy !== latest.id;
       let kind = 'early';
-      if (before.resetAt <= now) kind = 'natural';
+      if (onTime(before)) kind = 'natural';
       else if (count !== null && old.cards > count) kind = 'card';
       else if (announced) { kind = 'announced'; current.explainedBy = latest.id; }
       else if (card && old.usedCard !== card.id) { kind = 'card-likely'; current.usedCard = card.id; }
