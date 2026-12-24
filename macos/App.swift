@@ -46,7 +46,6 @@ private extension NSPanel {
 }
 
 /// The window is as large as the panel can get and stays that way; only the glass inside it changes size.
-/// Resizing the window itself for every frame cost tens of megabytes.
 final class GlassPanel: NSPanel {
     let view: PanelView
     var onCancel: (() -> Void)?

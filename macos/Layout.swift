@@ -69,7 +69,10 @@ struct Spot {
             wordsY = bottom - y
         }
         // A heart narrows downward, so the figure moves up and the logo goes under it.
-        if isHeart, opening == 0 {
+        // Two hearts leave room for the logo alone; the rows below still say every number.
+        if isHeart, opening == 0, rows > 1 {
+            (logoY, logoSize, figureY, figureSize, figureAlpha) = (1, 19, -1, 18, 0)
+        } else if isHeart, opening == 0 {
             let isLarge = figureAlpha > 0
             (logoY, logoSize, figureY) = (isLarge ? 15 : 2, isLarge ? 10 : 19, -1)
             if isLarge { figureSize = 18 }

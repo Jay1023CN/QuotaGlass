@@ -509,6 +509,8 @@ struct Festival {
         let inner = outer - length * size
         let from = CGPoint(x: inner * sin(turn), y: -inner * cos(turn)), to = CGPoint(x: outer * sin(turn), y: -outer * cos(turn))
         guard let heart else { return (from, to, opacity) }
+        // Marks crowd toward the tip, so every other one there steps aside.
+        if index % 2 == 1, abs(index - 36) <= (ring.merging == 2 ? 8 : 5) { opacity *= opening }
         func between(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
             CGPoint(x: a.x + (b.x - a.x) * opening, y: a.y + (b.y - a.y) * opening)
         }

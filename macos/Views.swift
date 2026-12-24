@@ -310,6 +310,10 @@ final class PanelView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
     deinit { idle?.invalidate() }
 
+    /// The panel's picture and the part of it that is out of date.
+    private var picture: CGContext?
+    private var outdated = NSRect.null
+
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -360,8 +364,12 @@ final class PanelView: NSView {
 
     /// Skips the opening sweep, for still pictures.
     func settle() {
-        _ = step(0)
-        for key in springs.keys { springs[key]?.settle() }
+        // Twice: the words are written from the rings' levels, and the dials then make room for the words.
+        for _ in 0..<2 {
+            _ = step(0)
+            for key in springs.keys { springs[key]?.settle() }
+            for id in spots.keys { for field in Spot.fields.indices { spots[id]?[field].settle() } }
+        }
         settleSize()
     }
 
@@ -666,13 +674,60 @@ final class PanelView: NSView {
         if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows) }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    override var needsDisplay: Bool { didSet { if needsDisplay { outdated = .infinite } } }
+
+    override func setNeedsDisplay(_ rect: NSRect) {
+        outdated = outdated.union(rect)
+        super.setNeedsDisplay(rect)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    /// Draws into a picture of our own. Left to itself, the system moves a layer this busy to the GPU after a while,
+    /// which costs 50 MB and a dropped frame or two.
+    override func updateLayer() {
+        let scale = window?.backingScaleFactor ?? 2
+        let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
+        guard width > 0, height > 0 else { return }
+        if picture?.width != width || picture?.height != height {
+            picture = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            )
+            picture?.translateBy(x: 0, y: Double(height))
+            picture?.scaleBy(x: scale, y: -scale)
+            outdated = bounds
+        }
+        let area = outdated.intersection(bounds).integral
+        outdated = .null
+        guard let picture, !area.isEmpty else { return }
+        picture.saveGState()
+        picture.clip(to: area)
+        picture.clear(area)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: picture, flipped: true)
+        paint(area)
+        NSGraphicsContext.restoreGraphicsState()
+        picture.restoreGState()
+        layer?.contents = picture.makeImage()
+    }
+
+    /// Only for still pictures; on screen `updateLayer` paints.
+    override func draw(_ dirtyRect: NSRect) { paint(dirtyRect) }
+
+    private func paint(_ area: NSRect) {
         NSBezierPath(rect: NSRect(origin: .zero, size: size)).addClip()
         let now = Date().timeIntervalSince1970 * 1000, time = CACurrentMediaTime()
         // The one in your hand goes over the others.
         let held = hold?.isDragging == true ? hold?.id : nil
         let dials = self.dials.filter { $0.provider != held } + self.dials.filter { $0.provider == held }
-        for dial in dials { draw(dial, time: time) }
+        for dial in dials { draw(dial, in: area, time: time) }
         drawDots()
 
         let detail = readings.first { $0.id == shown }
@@ -699,14 +754,14 @@ final class PanelView: NSView {
         }
     }
 
-    private func draw(_ dial: Dial, time: Double) {
+    private func draw(_ dial: Dial, in outdated: NSRect, time: Double) {
         let id = dial.provider, area = dialArea(id), wordsRect = wordsArea(id)
-        guard needsToDraw(area) || needsToDraw(wordsRect), let spot = spot(id) else { return }
+        guard outdated.intersects(area) || outdated.intersects(wordsRect), let spot = spot(id) else { return }
         let alpha = (dial.isStale ? 0.6 : 1) * (springs["focus " + id]?.value ?? 1)
         let center = NSPoint(x: spot.x, y: spot.y), scale = spot.scale * (1 + 0.03 * (springs["lift " + id]?.value ?? 0))
         let context = NSGraphicsContext.current?.cgContext
 
-        if needsToDraw(area) {
+        if outdated.intersects(area) {
             NSGraphicsContext.saveGraphicsState()
             // Faded as one, or the logo would stay bright.
             context?.setAlpha(alpha)
@@ -746,7 +801,7 @@ final class PanelView: NSView {
             if alpha < 1 { context?.endTransparencyLayer() }
             NSGraphicsContext.restoreGraphicsState()
         }
-        if needsToDraw(wordsRect), let image = words[id]?.image {
+        if outdated.intersects(wordsRect), let image = words[id]?.image {
             // A dial on the move leaves its words behind, or they would run into the others'.
             image.draw(
                 in: wordsRect, from: .zero, operation: .sourceOver, fraction: alpha * (1 - (springs["held " + id]?.value ?? 0)),
