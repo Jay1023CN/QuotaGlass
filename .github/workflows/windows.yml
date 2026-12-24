@@ -1,0 +1,36 @@
+name: Windows
+on:
+  push:
+    paths: ['windows/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release --lib
+      - run: cargo build --release --bins --examples
+      - name: Draw every situation
+        run: cargo run --release --example gallery -- tests/situations ../out/gallery 2
+      - name: Run it on a desktop
+        shell: pwsh
+        run: ./tests/look.ps1 -Program (Resolve-Path target/release/QuotaGlass.exe) -Scenarios (Resolve-Path tests/situations) -Out ../out/desktop
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: look
+          path: out
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaGlass
+          path: windows/target/release/QuotaGlass.exe
+          retention-days: 14

@@ -5,8 +5,8 @@ Private, local-first personal tool. A single clean desktop widget for Codex, Cla
 ## Use on your own devices
 
 - **macOS:** run `./macos/build.sh`, then double-click `build/QuotaGlass.app`. The panel uses the desktop window level by default, so normal app windows cover it; use the menu-bar icon for show/hide, refresh, opt-in floating mode and quit. It is not a registered WidgetKit widget. A native WidgetKit extension requires full Xcode and separate registration; the current app is a buildable desktop-level equivalent.
-- **Windows:** with Node.js 20+ installed, double-click `windows/Open-Light-Tray.cmd` for the minimal native .NET tray mode (no persistent PowerShell, WPF, Electron or webview). The tray refreshes with the same core; its menu can switch to the original desktop widget. For the original WPF desktop widget directly, use `windows/Open-QuotaGlass.cmd`. Right-click to quit. The Google CLI is an external official binary, not bundled in the project.
-- Both refresh every five minutes; no persistent Node, Python or browser process. Windows checks the refresh process only while it is running. Recent Codex telemetry reads at most 12 recent files, at most 512 KiB each; the old archive is not walked. The `--demo` flag is visibly separate from live usage.
+- **Windows 10 and 11:** run `QuotaGlass.exe`, one native file that needs neither Node.js nor .NET. Click the ring in the notification area to open the panel, and a ring in it for details. Right-click for refresh, pinning to the desktop, starting with Windows, and connecting Claude Code. The file comes from the Windows workflow on GitHub; to build it yourself, run `cargo build --release` in `windows/`.
+- Both refresh every five minutes; no persistent Node, Python or browser process. On Windows a second, short-lived copy of the program does the reading, and after half an hour away from the computer it looks only every half hour. Recent Codex telemetry reads at most 12 recent files, at most 512 KiB each; the old archive is not walked. The `--demo` flag is visibly separate from live usage.
 
 ## Data sources
 
@@ -18,6 +18,8 @@ Private, local-first personal tool. A single clean desktop widget for Codex, Cla
 ## Development
 
 Node 20+ (`npm test`). No dependencies installed by the app. Data lives in OS local app data, never the repo. Public reset feed receives no account information. Use `QUOTAGLASS_DISABLE_RESET_FEED=1` to disable it, or `QUOTAGLASS_DATA_DIR` for isolated tests. `npm run demo` writes a separate synthetic state. The app does not collect telemetry, cost, or upload conversation material.
+
+The Windows version is Rust, in `windows/`, and has its own copy of the planning rules. `cargo test` there checks them against answers from `src/*.mjs`. After changing a rule, run `TZ=UTC node windows/tests/fixtures.mjs` to renew those answers and `node tests/scenarios.mjs windows/tests/situations` to renew the saved situations. Those answers currently come from the rules in PR 1.
 
 ### Implementation references
 
