@@ -903,6 +903,7 @@ final class PanelView: NSView {
     /// The words are pictures, drawn again for the size the card has ended up with.
     private func sharpen() {
         words = [:]
+        dials.forEach(write)
         needsDisplay = true
         animate()
     }

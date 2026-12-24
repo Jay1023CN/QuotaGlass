@@ -16,9 +16,14 @@ shot() { screencapture -x -R"$((left - 40)),$((top - 40)),${2:-640},${3:-520}" "
 mouse() { "$out/mouse" "$@"; }
 at() { mouse "$1" $((left + $2)) $((top + $3)) ${4:+$((left + $4)) $((top + $5))}; }
 
+# The machine starts with both switched on, which leaves no glass and no motion to look at.
+for key in reduceTransparency reduceMotion; do
+  defaults write com.apple.universalaccess $key -bool false || sudo defaults write "$HOME/Library/Preferences/com.apple.universalaccess" $key -bool false
+done
+sleep 2
 screencapture -x "$out/desktop.png"
-ls "/System/Library/Desktop Pictures" > "$out/wallpapers.txt"
-wallpaper "$(ls /System/Library/Desktop\ Pictures/*.heic | head -1)"
+ls "/System/Library/Desktop Pictures" > "$out/wallpapers.txt"; find "/System/Library/Desktop Pictures" -name "*.heic" >> "$out/wallpapers.txt"
+wallpaper "$(find /System/Library/Desktop\ Pictures -name '*Sunset*.heic' -o -name 'Big Sur*Horizon*.heic' -o -name 'iMac Orange.heic' | sort -r | head -1)"
 
 if [ "$2" = touch ]; then
 start 平时; sleep 5; shot rings
@@ -35,7 +40,7 @@ at drag 172 190 230 240; sleep 1; shot moved
 ps -o rss=,%cpu= -p $pid > "$out/usage.txt"; footprint $pid 2>/dev/null | head -5 >> "$out/usage.txt"
 stop
 place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
-for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 430 260; screencapture -x -R1100,0,820,40 "$out/bar$frame.png"; done
+for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 430 260; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
 stop
 defaults read com.apple.universalaccess > "$out/access.txt" 2>&1
 system_profiler SPDisplaysDataType >> "$out/access.txt"
@@ -45,3 +50,4 @@ for name in "$out"/states/*.json; do
 done
 for day in 2026-12-25 2027-02-14 2027-02-06; do start 平时 --date $day; shot "d-$day" 430 260; stop; done
 fi
+exit 0

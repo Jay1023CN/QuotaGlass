@@ -40,6 +40,8 @@ private let marks: [String: NSImage] = Dictionary(uniqueKeysWithValues: ["codex"
     }
     return (id, NSImage(size: NSSize(width: 36, height: 36), flipped: false) { rect in
         withShadow { white.draw(in: rect.insetBy(dx: 4.5, dy: 4.5)) }
+        // Once more, or thin strokes turn gray at this size.
+        white.draw(in: rect.insetBy(dx: 4.5, dy: 4.5))
         return true
     })
 })
