@@ -153,7 +153,7 @@ func durationName(_ minutes: Int) -> String {
     return "\(minutes) 分钟"
 }
 
-private func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
+func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
 /// How long until `ms`, the way a countdown reads.
 func countdown(_ ms: Double, now: Double) -> String {
