@@ -330,7 +330,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         modelChanged()
         if model.onDesktop { showDesktop() }
         model.start()
-        if !model.demo { updates.start() }
+        Updates.signalReady()
+        if !model.demo {
+            if CommandLine.arguments.contains("--update-ready") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 40) { [weak self] in self?.updates.start() }
+            } else { updates.start() }
+        }
         if let openingURL {
             self.openingURL = nil
             open(openingURL)
