@@ -89,7 +89,7 @@ pub use swap::*;
 mod swap {
     use super::*;
     use crate::sources::{data_dir, read_json, write_json};
-    use crate::system::{end_children_with_me, fetch, fetch_release_asset, sha256, wide};
+    use crate::system::{end_children_with_me, fetch, fetch_release_asset, sha256};
     use std::fs;
     use std::io::{Error, Result};
     use std::path::{Path, PathBuf};
@@ -97,7 +97,6 @@ mod swap {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
 
     /// The version running, or the one a test pretends to be.
     pub fn installed() -> String {
@@ -113,7 +112,7 @@ mod swap {
         folder().join("QuotaGlass.exe")
     }
 
-    /// There until the new version has shown itself in the tray.
+    /// There until the new version has run for a moment.
     fn unproven() -> PathBuf {
         folder().join("unproven")
     }
@@ -165,7 +164,7 @@ mod swap {
         Command::new(staged()).arg("--apply-update").arg(std::process::id().to_string()).arg(me).spawn().map(drop)
     }
 
-    /// The new version is up and in the tray.
+    /// The new version is up and runs.
     pub fn proven() {
         let _ = fs::remove_file(unproven());
     }
@@ -234,9 +233,7 @@ mod swap {
 
     /// The old version stays or is back. Say so, and start it.
     pub fn failed(target: &Path) {
-        let _ = Command::new(target).spawn();
-        let text = wide("新版本没有装上，已经换回原来的版本。可以稍后再试，或到 GitHub 下载。");
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("QuotaGlass").as_ptr(), MB_OK | MB_ICONWARNING) };
+        let _ = Command::new(target).arg("--not-updated").spawn();
     }
 }
 

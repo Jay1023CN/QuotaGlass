@@ -6,6 +6,7 @@ fn main() {}
 
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
+    use quotaglass::charms::stir;
     use quotaglass::festival::{self, Festival};
     use quotaglass::layout::{place, Layout, LAYOUTS};
     use quotaglass::motion::{Confetti, Glow};
@@ -83,7 +84,7 @@ fn main() -> std::io::Result<()> {
             stage: Layout::Ring.height(), layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, corner: if below > 0.0 { 0.8 } else { 0.0 },
             left: 0.0, across: Layout::Ring.width(count), open_width: Layout::Ring.open_width(count), grows_up: false, from_right: false,
             detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated, refreshing: false,
-            failure: state.failure.as_deref(), is_clock: false, festival,
+            failure: state.failure.as_deref(), is_clock: false, festival, age: festival::PLAY_TIME,
         };
         let backdrop = |size: (f64, f64)| {
             let (w, h) = Backdrop::size(size.0, size.1);
@@ -171,6 +172,22 @@ fn main() -> std::io::Result<()> {
             let names = ["全部日志", "以后再说", "下载并安装"].map(String::from).into();
             let letter = Letter::new("QuotaGlass 0.6.0 可以更新了", "现在用的是 0.5.0", &updates::items(updates::own_notes()), names, 900.0, &mut ink);
             canvases.push(letter.draw(None, &mut ink, Some(&backdrop((LETTER, letter.height)))));
+        }
+        if name == "平时" || name.starts_with("节日") {
+            // A shaken card.
+            let look = festival.unwrap_or_default();
+            let mut globe = Canvas::new(w - 2 * (MARGIN * scale) as usize, h - 2 * (MARGIN * scale) as usize);
+            let providers: Vec<String> = dials.iter().map(|d| d.provider.clone()).collect();
+            stir(&mut globe, &look, &providers, 1.3, scale, &mut ink);
+            globe.clip_to_glass(scale);
+            let mut picture = Canvas { width: w, height: h, pixels: canvases[0].pixels.clone() };
+            for (i, over) in globe.pixels.iter().enumerate() {
+                let edge = (MARGIN * scale) as usize;
+                let under = &mut picture.pixels[(i / globe.width + edge) * w + i % globe.width + edge];
+                let keep = 1.0 - over[3] as f64 / 255.0;
+                *under = [0, 1, 2, 3].map(|c| (under[c] as f64 * keep) as u8 + over[c]);
+            }
+            canvases.push(picture);
         }
         for e in &state.events {
             let text = event_line(e, now);
