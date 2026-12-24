@@ -21,7 +21,7 @@ private func glass<Content: View>(around content: Content, size: NSSize, radius:
         glass.style = .clear
         glass.cornerRadius = radius
         // Clear glass has no backing of its own; a trace of black keeps white text readable.
-        glass.tintColor = NSColor.black.withAlphaComponent(0.12)
+        glass.tintColor = NSColor.black.withAlphaComponent(0.2)
         glass.contentView = host
         return glass
     }

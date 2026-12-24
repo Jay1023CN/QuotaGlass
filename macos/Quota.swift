@@ -235,8 +235,8 @@ enum Metrics {
     static let bubbleHeight: Double = 84
     static let bubbleRadius: Double = 24
     static let width: Double = 320
-    static let radius: Double = 32
-    static let rings: Double = 152
+    static let radius: Double = 36
+    static let rings: Double = 168
     static let detailHeader: Double = 30
     static let line: Double = 26
     static let detailBottom: Double = 14

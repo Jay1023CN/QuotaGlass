@@ -11,17 +11,148 @@ final class PanelState: ObservableObject {
     }
 }
 
+/// Deep at the start of a ring, bright at its leading edge.
 private let ringTints: [String: [Color]] = [
-    "codex": [Color(red: 0.56, green: 0.95, blue: 1), Color(red: 0.23, green: 0.63, blue: 1)],
-    "claude": [Color(red: 1, green: 0.82, blue: 0.60), Color(red: 1, green: 0.48, blue: 0.35)],
-    "antigravity": [Color(red: 0.89, green: 0.72, blue: 1), Color(red: 0.55, green: 0.42, blue: 1)],
+    "codex": [rgb(0x1261FF), rgb(0x3AA2FF), rgb(0x7BE6FF)],
+    "claude": [rgb(0xE2441F), rgb(0xFF7D4D), rgb(0xFFC48F)],
+    "antigravity": [rgb(0x5A2BF0), rgb(0x9465FF), rgb(0xDCAEFF)],
 ]
 
-private func tint(_ id: String, remaining: Double) -> LinearGradient {
-    let colors: [Color] = remaining <= 10
-        ? [Color(red: 1, green: 0.45, blue: 0.42), Color(red: 1, green: 0.18, blue: 0.22)]
-        : ringTints[id] ?? [.white, .white]
-    return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+private func rgb(_ hex: Int) -> Color {
+    Color(
+        red: Double(hex >> 16 & 0xFF) / 255,
+        green: Double(hex >> 8 & 0xFF) / 255,
+        blue: Double(hex & 0xFF) / 255
+    )
+}
+
+private func tint(_ id: String, remaining: Double) -> [Color] {
+    remaining <= 10 ? [rgb(0xC4001F), rgb(0xFF2D3D), rgb(0xFF8A80)] : ringTints[id] ?? [.white, .white, .white]
+}
+
+/// Part of a circle, measured clockwise from the top. The share animates.
+private struct Arc: Shape {
+    var from = 0.0
+    var share: Double
+    var inset = 0.0
+
+    var animatableData: Double {
+        get { share }
+        set { share = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addArc(
+            center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2 - inset,
+            startAngle: .degrees(from * 360 - 90), endAngle: .degrees((from + share) * 360 - 90), clockwise: false
+        )
+        return path
+    }
+}
+
+/// A glowing tube resting in a groove cut into the glass.
+struct GlassRing: View {
+    let id: String
+    let remaining: Double
+
+    private let radius = 36.5
+    private let width = 10.0
+    private var share: Double { min(remaining / 100, 0.9999) }
+    private var line: StrokeStyle { StrokeStyle(lineWidth: width, lineCap: .round) }
+
+    var body: some View {
+        ZStack {
+            groove
+            if remaining > 0 {
+                let colors = tint(id, remaining: remaining)
+                Arc(share: share).stroke(colors[1], style: line).blur(radius: 6).opacity(0.5)
+                tube(colors)
+                glint
+            }
+        }
+        .frame(width: radius * 2, height: radius * 2)
+    }
+
+    private var groove: some View {
+        ZStack {
+            Circle().stroke(rgb(0x080E32).opacity(0.2), lineWidth: width)
+            // Shade under the upper lips, light caught by the lower ones.
+            ZStack {
+                Arc(from: 0.75, share: 0.5, inset: -width / 2 - 0.6).stroke(.black.opacity(0.42), lineWidth: 2.4)
+                Arc(from: 0.25, share: 0.5, inset: width / 2 + 0.6).stroke(.black.opacity(0.42), lineWidth: 2.2)
+            }
+            .offset(y: 1.4)
+            .blur(radius: 1.6)
+            .mask(Circle().stroke(lineWidth: width))
+            Arc(from: 0.325, share: 0.35, inset: -width / 2 - 0.2).stroke(.white.opacity(0.3), lineWidth: 0.6)
+            Arc(from: 0.825, share: 0.35, inset: width / 2 + 0.2).stroke(.white.opacity(0.3), lineWidth: 0.6)
+        }
+    }
+
+    private func tube(_ colors: [Color]) -> some View {
+        // The round cap reaches back past the top, so the gradient starts there too.
+        let cap = 0.035
+        let end = min(share + cap * 2, 0.99)
+        return ZStack {
+            Arc(share: share).stroke(
+                AngularGradient(
+                    stops: [
+                        .init(color: colors[0], location: 0),
+                        .init(color: colors[1], location: end * 0.55),
+                        .init(color: colors[2], location: end),
+                        .init(color: colors[0], location: 1),
+                    ],
+                    center: .center,
+                    startAngle: .degrees(-90 - cap * 360), endAngle: .degrees(270 - cap * 360)
+                ),
+                style: line
+            )
+            ZStack {
+                Arc(share: share, inset: width / 2)
+                    .stroke(rgb(0x00001E).opacity(0.3), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                Arc(share: share, inset: 2.3 - width / 2)
+                    .stroke(.white.opacity(0.42), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+            }
+            .blur(radius: 1.3)
+            Arc(share: share, inset: 0.3 - width / 2).stroke(.white.opacity(0.55), lineWidth: 0.7).blur(radius: 0.35)
+        }
+        .mask(Arc(share: share).stroke(style: line))
+    }
+
+    private var glint: some View {
+        Circle()
+            .fill(RadialGradient(
+                stops: [
+                    .init(color: .white.opacity(0.62), location: 0),
+                    .init(color: .white.opacity(0.2), location: 0.45),
+                    .init(color: .clear, location: 1),
+                ],
+                center: .center, startRadius: 0, endRadius: width * 0.62
+            ))
+            .frame(width: width, height: width)
+            .offset(y: -radius)
+            .rotationEffect(.degrees(share * 360))
+    }
+}
+
+/// The same tube, laid flat.
+struct LevelBar: View {
+    let id: String
+    let remaining: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule().fill(.black.opacity(0.24).shadow(.inner(color: .black.opacity(0.4), radius: 1, y: 1)))
+            Capsule()
+                .fill(LinearGradient(colors: tint(id, remaining: remaining), startPoint: .leading, endPoint: .trailing))
+                .overlay(Capsule().fill(LinearGradient(
+                    colors: [.white.opacity(0.45), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)
+                )))
+                .frame(width: proxy.size.width * min(max(remaining, 0), 100) / 100)
+        }
+        .frame(height: 6)
+    }
 }
 
 private let marks = Dictionary(uniqueKeysWithValues: ringTints.keys.compactMap { id in
@@ -79,29 +210,28 @@ struct QuotaRing: View {
 
     var body: some View {
         Button(action: toggle) {
-            VStack(spacing: 8) {
+            VStack(spacing: 4) {
                 ZStack {
-                    Circle().stroke(.black.opacity(0.2), lineWidth: 8)
-                    if remaining > 0 {
-                        Circle()
-                            .trim(from: 0, to: remaining / 100)
-                            .rotation(.degrees(-90))
-                            .stroke(
-                                tint(reading.id, remaining: remaining),
-                                style: StrokeStyle(lineWidth: 8, lineCap: .round)
-                            )
-                    }
-                    ProviderMark(id: reading.id, size: 27)
+                    GlassRing(id: reading.id, remaining: remaining)
+                    ProviderMark(id: reading.id, size: 29)
+                        .foregroundStyle(LinearGradient(
+                            colors: [.white, .white.opacity(0.86)], startPoint: .top, endPoint: .bottom
+                        ))
                         .opacity(reading.headline == nil ? 0.55 : 1)
                 }
-                .frame(width: 68, height: 68)
-                .padding(4)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: remaining)
+                .frame(width: 96, height: 96)
+                .animation(reduceMotion ? nil : .spring(duration: 0.8, bounce: 0.12), value: remaining)
 
-                Text(reading.headline.map { percent($0.remaining) } ?? "—")
-                    .font(.system(size: 20, weight: .semibold))
-                    .monospacedDigit()
-                    .frame(height: 24)
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    if let headline = reading.headline {
+                        Text("\(Int(headline.remaining.rounded()))").font(.system(size: 21, weight: .semibold))
+                        Text("%").font(.system(size: 13, weight: .semibold)).opacity(0.8)
+                    } else {
+                        Text("—").font(.system(size: 21, weight: .semibold))
+                    }
+                }
+                .monospacedDigit()
+                .frame(height: 26)
             }
             .scaleEffect(hovering && !reduceMotion ? 1.04 : 1)
             .opacity(isDimmed ? 0.45 : reading.isStale ? 0.6 : 1)
@@ -126,12 +256,7 @@ struct DetailLine: View {
             switch line {
             case .window(let quota):
                 Text(quota.name).frame(width: 42, alignment: .leading)
-                GeometryReader { proxy in
-                    Capsule().fill(.black.opacity(0.2))
-                    Capsule().fill(tint(id, remaining: quota.remaining))
-                        .frame(width: proxy.size.width * min(max(quota.remaining, 0), 100) / 100)
-                }
-                .frame(height: 5)
+                LevelBar(id: id, remaining: quota.remaining)
                 Text(percent(quota.remaining)).frame(width: 34, alignment: .trailing)
                 Text(clock(quota.resetAt, now: now) + " 重置").frame(width: 102, alignment: .trailing)
             case .group(let name):
@@ -179,7 +304,7 @@ struct QuotaPanel: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 11)
             .frame(height: Metrics.rings)
 
             if let reading = readings.first(where: { $0.id == state.shown }) {
