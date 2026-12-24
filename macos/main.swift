@@ -1,5 +1,7 @@
 import AppKit
 
+if Updates.applyUpdateIfRequested() { exit(0) }
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let arguments = CommandLine.arguments
