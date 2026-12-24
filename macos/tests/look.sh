@@ -43,6 +43,14 @@ place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
 for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 720 460; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
 stop
 elif [ "$2" = places ]; then
+# For the README: an ordinary day, and a shaken card frame by frame.
+wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
+left=360 top=250
+start 平时 --date 2027-03-02; shot "r-rings" 684 480; at click 262 80; sleep 1; shot "r-detail" 684 480
+at click 262 80; sleep 1; at click 262 203; sleep 1; shot "r-gauges" 684 480; at click 278 167; sleep 1; shot "r-spotlight" 684 480; at click 246 227; stop
+for day in 2026-12-25 2027-02-06 2027-10-31 2027-02-14; do start 平时 --date $day; mouse move 20 700; sleep 0.5; shot "r-$day" 684 374; stop; done
+start 平时 --date 2026-12-25; at shake 70 195 & for frame in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16; do shot "r-shake$frame" 684 374; sleep 0.08; done; wait $!; stop
+left=120 top=130
 for shade in 24 128 248; do
   python3 -c "import struct,sys,zlib
 c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
