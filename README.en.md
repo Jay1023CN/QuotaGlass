@@ -26,7 +26,7 @@ Each provider has one dial. The outer ring is the seven-day window, the inner on
 - **Pull the lower edge** to turn rings into gauges and back. The dots and the right-click menu do the same.
 - **Drag the lower right corner** (on Windows the lower left one while the card is at the right of the screen) to resize the card, and any empty spot to move it. It lines up with system widgets and screen edges.
 - **Escape** undoes whatever you are dragging.
-- **Right-click** for glass, size, refresh, updates and opening at login.
+- **Right-click** for the background (warm or deep blue), glass, size, refresh, updates and opening at login.
 
 When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti. On some days the rings dress up, and on any day you can shake the card.
 
