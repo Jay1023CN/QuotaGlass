@@ -11,19 +11,27 @@ jobs:
   build:
     # The glass needs the macOS 26 SDK.
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: npm test
       - run: ./macos/build.sh
+      - name: Look at it on a desktop
+        run: ./macos/tests/look.sh out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: out/*.*
+          retention-days: 3
       - run: |
           codesign --verify --strict build/QuotaGlass.app
           lipo -info build/QuotaGlass.app/Contents/MacOS/QuotaGlass
-          ditto -c -k --keepParent build/QuotaGlass.app QuotaGlass-macOS.zip
-          ls -l QuotaGlass-macOS.zip
-          shasum -a 256 QuotaGlass-macOS.zip
+          ditto -c -k --norsrc --keepParent build/QuotaGlass.app QuotaGlass-macOS-arm64.zip
+          ls -l QuotaGlass-macOS-arm64.zip
+          shasum -a 256 QuotaGlass-macOS-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: QuotaGlass-macOS
-          path: QuotaGlass-macOS.zip
+          path: QuotaGlass-macOS-arm64.zip
           retention-days: 14

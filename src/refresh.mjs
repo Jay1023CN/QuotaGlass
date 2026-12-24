@@ -10,5 +10,5 @@ if(!demo)history=[...new Map([...history,...recentCodexHistory(now)].map(x=>[`${
 const enriched=enrichProviders(providers,previous,history,now).map(p=>({...p,scheduledReset:announcements[p.id]?.scheduled?.at??null}));
 if(!demo){for(const p of providers.filter(x=>x.status==='live'))for(const w of p.windows){const last=[...history].reverse().find(x=>x.id===w.id);if(!last||last.observedAt!==w.observedAt)history.push(w)};atomicJSON(historyFile,history);}
 const {baseline,events}=demo?{events:[{id:`demo:${now}`,provider:'antigravity',kind:'announced',at:now,durationMinutes:10080,from:22,to:97,budgetFrom:4,budgetTo:enriched[2].windows[1].plan.budgetToday}]}:detectEvents({providers:enriched,announcements,baseline:previous?.baseline,events:previous?.events,now});
-for(const p of enriched)p.publicCard=announcements[p.id]?.card&&baseline[p.id].usedCard!==announcements[p.id].card.id?{expiresAt:announcements[p.id].card.expiresAt}:null;
+for(const p of enriched)p.publicCard=announcements[p.id]?.card&&baseline[p.id]?.usedCard!==announcements[p.id].card.id?{expiresAt:announcements[p.id].card.expiresAt}:null;
 const state={version:1,updatedAt:now,mode:demo?'demo':'live',providers:enriched,resetSignal:announcements.codex??null,announcements,baseline,events};atomicJSON(stateFile,state);console.log(JSON.stringify(state));

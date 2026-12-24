@@ -22,8 +22,15 @@ final class Model {
     var showsAll = UserDefaults.standard.bool(forKey: "showsAll") {
         didSet { UserDefaults.standard.set(showsAll, forKey: "showsAll") }
     }
+    /// How much larger than a system widget the card is.
+    var zoom = 1.0 {
+        didSet { if zoom != oldValue { onZoom?() } }
+    }
+    var onZoom: (() -> Void)?
+    static let zooms = 1.0...1.8
     private var cheered: [String: Double] = [:]
-    var onDesktop = UserDefaults.standard.bool(forKey: "onDesktop") {
+    /// On unless someone turned it off: the card on the desktop is what the app is for.
+    var onDesktop = UserDefaults.standard.object(forKey: "onDesktop") as? Bool ?? true {
         didSet { UserDefaults.standard.set(onDesktop, forKey: "onDesktop") }
     }
 
@@ -36,7 +43,8 @@ final class Model {
     private var task: Process?
     private var timer: Timer?
 
-    /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>.
+    /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>,
+    /// --zoom <1...1.8>.
     init(arguments: [String]) {
         func value(_ name: String) -> String? {
             arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
@@ -56,8 +64,11 @@ final class Model {
             if let data = UserDefaults.standard.data(forKey: "look"), let saved = try? JSONDecoder().decode(Look.self, from: data) {
                 look = saved
             }
+            let saved = UserDefaults.standard.double(forKey: "zoom")
+            if Self.zooms.contains(saved) { zoom = saved }
         }
         if let name = value("--arrange"), let arrangement = Arrangement(rawValue: name) { look.choose(arrangement) }
+        if let size = value("--zoom").flatMap(Double.init), Self.zooms.contains(size) { zoom = size }
         load()
     }
 
@@ -93,6 +104,10 @@ final class Model {
 
     func keepLook() {
         if !demo { UserDefaults.standard.set(try? JSONEncoder().encode(look), forKey: "look") }
+    }
+
+    func keepZoom() {
+        if !demo { UserDefaults.standard.set(zoom, forKey: "zoom") }
     }
 
     func start() {
@@ -140,7 +155,9 @@ final class Model {
         refreshing = false
         asked = false
         task = nil
-        if succeeded { load() } else { failure = "更新失败，右键面板可以重新刷新" }
+        if succeeded {
+            load()
+        } else { failure = "更新失败，右键面板可以重新刷新" }
         onChange?()
     }
 

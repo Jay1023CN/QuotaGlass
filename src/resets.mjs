@@ -29,7 +29,7 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
     : [latest?.type === 'banked' ? latest : null, previous?.card].find(c => c?.expiresAt > now) ?? null;
 
   const next = d.scheduled_reset ?? d.upcomingReset;
-  const when = epochMs(next?.scheduled_for ?? next?.expectedBy);
+  const when = epochMs(next?.scheduled_for ?? next?.expectedBy ?? next?.scheduled_at ?? next?.expected_at);
   const said = epochMs(next?.announced_at ?? next?.observed_at ?? next?.announcedAt) ?? now;
   const link = next?.source?.url ?? next?.tweet_url ?? next?.url;
   // Only a dated, official and recent promise of a real reset is worth planning around.

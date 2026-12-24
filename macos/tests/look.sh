@@ -1,0 +1,39 @@
+#!/bin/bash
+# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures>
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+out="$1"; mkdir -p "$out/states"
+app="$PWD/build/QuotaGlass.app/Contents/MacOS/QuotaGlass"
+node tests/scenarios.mjs "$out/states" >/dev/null
+swiftc -O macos/tests/mouse.swift -o "$out/mouse"
+left=60 top=90
+height=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).frame.size.height')
+place() { defaults write com.quotaglass.desktop cardLeft -float $left; defaults write com.quotaglass.desktop cardTop -float $((height - top)); }
+wallpaper() { osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(\$.NSURL.fileURLWithPath('$1'), \$.NSScreen.mainScreen, \$(), null)" >/dev/null; sleep 2; }
+start() { place; "$app" --state "$out/states/$1.json" "${@:2}" & pid=$!; sleep 2.5; }
+stop() { kill $pid; wait $pid 2>/dev/null; }
+shot() { screencapture -x -R"$((left - 40)),$((top - 40)),${2:-640},${3:-520}" "$out/$1.png"; }
+mouse() { "$out/mouse" "$@"; }
+at() { mouse "$1" $((left + $2)) $((top + $3)) ${4:+$((left + $4)) $((top + $5))}; }
+
+screencapture -x "$out/desktop.png"
+ls "/System/Library/Desktop Pictures" > "$out/wallpapers.txt"
+wallpaper "$(ls /System/Library/Desktop\ Pictures/*.heic | head -1)"
+
+start 平时; sleep 5; shot rings
+at click 172 55; sleep 1; shot detail
+at click 172 55; sleep 1; shot closed
+at click 172 152; sleep 1; shot gauges
+at click 188 126; sleep 1; shot spotlight
+at click 156 196; sleep 1
+at hold 287 55 190 70; shot dragging; at drag 190 70 20 60; sleep 1; shot dragged
+at click 156 196; sleep 1
+at drag 172 160 172 130; sleep 1; shot pulled
+at drag 338 130 480 230; sleep 1; shot enlarged
+at drag 10 90 60 140; sleep 1; shot moved
+ps -o rss=,%cpu= -p $pid > "$out/usage.txt"; footprint $pid 2>/dev/null | head -5 >> "$out/usage.txt"
+stop
+for name in "$out"/states/*.json; do
+  name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 430 420; stop
+done
+for day in 2026-12-25 2027-02-14 2027-02-06; do start 平时 --date $day; shot "d-$day" 430 260; stop; done

@@ -74,7 +74,7 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added": return "\(name) 多了一张重置券"
         case "card-announced": return "\(name) 发了重置券"
         case "announcement": return provider == "codex" ? "Tibo 宣布重置 Codex 额度" : "官方宣布重置 \(name) 额度"
-        case "scheduled": return "\(name) 预计\(clock(resetAt ?? now, now: now)) 重置"
+        case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "预告的重置还没到账"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "low": return "\(name) 只剩 \(percent(left ?? 0))"
@@ -101,16 +101,16 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added": return "\(name) 多了一张重置券"
         case "card-announced": return "\(name) 官方发了重置券"
         case "announcement": return (provider == "codex" ? "Tibo " : "官方") + "宣布重置 \(name)，等到账"
-        case "scheduled": return "\(name) 预计\(clock(resetAt ?? now, now: now)) 重置"
+        case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "\(name) 预告的重置还没到"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "low":
-            return "\(name) 只剩 \(percent(left ?? 0))" + (runsOutAt.map { "，\(clock($0, now: now)) 用完" } ?? "")
+            return "\(name) 只剩 \(percent(left ?? 0))" + (runsOutAt.map { "，约 \(countdown($0, now: now))用完" } ?? "")
         case "empty":
             let length = durationMinutes.map(durationName) ?? "额度"
-            return "\(name) \(length)用完了" + (resetAt.map { "，\(clock($0, now: now)) 恢复" } ?? "")
+            return "\(name) \(length)用完了" + (resetAt.map { "，\(countdown($0, now: now))恢复" } ?? "")
         case "card-expiring", "public-card-expiring":
-            return "\(name) 重置券" + (expiresAt.map { clock($0, now: now) + " 到期" } ?? "快到期了")
+            return "\(name) 重置券" + (expiresAt.map { " " + countdown($0, now: now) + "到期" } ?? "快到期了")
         default: return isReset ? "\(name) 提前回满了" : "\(name) 额度变多了"
         }
     }
@@ -120,8 +120,26 @@ struct Snapshot: Decodable {
     let updatedAt: Double
     let providers: [Provider]
     let events: [QuotaEvent]?
+    let resetSignal: ResetSignal?
     /// Only in the state files used for looking at the app.
     var failure: String?
+
+    static var directory: URL? {
+        // A widget runs in a sandbox, where its default home is the container.
+        guard let account = getpwuid(getuid()), let home = account.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: home))
+            .appendingPathComponent("Library/Application Support/QuotaGlass")
+    }
+
+    static func load() -> Snapshot? {
+        guard let directory, let data = try? Data(contentsOf: directory.appendingPathComponent("state.json")) else { return nil }
+        return try? JSONDecoder().decode(Snapshot.self, from: data)
+    }
+}
+
+struct ResetSignal: Decodable {
+    struct Schedule: Decodable { let at: Double }
+    let scheduled: Schedule?
 }
 
 let placeholderProviders = [("codex", "Codex"), ("claude", "Claude Code"), ("antigravity", "Antigravity")].map {
@@ -134,36 +152,35 @@ func durationName(_ minutes: Int) -> String {
     return "\(minutes) 分钟"
 }
 
-func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
-
-func clock(_ ms: Double, now: Double) -> String {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.firstWeekday = 2
-    let date = Date(timeIntervalSince1970: ms / 1000), today = Date(timeIntervalSince1970: now / 1000)
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "zh_CN")
-    formatter.dateFormat = "HH:mm"
-    let time = formatter.string(from: date)
-    switch calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: calendar.startOfDay(for: date)).day ?? 0 {
-    case 0: return "今天 " + time
-    case 1: return "明天 " + time
-    case 2...7:
-        let weekday = ["日", "一", "二", "三", "四", "五", "六"][calendar.component(.weekday, from: date) - 1]
-        let sameWeek = calendar.isDate(date, equalTo: today, toGranularity: .weekOfYear)
-        return (sameWeek ? "周" : "下周") + weekday + " " + time
-    default:
-        formatter.dateFormat = "M月d日"
-        return formatter.string(from: date)
-    }
+private func shortDuration(_ minutes: Int) -> String {
+    if minutes % 1440 == 0 { return "\(minutes / 1440)d" }
+    return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m"
 }
+
+func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
 /// How long until `ms`, the way a countdown reads.
 func countdown(_ ms: Double, now: Double) -> String {
     let minutes = max(1, Int(((ms - now) / 60000).rounded(.up)))
     let days = minutes / 1440, hours = minutes % 1440 / 60
-    if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 时后" : "\(days) 天后" }
-    if hours > 0 { return minutes % 60 > 0 ? "\(hours) 时 \(minutes % 60) 分后" : "\(hours) 时后" }
-    return "\(minutes) 分后"
+    if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 小时后" : "\(days) 天后" }
+    if hours > 0 { return minutes % 60 > 0 ? "\(hours) 小时 \(minutes % 60) 分钟后" : "\(hours) 小时后" }
+    return "\(minutes) 分钟后"
+}
+
+/// The same to the nearest day, hour or minute, for the narrow rows under a dial.
+func shortCountdown(_ ms: Double, now: Double) -> String {
+    let minutes = max(1, ((ms - now) / 60000).rounded(.up))
+    if minutes < 60 { return "\(Int(minutes))分后" }
+    let hours = (minutes / 60).rounded()
+    return hours < 24 ? "\(Int(hours))小时后" : "\(Int((minutes / 1440).rounded()))天后"
+}
+
+func ago(_ ms: Double, now: Double) -> String {
+    let minutes = Int((now - ms) / 60000)
+    if minutes < 1 { return "刚刚" }
+    if minutes < 60 { return "\(minutes) 分钟前" }
+    return minutes < 1440 ? "\(minutes / 60) 小时前" : "\(minutes / 1440) 天前"
 }
 
 /// One window on a dial: a ring of marks and its three lines of text.
@@ -173,6 +190,8 @@ struct Hand {
     let value: String
     let title: String
     let caption: String
+    /// Both again as short as they get, for three dials side by side.
+    var shortTitle = "", shortCaption = ""
 }
 
 /// One provider. Its longest window is the outer ring, a shorter one goes inside.
@@ -246,7 +265,8 @@ struct Reading: Identifiable {
             let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
             return Hand(
                 id: provider.id + length, remaining: min(max(window.remaining, 0), 100),
-                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now)
+                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now),
+                shortTitle: window.durationMinutes.map(shortDuration) ?? length, shortCaption: shortCountdown(window.resetAt, now: now)
             )
         }
         let shorter = hands.dropLast().min { $0.remaining! < $1.remaining! }
@@ -284,7 +304,7 @@ struct Reading: Identifiable {
             if !live.isEmpty { lines.append(.note("上次读到的数据，还没更新", "")) }
         } else {
             if let runningOut, runningOut.remaining > 0 {
-                lines.append(.note("预计用完", clock(runningOut.runsOutAt!, now: now)))
+                lines.append(.note("预计用完", countdown(runningOut.runsOutAt!, now: now)))
             }
             if let budget = budgetWindow?.plan?.budgetToday {
                 // For a day after a reset or a new credit, the plan also says where it came from.
@@ -295,23 +315,23 @@ struct Reading: Identifiable {
             }
         }
         if let scheduledReset = provider.scheduledReset, scheduledReset > now {
-            lines.append(.note("公告预计重置", clock(scheduledReset, now: now)))
+            lines.append(.note("公告预计重置", countdown(scheduledReset, now: now)))
         }
         if let bank = provider.bankPlan {
-            let expiry = bank.expiresAt.map { clock($0, now: now) + " 到期" } ?? "到期时间未知"
+            let expiry = bank.expiresAt.map { $0 > now ? countdown($0, now: now) + "到期" : "已到期" } ?? "到期时间未知"
             lines.append(.note("重置券 \(bank.count) 张", expiry))
             if bank.advice == "wait-for-natural-reset" {
                 lines.append(.note("重置券先留着", "等到点重置"))
             } else if let planned = bank.plannedAt {
-                lines.append(.note("建议使用时间", clock(planned, now: now) + " 前"))
+                lines.append(.note("建议核查", planned > now ? String(countdown(planned, now: now).dropLast()) + "内" : "现在"))
             }
         }
         if let expiry = provider.publicCard?.expiresAt, expiry > now {
-            lines.append(.note("官方重置券", clock(expiry, now: now) + " 到期"))
+            lines.append(.note("官方重置券", countdown(expiry, now: now) + "到期"))
         }
         // Lines above already say these.
         if let event, !["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"].contains(event.kind) {
-            lines.append(.note(event.title(now: now), clock(event.at, now: now)))
+            lines.append(.note(event.title(now: now), ago(event.at, now: now)))
         }
         self.windows = windows
         notes = lines
@@ -344,18 +364,15 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 
 /// Fixed metrics, so the panel and its contents can grow together.
 enum Metrics {
-    static let radius: Double = 34
-    static let detailHeader: Double = 30
-    static let line: Double = 26
-    static let detailBottom: Double = 14
-    static let failure: Double = 34
+    static let radius = 24.0
+    static let margin = 18.0
+    static let detailHeader = 36.0
+    static let line = 23.0
+    static let detailBottom = 13.0
+    static let failure = 28.0
 
-    /// A narrow panel puts the detail's two columns under each other.
-    static func isNarrow(_ width: Double) -> Bool { width < 500 }
-
-    static func detail(_ reading: Reading, width: Double) -> Double {
-        let lines = isNarrow(width) ? reading.windows.count + reading.notes.count : max(reading.windows.count, reading.notes.count)
-        return detailHeader + Double(lines) * line + detailBottom
+    static func detail(_ reading: Reading) -> Double {
+        detailHeader + Double(reading.windows.count + reading.notes.count) * line + detailBottom
     }
 }
 
