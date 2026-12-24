@@ -66,6 +66,8 @@ struct Settings {
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
+    /// Seasonal animation is enabled unless the user explicitly disables it.
+    disable_festive: bool,
 }
 
 struct Note {
@@ -80,6 +82,7 @@ pub struct Options {
     /// Pretend it is this moment, to look at a festival.
     pub date: Option<f64>,
     pub layout: Option<Layout>,
+    pub festive_preview: bool,
 }
 
 struct App {
@@ -161,7 +164,7 @@ impl App {
         };
         Self {
             main,
-            settings: if still { sample_settings(options.layout) } else { read_json(&settings_file()).unwrap_or_default() },
+            settings: if still { sample_settings(options.layout, options.festive_preview) } else { read_json(&settings_file()).unwrap_or_default() },
             readings: Vec::new(),
             failure: state.as_ref().and_then(|s: &State| s.failure.clone()),
             state,
@@ -380,12 +383,14 @@ impl App {
     }
 
     fn festival(&self) -> Option<Festival> {
+        if self.settings.disable_festive { return None; }
         let all_full = self.readings.iter().all(|r| r.headline.is_some_and(|h| h >= 99.5));
         festival::on(local(self.today()), all_full)
     }
 
     /// In the year's last hour, the first opening counts the seconds for a minute.
     fn count_down_year(&mut self, panel: &mut Panel) {
+        if self.settings.disable_festive { return; }
         let Some(year) = festival::ending_year(local(self.today())).filter(|y| self.settings.counted_down != *y) else { return };
         self.settings.counted_down = year;
         self.save();
@@ -783,16 +788,35 @@ impl App {
                 self.save();
                 self.reload();
             }
+            14 => {
+                self.settings.disable_festive = !self.settings.disable_festive;
+                self.save();
+                let festival = self.festival();
+                for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
+                    panel.wear(festival);
+                }
+                self.redraw();
+            }
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             _ => {}
         }
     }
 }
 
-fn sample_settings(layout: Option<Layout>) -> Settings {
-    let settings = Settings { opened: true, ..Default::default() };
+fn sample_settings(layout: Option<Layout>, festive: bool) -> Settings {
+    let settings = Settings { opened: true, disable_festive: !festive, ..Default::default() };
     settings.look.borrow_mut().choose(layout.unwrap_or_default(), |_| 0.0);
     settings
+}
+
+#[cfg(test)]
+#[test]
+fn seasonal_animation_is_default_and_can_be_disabled() {
+    let old: Settings = serde_json::from_str(r#"{"opened":true,"festive":false}"#).unwrap();
+    assert!(!old.disable_festive && !Settings::default().disable_festive);
+    let disabled: Settings = serde_json::from_str(r#"{"disableFestive":true}"#).unwrap();
+    assert!(disabled.disable_festive);
+    assert!(!sample_settings(None, true).disable_festive);
 }
 
 fn settings_file() -> PathBuf {
@@ -800,9 +824,9 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
-    let Some((busy, pinned, in_front, count, layout, show_all)) = with_app(|app| {
+    let Some((busy, pinned, in_front, count, layout, show_all, festive)) = with_app(|app| {
         let count = app.readings.len();
-        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all)
+        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, !app.settings.disable_festive)
     }) else {
         return;
     };
@@ -822,6 +846,7 @@ fn show_menu(owner: HWND) {
         add(2, "固定在桌面", pinned, true);
         add(3, "桌面面板保持在最前", in_front, pinned);
         add(13, "显示未连接的", show_all, true);
+        add(14, "节日动效", festive, true);
         add(4, "开机自动启动", system::starts_with_windows().is_some(), true);
         if !claude_connected(&claude_settings()) {
             add(5, "接上 Claude Code 状态栏", false, true);

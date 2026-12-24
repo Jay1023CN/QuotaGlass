@@ -129,7 +129,7 @@ foreach ($layout in 'gauge', 'hero') {
     $p = Start-Process $Program -ArgumentList '--demo', '--layout', $layout, '--date', '2027-06-23' -PassThru
     Start-Sleep 3; Picture "popup $layout"; Stop $p
 }
-$p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
+$p = Start-Process $Program -ArgumentList '--demo', '--festive', '--date', '2026-12-25' -PassThru
 Start-Sleep 2; Work $p 'festival, moving' 3; Picture 'festival'; Start-Sleep 5; Work $p 'festival, at rest' 5; Stop $p
 
 # The rings fill up in about a second, then the marks fly.
