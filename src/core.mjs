@@ -24,14 +24,6 @@ export function forecast(window,history,now=Date.now(),scheduled=null){
  return {state:eta<deadline?'depleting':'lasts-to-reset',remaining:r,deadline,conditional:!!announced,eta,rate,budgetToday,safeRate:r/until,confidence:rough?'low':'medium',samples:points.length};
 }
 export function providerPlan(windows,history,now,scheduled=null){const enriched=windows.map(w=>({...w,plan:forecast(w,history,now,scheduled)}));return enriched;}
-export function normalizedResetSignal(body,now=Date.now()){
- const d=body?.data??{};const valid=s=>s?.source?.author?.toLowerCase()==='thsottiaux'&&/^https:\/\/x\.com\/thsottiaux\/status\/\d+$/.test(s?.source?.url??'');
- const s=d.scheduled_reset;const when=epochMs(s?.scheduled_at??s?.expected_at??s?.reset_at);const age=epochMs(s?.announced_at??body?.meta?.generated_at);
- // Only a structured future schedule from a canonical source is actionable, and always conditional.
- const scheduled=valid(s)&&when&&when>now&&when<now+7*24*HOUR&&age&&age<=now&&age>now-7*24*HOUR?{at:when,url:s.source.url}:null;
- const latest=valid(d.latest_reset)?{type:d.latest_reset.reset_type==='banked'?'banked':'regular',at:epochMs(d.latest_reset.announced_at),url:d.latest_reset.source.url}:null;
- return {scheduled,latest,watch:!!d.active_watch,checkedAt:now};
-}
 export function duration(ms){if(!finite(ms)||ms<0)return '—';const m=Math.max(0,Math.round(ms/60000));if(m<60)return `${m}m`;const h=Math.floor(m/60);return h<24?`${h}h ${m%60}m`:`${Math.floor(h/24)}d ${h%24}h`;}
 // Nobody redeems a credit asleep, and little is used overnight: wait for morning, or go the evening before if that is too late.
 function wakingTime(t,latest,now){
