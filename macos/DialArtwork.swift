@@ -284,8 +284,6 @@ func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: 
 final class LightView: NSView {
     private var lights: [String: CAGradientLayer] = [:]
     private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
-    private let pool = CAGradientLayer()
-    private var poolColor = ""
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -301,15 +299,14 @@ final class LightView: NSView {
             gradient.endPoint = CGPoint(x: 0.7, y: 0)
         }
         // One deep blue for the whole card, so a pale desktop does not turn it gray.
-        fill(depth, [(NSColor(hex: 0x3450D8), 0.32), (NSColor(hex: 0x1B1F70), 0.5)], at: [0, 1])
+        fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
         fill(sheen, [(.white, 0.1), (.white, 0.03), (.white, 0)], at: [0, 0.3, 0.55])
         // Light catches two opposite corners; along the sides the glass just ends.
         fill(rim, [(.white, 0.7), (.white, 0.1), (.white, 0.04), (.white, 0.36)], at: [0, 0.3, 0.75, 1])
         edge.cornerCurve = .continuous
         edge.borderColor = NSColor.black.cgColor
         rim.mask = edge
-        Self.shine(pool, .white)
-        for (part, order) in [(depth, -2.0), (pool, -1), (sheen, 1), (rim, 2)] {
+        for (part, order) in [(depth, -2.0), (sheen, 1), (rim, 2)] {
             part.zPosition = order
             layer.addSublayer(part)
         }
@@ -319,10 +316,7 @@ final class LightView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// `spread` is how far the detail of `open` has come out.
-    func show(
-        _ dials: [(spot: Spot, provider: String, strength: Double)], open: String?, spread: Double, size: NSSize, zoom: Double
-    ) {
+    func show(_ dials: [(spot: Spot, provider: String, strength: Double)], size: NSSize, zoom: Double) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let card = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
@@ -340,23 +334,12 @@ final class LightView: NSView {
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
-        pool.opacity = Float(spread)
-        depth.opacity = Float(1 - 0.25 * spread)
-        if let open, spread > 0, let dial = dials.first(where: { $0.provider == open }) {
-            if poolColor != open {
-                poolColor = open
-                Self.shine(pool, Tint.of(open).color(0), strength: 0.36)
-            }
-            // Wide and low, brightest under its dial.
-            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: 330 * zoom)
-            pool.position = CGPoint(x: (dial.spot.x * 0.5 + size.width * 0.25) * zoom, y: 10 * zoom)
-        }
         CATransaction.commit()
     }
 
-    private static func shine(_ light: CAGradientLayer, _ color: NSColor, strength: Double = 0.52) {
+    private static func shine(_ light: CAGradientLayer, _ color: NSColor) {
         light.type = .radial
-        light.colors = [1, 0.65, 0.22, 0].map { color.withAlphaComponent($0 * strength).cgColor }
+        light.colors = [1, 0.65, 0.22, 0].map { color.withAlphaComponent($0 * 0.52).cgColor }
         light.locations = [0, 0.4, 0.75, 1]
         light.startPoint = CGPoint(x: 0.5, y: 0.5)
         light.endPoint = CGPoint(x: 1, y: 1)

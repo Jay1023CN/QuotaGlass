@@ -698,7 +698,7 @@ final class PanelView: NSView {
     override func updateLayer() {
         light?.show(dials.compactMap { dial in
             spot(dial.provider).map { ($0, dial.provider, (dial.isStale ? 0.5 : 1) * (springs["focus " + dial.provider]?.value ?? 1)) }
-        }, open: shown, spread: min(1, (springs["fold"]?.value ?? 0) / 90), size: size, zoom: zoom)
+        }, size: size, zoom: zoom)
         let scale = (window?.backingScaleFactor ?? 2) * zoom
         let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
         guard width > 0, height > 0 else { return }
