@@ -18,6 +18,15 @@ pub struct Candidate {
     pub sums_size: u64,
 }
 
+/// The same tag may be re-published with different bytes. A prompt or deferral
+/// applies to the exact verified candidate, never to an unrelated future asset.
+pub fn identity(c: &Candidate) -> String { format!("{}:{}", c.tag, c.digest) }
+
+pub fn automatic_offer(c: &Candidate, enabled: bool, skipped: Option<&str>, deferred: Option<&str>, prompted: Option<&str>) -> bool {
+    let key = identity(c);
+    enabled && skipped != Some(c.tag.as_str()) && deferred != Some(key.as_str()) && prompted != Some(key.as_str())
+}
+
 pub fn version(s: &str) -> Option<(u32, u32, u32)> {
     let mut parts = s.split('.');
     fn n(s: &str) -> Option<u32> {
@@ -127,6 +136,18 @@ mod tests {
                       {"name":SUMS,"size":100,"state":"uploaded","digest":hash}]})
     }
 
+    #[test]
+    fn auto_offer_is_once_per_exact_release_and_never_overrides_user_choice() {
+        let c = candidate(&release("windows-v0.5.4")).unwrap();
+        let key=identity(&c);
+        assert!(automatic_offer(&c,true,None,None,None));
+        assert!(!automatic_offer(&c,false,None,None,None));
+        assert!(!automatic_offer(&c,true,Some(&c.tag),None,None));
+        assert!(!automatic_offer(&c,true,None,Some(&key),None));
+        assert!(!automatic_offer(&c,true,None,None,Some(&key)));
+        let mut changed=c.clone();changed.digest="b".repeat(64);
+        assert!(automatic_offer(&changed,true,None,None,Some(&key)));
+    }
     #[test]
     fn selects_platform_numeric_latest_only() {
         let releases = vec![release("macos-v9.0.0"),release("windows-v0.2.10"),release("windows-v0.2.2"),
