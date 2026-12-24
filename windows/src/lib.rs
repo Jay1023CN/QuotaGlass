@@ -18,3 +18,6 @@ pub mod system;
 pub mod text;
 pub mod view;
 pub mod when;
+
+#[cfg(windows)]
+pub mod updates;

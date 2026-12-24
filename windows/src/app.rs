@@ -45,6 +45,7 @@ const REFRESH: usize = 10;
 const SOON: usize = 11;
 const CAPSULE_ENDS: usize = 12;
 const CAPSULE_WAITS: usize = 13;
+const UPDATE_CHECK: usize = 14;
 
 const EVERY: u32 = 5 * 60_000;
 const CAPSULE_TIME: u32 = 6_500;
@@ -66,6 +67,7 @@ struct Settings {
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
+    auto_update: bool,
 }
 
 struct Note {
@@ -506,6 +508,7 @@ impl App {
     fn timer(&mut self, window: HWND, id: usize) {
         match id {
             REFRESH => self.on_clock(),
+            UPDATE_CHECK => crate::updates::check(self.main, false, self.settings.auto_update),
             SOON => {
                 unsafe { KillTimer(self.main, SOON) };
                 self.refresh(false);
@@ -783,6 +786,12 @@ impl App {
                 self.save();
                 self.reload();
             }
+            14 => crate::updates::check(self.main, true, self.settings.auto_update),
+            15 => system::open_link(crate::updates::NOTES),
+            16 => {
+                self.settings.auto_update = !self.settings.auto_update;
+                self.save();
+            }
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             _ => {}
         }
@@ -800,9 +809,9 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
-    let Some((busy, pinned, in_front, count, layout, show_all)) = with_app(|app| {
+    let Some((busy, pinned, in_front, count, layout, show_all, auto_update, still)) = with_app(|app| {
         let count = app.readings.len();
-        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all)
+        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, app.settings.auto_update, app.still())
     }) else {
         return;
     };
@@ -830,6 +839,10 @@ fn show_menu(owner: HWND) {
         add(6, "Codex 重置公告", false, true);
         add(7, "Claude 重置公告", false, true);
         add(8, "Antigravity 重置公告", false, true);
+        line();
+        add(14, "检查更新…", false, !still);
+        add(16, "自动安装更新", auto_update, !still);
+        add(15, "查看更新日志", false, true);
         line();
         add(9, "退出 QuotaGlass", false, true);
 
@@ -962,6 +975,10 @@ pub fn run(options: Options) {
                 app.open_popup(None);
             }
             app.announce();
+            if !app.still() {
+                crate::updates::check(main, false, app.settings.auto_update);
+                SetCoalescableTimer(main, UPDATE_CHECK, 12 * 60 * 60_000, None, 30_000);
+            }
             // Windows may shift this by half a minute to wake up for several things at once.
             SetCoalescableTimer(main, REFRESH, EVERY, None, 30_000);
         });

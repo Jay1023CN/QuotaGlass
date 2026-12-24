@@ -147,4 +147,3 @@ impl Drop for Picture {
         unsafe { DeleteObject(self.bitmap) };
     }
 }
-

@@ -28,6 +28,14 @@ pub fn wide(text: &str) -> Vec<u16> {
 
 /// GET over HTTPS without following redirects. Uses the proxy set in Windows, if any.
 pub fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
+    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_NEVER)
+}
+
+pub fn fetch_release_asset(host: &str, path: &str) -> Option<Vec<u8>> {
+    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP)
+}
+
+fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> {
     struct Handle(*mut c_void);
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -42,8 +50,7 @@ pub fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
         let request = handle(WinHttpOpenRequest(
             connection.0, w!("GET"), wide(path).as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE,
         ))?;
-        let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-        WinHttpSetOption(request.0, WINHTTP_OPTION_REDIRECT_POLICY, (&raw const never).cast(), 4);
+        WinHttpSetOption(request.0, WINHTTP_OPTION_REDIRECT_POLICY, (&raw const redirect_policy).cast(), 4);
         if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
             return None;
         }

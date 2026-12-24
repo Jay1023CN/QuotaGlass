@@ -113,7 +113,7 @@ impl Reading {
             }
         }
         let row = |w: &&Quota| {
-            note(format!("{}  {}", quota_name(w), percent(w.remaining)), clock(w.reset_at, now) + " 重置")
+            note(format!("{}  {}", quota_name(w), percent(w.remaining)), countdown(w.reset_at, now) + "重置")
         };
         let (mut windows, mut lines): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
         if live.is_empty() {
@@ -143,7 +143,7 @@ impl Reading {
             }
         } else {
             if let Some((at, _)) = running_out.filter(|(_, w)| w.remaining > 0.0) {
-                lines.push(note("预计用完", clock(at, now)));
+                lines.push(note("预计用完", countdown(at, now)));
             }
             let main = if groups.len() > 1 { None } else { live.last() };
             if let Some(budget) = main.and_then(|w| w.budget()) {
@@ -157,19 +157,20 @@ impl Reading {
             }
         }
         if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
-            lines.push(note("公告预计重置", clock(at, now)));
+            lines.push(note("公告预计重置", countdown(at, now)));
         }
         if let Some(bank) = &p.bank_plan {
-            let expiry = bank.expires_at.map_or("到期时间未知".into(), |t| clock(t, now) + " 到期");
+            let expiry = bank.expires_at.map_or("到期时间未知".into(), |t| if t > now { countdown(t, now) + "到期" } else { "已到期".into() });
             lines.push(note(format!("重置券 {} 张", bank.count), expiry));
             if bank.advice == "wait-for-natural-reset" {
                 lines.push(note("重置券先留着", "等到点重置"));
             } else if let Some(at) = bank.planned_at {
-                lines.push(note("建议使用时间", clock(at, now) + " 前"));
+                let when = if at > now { countdown(at, now).trim_end_matches('后').to_owned() + "内" } else { "现在".into() };
+                lines.push(note("建议核查", when));
             }
         }
         if let Some(t) = p.public_card.as_ref().and_then(|c| c.expires_at).filter(|t| *t > now) {
-            lines.push(note("官方重置券", clock(t, now) + " 到期"));
+            lines.push(note("官方重置券", countdown(t, now) + "到期"));
         }
         // The lines above already say these.
         const SAID: [&str; 6] = ["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"];
