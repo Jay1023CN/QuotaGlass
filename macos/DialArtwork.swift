@@ -149,13 +149,13 @@ func drawFestival(_ look: Festival, opening: Double, age: Double) {
     func place(_ turn: Double, _ reach: Double) -> NSPoint { NSPoint(x: reach * sin(turn), y: -reach * cos(turn)) }
     if look.hasSnow {
         // One drift on the upper half, deepest at the top, with a soft uneven edge.
-        let grown = min(1, max(0, (age - 0.3) / 1.5)), end = 1.22, steps = 80
+        let grown = min(1, max(0, (age - 0.3) / 1.5)), end = 1.12, steps = 80
         let turns = (0...steps).map { (Double($0) / Double(steps) * 2 - 1) * end }
         let drift = NSBezierPath()
         drift.move(to: place(-end, radius - 0.6))
         for turn in turns {
-            let swell = 1 + 0.16 * sin(turn * 9 + 1) + 0.1 * sin(turn * 17)
-            drift.line(to: place(turn, radius - 0.6 + 6.6 * pow(max(0, cos(turn / end * .pi / 2)), 0.7) * swell * grown))
+            let swell = 1 + 0.1 * sin(turn * 7 + 1) + 0.08 * sin(turn * 15)
+            drift.line(to: place(turn, radius - 0.6 + 6.6 * pow(max(0, cos(turn / end * .pi / 2)), 0.85) * swell * grown))
         }
         for turn in turns.reversed() {
             let drip = max(0, sin(turn * 23)) * 1.6 * max(0, cos(turn / end * .pi / 2))
@@ -188,18 +188,14 @@ func drawFestival(_ look: Festival, opening: Double, age: Double) {
         star(at: place(0, radius + (look.hasSnow ? 8.5 : 6)), points: 5, outer: 6.6 * shown, inner: 2.9 * shown).fill()
     case .ears:
         for side in [-1.0, 1] {
-            let ear = NSBezierPath()
-            ear.move(to: place(side * 0.34, radius + 0.5))
-            ear.curve(
-                to: place(side * 0.66, radius + 14 * shown), controlPoint1: place(side * 0.42, radius + 6 * shown),
-                controlPoint2: place(side * 0.56, radius + 11 * shown)
-            )
-            ear.curve(
-                to: place(side * 0.86, radius + 0.5), controlPoint1: place(side * 0.72, radius + 10 * shown),
-                controlPoint2: place(side * 0.82, radius + 5 * shown)
-            )
+            // They stand up straight, like a cat's.
+            let ear = NSBezierPath(), inside = place(side * 0.32, radius + 0.5), outside = place(side * 0.92, radius + 0.5)
+            let tip = NSPoint(x: side * 36, y: inside.y - 15 * shown)
+            ear.move(to: inside)
+            ear.curve(to: tip, controlPoint1: NSPoint(x: side * 23, y: inside.y - 3 * shown), controlPoint2: NSPoint(x: side * 31, y: tip.y + 5))
+            ear.curve(to: outside, controlPoint1: NSPoint(x: side * 40, y: tip.y + 7), controlPoint2: NSPoint(x: side * 42.5, y: outside.y - 9))
             ear.appendArc(
-                withCenter: .zero, radius: radius + 0.5, startAngle: side * 0.86 * 180 / .pi - 90, endAngle: side * 0.34 * 180 / .pi - 90,
+                withCenter: .zero, radius: radius + 0.5, startAngle: side * 0.92 * 180 / .pi - 90, endAngle: side * 0.32 * 180 / .pi - 90,
                 clockwise: side > 0
             )
             ear.close()

@@ -160,9 +160,9 @@ struct ShakeSense {
         } else if abs(x - extreme) > 24 {
             heading = -heading
             extreme = x
-            turns = turns.filter { time - $0 < 1.1 } + [time]
+            turns = turns.filter { time - $0 < 1 } + [time]
         }
-        guard turns.count >= 4 else { return false }
+        guard turns.count >= 3 else { return false }
         turns = []
         return true
     }
