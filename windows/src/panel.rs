@@ -1,8 +1,9 @@
 //! One glass panel on screen: where it sits, what is moving on it, and its pixels.
 
+use crate::charms::stir;
 use crate::festival::{Festival, Shape, MARKS, PLAY_TIME};
 use crate::layout::{self, Arrangement, Layout, Mover, SPEED, WIDTH};
-use crate::motion::{Confetti, Glow, Spring};
+use crate::motion::{Confetti, Flake, Glow, ShakeSense, Spring};
 use crate::paint::*;
 use crate::refresh::State;
 use crate::system::{backdrop, backdrop_behind, present, reduce_motion, Screen};
@@ -69,6 +70,7 @@ struct Carry {
     before: Anchor,
     /// Taken by a dial's small text, which is a click on that dial if the card stays where it is.
     words: Option<usize>,
+    sense: ShakeSense,
 }
 
 /// The free corner in the hand.
@@ -210,6 +212,10 @@ pub struct Panel {
     shown_at: Instant,
     clock_until: Option<Instant>,
     festival: Option<Festival>,
+    /// When it began to dress the rings.
+    dressed_at: Instant,
+    /// The globe a shaken card turns into for a while, and since when.
+    globe: Option<(Sky, Instant)>,
     ink: Option<Ink>,
     backdrop: Option<Backdrop>,
     /// The canvas corner the picture behind starts at, in screen pixels, and its scale.
@@ -221,7 +227,7 @@ pub struct Panel {
     sky: Option<Sky>,
 }
 
-/// A window of its own for confetti, which flies off the card. Clicks go through it.
+/// A window of its own for confetti, which flies off the card, and for the globe. Clicks go through it.
 struct Sky {
     window: HWND,
     picture: Picture,
@@ -236,6 +242,16 @@ impl Drop for Sky {
 impl Sky {
     /// How far it reaches to the left, up, to the right and down from the dial, for one of the usual size.
     const REACH: [f64; 4] = [230.0, 220.0, 230.0, 330.0];
+
+    fn new((width, height): (usize, usize)) -> Option<Self> {
+        let picture = Picture::new(width, height)?;
+        let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        Some(Self { window: crate::app::create_window(style, windows_sys::core::w!("QuotaGlass confetti")), picture })
+    }
+
+    fn resize(&mut self, (width, height): (usize, usize)) -> bool {
+        Picture::new(width, height).map(|picture| self.picture = picture).is_some()
+    }
 }
 
 /// What a panel draws from.
@@ -315,7 +331,7 @@ impl Panel {
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
-            clock_until: None, festival: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
+            clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
             picture: None, shown: (0, 0, 0.0), sky: None,
         };
         panel.notice(content);
@@ -438,7 +454,7 @@ impl Panel {
 
     /// The button went down on bare glass.
     pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen) {
-        self.carry = Some(Carry { start: at, from: self.corner(), before: self.anchor, words });
+        self.carry = Some(Carry { start: at, from: self.corner(), before: self.anchor, words, sense: ShakeSense::new(at.x as f64 / self.dpi) });
         self.look_around(screen);
     }
 
@@ -490,8 +506,12 @@ impl Panel {
         }
         if let Some(c) = self.carry.as_mut().filter(|c| c.words.is_none() || is_far(c.start, at, self.scale)) {
             c.words = None;
+            let is_shaken = c.sense.moved(at.x as f64 / self.dpi, self.shown_at.elapsed().as_secs_f64());
             let (x, y) = (c.from.0 + at.x - c.start.x, c.from.1 + at.y - c.start.y);
             self.stand_at(self.caught(x, y, screen));
+            if is_shaken {
+                self.shake();
+            }
         }
         if let Some(s) = &self.stretch {
             let across = (at.x - s.start.x) as f64 / self.dpi * if self.anchor.from_right { -1.0 } else { 1.0 };
@@ -674,6 +694,11 @@ impl Panel {
     }
 
     pub fn wear(&mut self, festival: Option<Festival>) {
+        // A festival that begins while the card lies there gets its entrance too.
+        if festival.is_some_and(|f| self.festival.is_none_or(|old| old.name != f.name)) {
+            self.dressed_at = Instant::now();
+            self.move_on();
+        }
         self.festival = festival;
     }
 
@@ -779,7 +804,7 @@ impl Panel {
         let is_warning = !still && !is_clock && !self.low.is_empty() && since_warning < 3.0;
         let is_searching = !still && content.asked;
         let is_party = !still && self.festival.is_some() && !self.has_news && !is_dragging && !is_searching && !is_clock && !self.is_open
-            && now.duration_since(self.shown_at).as_secs_f64() < PLAY_TIME - 0.6;
+            && now.duration_since(self.dressed_at).as_secs_f64() < PLAY_TIME - 0.6;
         moving |= is_warning || is_searching || is_party;
         moving |= self.ease("party", "", 0.0, is_party as u8 as f64, 6.0, seconds);
         moving |= self.ease("search", "", 0.0, is_searching as u8 as f64, 8.0, seconds);
@@ -820,6 +845,7 @@ impl Panel {
             let is_held = self.grab.as_ref().is_some_and(|g| g.is_drag && g.provider == dial.provider);
             moving |= self.ease("held", &dial.provider, 0.0, is_held as u8 as f64, 20.0, seconds);
         }
+        moving |= self.globe.is_some();
         moving |= self.celebrate(&arrived, still);
         let handle = (self.on_edge || self.pull.is_some()) as u8 as f64;
         moving |= self.carry.is_some() || self.stretch.is_some();
@@ -882,12 +908,7 @@ impl Panel {
         let [left, up, right, down] = Sky::REACH.map(|v| (v * zoom).round());
         let sky = self.sky.take().filter(|s| (s.picture.width, s.picture.height) == ((left + right) as usize, (up + down) as usize));
         let is_new = sky.is_none();
-        let Some(mut sky) = sky.or_else(|| {
-            let window = crate::app::create_window(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windows_sys::core::w!("QuotaGlass confetti"));
-            Some(Sky { window, picture: Picture::new((left + right) as usize, (up + down) as usize)? })
-        }) else {
-            return;
-        };
+        let Some(mut sky) = sky.or_else(|| Sky::new(((left + right) as usize, (up + down) as usize))) else { return };
         let mut canvas = Canvas::new(sky.picture.width, sky.picture.height);
         scatter(&mut canvas, confetti, &provider, (left, up), zoom);
         sky.picture.pixels_mut().copy_from_slice(&canvas.pixels);
@@ -895,18 +916,62 @@ impl Panel {
         let at = |start: i32, points: f64, before: f64| start + (points * self.scale - before).round() as i32;
         present(sky.window, &sky.picture, at(x, place.x + self.left_of_dials, left), at(y, place.y, up), 1.0, Some(canvas.area()));
         if is_new {
-            let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-            unsafe {
-                // Right above the card, wherever that is among the windows.
-                if GetWindowLongW(self.window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
-                    SetWindowPos(sky.window, HWND_TOPMOST, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
-                } else {
-                    SetWindowPos(sky.window, HWND_BOTTOM, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
-                    SetWindowPos(self.window, HWND_BOTTOM, 0, 0, 0, 0, keep);
-                }
-            }
+            self.lay_over(&sky);
         }
         self.sky = Some(sky);
+    }
+
+    /// Right above the card, wherever that is among the windows.
+    fn lay_over(&self, sky: &Sky) {
+        let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        unsafe {
+            if GetWindowLongW(self.window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+                SetWindowPos(sky.window, HWND_TOPMOST, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
+            } else {
+                SetWindowPos(sky.window, HWND_BOTTOM, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
+                SetWindowPos(self.window, HWND_BOTTOM, 0, 0, 0, 0, keep);
+            }
+        }
+    }
+
+    /// The card is a snow globe: shaking it stirs up what the day has to offer.
+    fn shake(&mut self) {
+        if reduce_motion() {
+            return;
+        }
+        let begun = Instant::now();
+        match &mut self.globe {
+            Some((_, since)) => *since = begun,
+            None => {
+                let (width, height) = self.size();
+                self.globe = Sky::new((self.pixels(width) as usize, self.pixels(height) as usize)).map(|sky| (sky, begun));
+            }
+        }
+        self.move_on();
+    }
+
+    fn stir_globe(&mut self, content: &Content) {
+        let Some((mut sky, begun)) = self.globe.take() else { return };
+        let time = begun.elapsed().as_secs_f64();
+        let (left, top) = self.corner();
+        let (width, height) = self.size();
+        let size = (self.pixels(width) as usize, self.pixels(height) as usize);
+        let is_new = !unsafe { IsWindowVisible(sky.window) != 0 };
+        if time >= Flake::TIME || ((sky.picture.width, sky.picture.height) != size && !sky.resize(size)) {
+            return;
+        }
+        let mut canvas = Canvas::new(size.0, size.1);
+        let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
+        let festival = self.festival.unwrap_or_default();
+        stir(&mut canvas, &festival, &content.shown(), time, self.scale, &mut ink);
+        self.ink = Some(ink);
+        canvas.clip_to_glass(self.scale);
+        sky.picture.pixels_mut().copy_from_slice(&canvas.pixels);
+        present(sky.window, &sky.picture, left, top, 1.0, Some(canvas.area()));
+        if is_new {
+            self.lay_over(&sky);
+        }
+        self.globe = Some((sky, begun));
     }
 
     /// The light on each ring of a dial.
@@ -966,6 +1031,7 @@ impl Panel {
             failure: content.failure,
             is_clock: self.clock_until.is_some(),
             festival: self.festival,
+            age: if self.glow.party > 0.0 { self.dressed_at.elapsed().as_secs_f64() } else { PLAY_TIME },
         })
     }
 
@@ -1003,6 +1069,7 @@ impl Panel {
         }
         self.picture = Some(picture);
         self.throw_confetti();
+        self.stir_globe(content);
     }
 
     /// What lies at a point given in pixels from the window's corner.

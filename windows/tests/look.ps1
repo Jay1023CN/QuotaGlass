@@ -86,6 +86,17 @@ function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
 function Settings($json) { Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') $json }
 function Saved { Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') -Raw | ConvertFrom-Json }
 
+# How much one processor core works while something moves, and once it has come to rest.
+function Work($process, $name, $seconds) {
+    $process.Refresh(); $before = $process.TotalProcessorTime; $clock = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Milliseconds ($seconds * 1000)
+    $process.Refresh()
+    $line = '{0}: {1:N1} % of one core, {2:N1} MB private' -f $name,
+        (100 * ($process.TotalProcessorTime - $before).TotalSeconds / $clock.Elapsed.TotalSeconds), ($process.PrivateMemorySize64 / 1MB)
+    Write-Output $line
+    Add-Content (Join-Path $Out 'memory.txt') $line
+}
+
 # Wallpapers that show glass at its best and text at its worst.
 $bright = Join-Path $env:TEMP 'colors.bmp'; $white = Join-Path $env:TEMP 'white.bmp'; $dark = Join-Path $env:TEMP 'dark.bmp'; $grey = Join-Path $env:TEMP 'grey.bmp'
 foreach ($paper in $bright, $white, $dark, $grey) {
@@ -115,7 +126,10 @@ Click 262 82; Picture 'desktop colors, detail'
 $d = Card; Same 'the dials stay where they are' "$($d.Left) $($d.Top)" "$($c.Left) $($c.Top)"
 Memory $p 'card with detail'
 Click 262 82
-foreach ($paper in $white, $dark, $grey) { Wallpaper $paper; Start-Sleep 1; Picture ('desktop ' + [IO.Path]::GetFileNameWithoutExtension($paper)) }
+foreach ($paper in $white, $dark, $grey) {
+    $name = 'desktop ' + [IO.Path]::GetFileNameWithoutExtension($paper)
+    Wallpaper $paper; Start-Sleep 1; Picture $name; Click 262 82; Picture "$name, detail"; Click 262 82
+}
 Wallpaper $bright
 $other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'; Stop $other
 Stop $p
@@ -166,6 +180,14 @@ if ($d.Top -ge $c.Top) { throw 'The card should have grown upward' }
 $corner = $d.Left, $d.Top; Click 262 82
 $c = Card; $corner = $c.Left, $c.Top; Drag 177 20 (300 - $c.Left + 177) (60 - $c.Top + 20); Release; Start-Sleep 1
 $corner = 300, 60
+
+# Shaken from side to side, the card is a snow globe for five seconds. Carried slowly, it is not.
+function Globe { @(Frames | Where-Object Title -eq 'QuotaGlass confetti').Count }
+Point 177 20; Press; foreach ($x in 200, 230, 200, 177, 150, 177) { Point $x 20; Start-Sleep -Milliseconds 700 }; Same 'carried slowly' (Globe) 0
+foreach ($i in 1..4) { foreach ($x in 200, 235, 270, 235, 200, 165) { Point $x 20 } }
+Point 177 20; Same 'shaken' (Globe) 1; Start-Sleep -Milliseconds 700; Picture 'shaken'; Release; Start-Sleep 1; Work $p 'shaken' 2; Picture 'shaken, settling'
+Start-Sleep 4; Same 'settled' (Globe) 0; Work $p 'after the shake' 3
+$c = Card; Same 'the card is back' "$($c.Left) $($c.Top)" '300 60'
 
 # The same in the panel from the tray, which has the keyboard: Escape first ends the drag, then closes the panel.
 Start-Process $Program; Start-Sleep 3; Windows 'panel opened' 3
@@ -308,22 +330,17 @@ foreach ($name in '展开明细', '快用完了') {
     Start-Sleep 3; Picture $name; Memory $p $name; Stop $p
 }
 
-# How much one processor core works while something moves, and once it has come to rest.
-function Work($process, $name, $seconds) {
-    $process.Refresh(); $before = $process.TotalProcessorTime; $clock = [Diagnostics.Stopwatch]::StartNew()
-    Start-Sleep -Milliseconds ($seconds * 1000)
-    $process.Refresh()
-    $line = '{0}: {1:N1} % of one core, {2:N1} MB private' -f $name,
-        (100 * ($process.TotalProcessorTime - $before).TotalSeconds / $clock.Elapsed.TotalSeconds), ($process.PrivateMemorySize64 / 1MB)
-    Write-Output $line
-    Add-Content (Join-Path $Out 'memory.txt') $line
-}
 foreach ($layout in 'gauge', 'hero') {
     $p = Start-Process $Program -ArgumentList '--demo', '--zoom', '1.5', '--layout', $layout, '--date', '2027-06-23' -PassThru
     Start-Sleep 3; Picture "popup $layout"; Stop $p
 }
 $p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
 Start-Sleep 2; Work $p 'festival, moving' 3; Picture 'festival'; Start-Sleep 5; Work $p 'festival, at rest' 5; Stop $p
+
+foreach ($day in '2027-02-06', '2027-09-15', '2027-10-31', '2027-06-01') {
+    $p = Start-Process $Program -ArgumentList '--demo', '--zoom', '1.25', '--date', $day -PassThru
+    Start-Sleep 4; Picture "festival $day"; Stop $p
+}
 
 # The rings fill up in about a second, then the marks fly.
 $p = Start-Process $Program -ArgumentList '--state', (Scenario '每周到点重置') -PassThru

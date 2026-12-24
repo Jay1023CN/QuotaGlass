@@ -1,7 +1,8 @@
 //! Drawing the panel in plain memory: glass, tick rings, marks and text, with no graphics runtime loaded.
 //! Sizes are in points; `scale` turns them into pixels.
 
-use crate::festival::{Band, Festival, INNER, MARKS, OUTER};
+use crate::charms::dress;
+use crate::festival::{Band, Festival, INNER, MARKS, OUTER, PLAY_TIME};
 use crate::layout::{Layout, Place, LAYOUTS, ROW};
 use crate::motion::{Confetti, Glow};
 use crate::view::{percent, Dial, Hand, Line, Reading};
@@ -32,6 +33,9 @@ const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 const DEPTH: [[f64; 3]; 2] = [[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]];
 /// How much more of it lies at the lower end, and how far down that is. Glass that opens keeps what it has.
 const DEEPER: (f64, f64) = (1.45, 330.0);
+/// How strong a light is in the middle: behind a dial, and under an open detail.
+const LIGHT: f64 = 0.46;
+const POOL: f64 = 0.62;
 /// Glass without anything behind it.
 const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
 /// How much of it goes over what shines through: from clear to solid.
@@ -125,6 +129,14 @@ impl Ink {
         let print = Rc::new(Print::new(draw(&mut *self.fonts, size as f64 / 8.0), self.scale));
         self.prints.insert(key, print.clone());
         print
+    }
+
+    /// One letter without a shadow, around a point. In pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stamp(&mut self, canvas: &mut Canvas, letter: &str, font: Font, height: f64, (x, y): (f64, f64), color: [f64; 3], alpha: f64) {
+        let print = self.text(letter, font, height / self.scale);
+        let corner = ((x - print.ink.width as f64 / 2.0).round(), (y - print.ink.height as f64 / 2.0).round());
+        canvas.mask(&print.ink, corner, color, alpha);
     }
 
     fn text(&mut self, text: &str, font: Font, size: f64) -> Rc<Print> {
@@ -231,7 +243,7 @@ fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
 }
 
 /// Each provider's deep color and its lighter one.
-fn tints(id: &str) -> [[f64; 3]; 2] {
+pub fn tints(id: &str) -> [[f64; 3]; 2] {
     match id {
         "codex" => [[0.18, 0.55, 1.0], [0.56, 0.89, 1.0]],
         "claude" => [[1.0, 0.35, 0.18], [1.0, 0.75, 0.54]],
@@ -286,7 +298,7 @@ impl Canvas {
                 let left = 1.0 - down * down - across * across;
                 let pixel = &mut line[column];
                 if left > 0.0 && pixel[3] > 150 {
-                    let alpha = 0.46 * strength * left * left;
+                    let alpha = strength * left * left;
                     for (p, c) in pixel.iter_mut().zip(color) {
                         *p = (*p as f32 + (c - *p as f32) * alpha + 0.5) as u8;
                     }
@@ -332,8 +344,58 @@ impl Canvas {
         }
     }
 
+    /// A closed shape between straight lines, in pixels.
+    pub fn fill(&mut self, points: &[(f64, f64)], color: [f64; 3], alpha: f64) {
+        /// Looks at each row of pixels this many times.
+        const LINES: usize = 5;
+        let ends = |of: fn(&(f64, f64)) -> f64, limit: usize| {
+            let (low, high) = points.iter().map(of).fold((f64::MAX, f64::MIN), |(low, high), v| (low.min(v), high.max(v)));
+            (low.floor().max(0.0) as usize, (high.ceil().max(0.0) as usize).min(limit))
+        };
+        let ((left, right), (top, bottom)) = (ends(|p| p.0, self.width), ends(|p| p.1, self.height));
+        if left >= right {
+            return;
+        }
+        let (mut cover, mut crossings) = (vec![0.0; right - left], Vec::new());
+        for row in top..bottom {
+            cover.fill(0.0);
+            for line in 0..LINES {
+                let y = row as f64 + (line as f64 + 0.5) / LINES as f64;
+                crossings.clear();
+                let edges = points.iter().zip(points.iter().cycle().skip(1));
+                crossings.extend(edges.filter(|(a, b)| (a.1 <= y) != (b.1 <= y)).map(|(a, b)| a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0)));
+                crossings.sort_by(f64::total_cmp);
+                for pair in crossings.chunks_exact(2) {
+                    let (from, to) = (pair[0].max(left as f64), pair[1].min(right as f64));
+                    for x in from as usize..to.ceil().max(0.0) as usize {
+                        cover[x - left] += (to.min(x as f64 + 1.0) - from.max(x as f64)).max(0.0) / LINES as f64;
+                    }
+                }
+            }
+            for (i, share) in cover.iter().enumerate().filter(|(_, share)| **share > 0.0) {
+                self.blend(left + i, row, color, share * alpha);
+            }
+        }
+    }
+
+    /// Nothing shows outside the outline of the glass, which fills the canvas.
+    pub fn clip_to_glass(&mut self, scale: f64) {
+        let size = (self.width as f64 / scale, self.height as f64 / scale);
+        let outline = Outline::new(size, RADIUS);
+        let corner = (outline.reach * scale).ceil() as usize;
+        for y in (0..self.height).filter(|y| *y < corner || y + corner >= self.height) {
+            for x in (0..self.width).filter(|x| *x < corner || x + corner >= self.width) {
+                let inside = outline.at((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale).0;
+                let cover = (inside * scale + 0.5).clamp(0.0, 1.0);
+                if cover < 1.0 {
+                    self.pixels[y * self.width + x] = self.pixels[y * self.width + x].map(|v| (v as f64 * cover) as u8);
+                }
+            }
+        }
+    }
+
     /// A line with round ends, in pixels.
-    fn stroke(&mut self, a: (f64, f64), b: (f64, f64), width: f64, color: [f64; 3], alpha: f64) {
+    pub fn stroke(&mut self, a: (f64, f64), b: (f64, f64), width: f64, color: [f64; 3], alpha: f64) {
         let reach = width / 2.0 + 1.0;
         let range = |a: f64, b: f64, limit: usize| {
             ((a.min(b) - reach).floor().max(0.0) as usize)..((a.max(b) + reach).ceil().max(0.0) as usize).min(limit)
@@ -477,7 +539,7 @@ fn glass(
                 }
                 None => lay(DEEP, 0.72 * cover),
             }
-            lay(WHITE, (0.03 + 0.12 * (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2)) * cover);
+            lay(WHITE, (0.03 + 0.07 * (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2)) * cover);
             // Light from the upper left, answered at the lower right.
             let facing = nx * -0.55 + ny * -0.84;
             let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
@@ -636,7 +698,7 @@ fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x
         let (mut color, mut alpha) = (empty, CLEAR + (1.0 - CLEAR) * share);
         if share > 0.0 {
             let own = tint(provider, look.band == INNER, (at / (look.lit - 1.0).max(1.0)).min(1.0));
-            color = if look.low { LOW } else { festival.color(i).unwrap_or(own) };
+            color = if look.low { LOW } else { own };
             let party = festival.glow(i, glow.party_phase, glow.party);
             let bright = party.max(light).max(glow.flash).max(if look.low { glow.warning } else { 0.0 });
             color = mix(color, WHITE, bright.max(0.0) * 0.7);
@@ -727,7 +789,7 @@ impl<'a> Pen<'a> {
 /// A part of the panel that is drawn on its own, and only again when it looks different.
 #[derive(Clone, PartialEq)]
 enum Part {
-    Face { provider: String, rings: Vec<Look>, festival: Festival, place: Place, zoom: f64, number: String, fit: f64, alpha: f64, empty: bool },
+    Face { provider: String, rings: Vec<Look>, festival: Festival, age: f64, place: Place, zoom: f64, number: String, fit: f64, alpha: f64, empty: bool },
     Rows { provider: String, lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), alpha: f64, focus: bool },
     Dots { chosen: Layout, count: usize, x: f64, y: f64 },
     Detail { reading: Reading, updated: String, refreshing: bool, alpha: f64, bottom: f64 },
@@ -853,8 +915,9 @@ pub struct Scene<'a> {
     pub refreshing: bool,
     pub failure: Option<&'a str>,
     pub is_clock: bool,
-    /// What the rings wear today.
+    /// What the rings wear today, and for how long already.
     pub festival: Option<Festival>,
+    pub age: f64,
 }
 
 pub const FAILURE: f64 = 28.0;
@@ -913,10 +976,12 @@ impl Scene<'_> {
                 }
             }
             let zoom = place.scale * (1.0 + LIFT * pose.lift);
+            let festival = self.festival.filter(|_| !self.is_clock).unwrap_or_default();
             let face = Part::Face {
                 provider: dial.provider.clone(),
                 rings,
-                festival: self.festival.filter(|_| !self.is_clock).unwrap_or_default(),
+                festival,
+                age: self.age.min(PLAY_TIME),
                 place,
                 zoom,
                 number,
@@ -930,9 +995,10 @@ impl Scene<'_> {
             let columns = Columns::measured(&lines, row_size, ink);
             let across = columns.width();
             // The small text is either below the dial or beside it.
-            let reach = 60.0 * zoom;
+            let is_dressed = festival.hangs.is_some() || festival.crown.is_some();
+            let reach = if is_dressed { 76.0 } else { 60.0 } * zoom;
             let is_below = place.rows_x < 0.0;
-            let bottom = if is_below && !self.is_loose { (place.y + reach).min(top - 1.0) } else { place.y + reach };
+            let bottom = if is_below && !self.is_loose && !is_dressed { (place.y + reach).min(top - 1.0) } else { place.y + reach };
             parts.push((area(place.x - reach, place.y - reach, place.x + reach, bottom), face));
             let focus = self.focus == Some(index);
             let rows = area(left - 3.0, top - 1.0, left + across + 3.0, top + ROW * lines.len() as f64 + 5.0);
@@ -971,24 +1037,32 @@ impl Scene<'_> {
         parts
     }
 
-    /// The dial whose detail comes out spreads its light over the whole card, and the others step back.
+    /// One light behind each dial. An open detail lies in a wide pool of its own provider's light.
     fn lights(&self) -> Vec<Light> {
-        let (width, height) = self.size;
-        let opening = if self.detail.is_some() { ((height - self.stage) / 90.0).clamp(0.0, 1.0) } else { 0.0 };
-        let light = |(i, (dial, pose)): (usize, (&Dial, &Pose))| {
-            let Place { x, y, scale, .. } = pose.place;
-            let near = 80.0 + 75.0 * scale;
-            let wide = if self.detail == Some(i) { opening } else { 0.0 };
-            let toward = |from: f64, to: f64, share: f64| from + (to - from) * share * wide;
+        let light = |(dial, pose): (&Dial, &Pose)| {
+            let reach = 80.0 + 75.0 * pose.place.scale;
             Light {
-                x: toward(x, width / 2.0, 0.35),
-                y: toward(y, height * 0.55, 1.0),
-                reach: (toward(near, width * 0.75, 1.0), toward(near, height * 0.95, 1.0)),
+                x: pose.place.x,
+                y: pose.place.y,
+                reach: (reach, reach),
                 color: tint(&dial.provider, false, 0.0),
-                strength: if dial.is_stale { 0.5 } else { 1.0 } * pose.presence * if self.detail == Some(i) { 1.0 } else { 1.0 - 0.5 * opening },
+                strength: LIGHT * if dial.is_stale { 0.5 } else { 1.0 } * pose.presence,
             }
         };
-        self.dials.iter().zip(self.poses).enumerate().map(light).collect()
+        let mut lights: Vec<Light> = self.dials.iter().zip(self.poses).map(light).collect();
+        let (width, height) = self.size;
+        let opening = ((height - self.stage) / 90.0).clamp(0.0, 1.0);
+        if let Some(i) = self.detail.filter(|_| opening > 0.0) {
+            let pool = Light {
+                x: lights[i].x * 0.5 + width * 0.25,
+                y: height - 10.0,
+                reach: (width * 0.95, 165.0),
+                strength: POOL * opening,
+                color: lights[i].color,
+            };
+            lights.insert(0, pool);
+        }
+        lights
     }
 
     /// The number is where it belongs, not on its way there.
@@ -1060,10 +1134,11 @@ impl Scene<'_> {
         // Points from the glass' corner to pixels in the piece.
         let at = |x: f64, y: f64| ((MARGIN + x) * scale - corner.0 as f64, (MARGIN + y) * scale - corner.1 as f64);
         match part {
-            Part::Face { provider, rings, festival, place, zoom, number, fit, alpha, empty } => {
+            Part::Face { provider, rings, festival, age, place, zoom, number, fit, alpha, empty } => {
                 for look in rings {
                     ring(piece, provider, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha);
                 }
+                dress(piece, festival, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *age, *alpha);
                 let (x, y) = (MARGIN + place.x, MARGIN + place.y);
                 pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
                 if place.number_alpha > 0.004 {

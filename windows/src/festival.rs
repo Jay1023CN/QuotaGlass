@@ -1,4 +1,5 @@
-//! How the rings dress up on a day worth marking. The share that is lit never changes.
+//! How the rings dress up on a day worth marking. The lit share and its color are always the quota's;
+//! what a day adds hangs around the ring or bends its marks.
 //! The list matches `Festival` in the Mac version.
 
 use crate::when::{civil, Local};
@@ -6,10 +7,8 @@ use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 pub const MARKS: usize = 72;
-/// One light goes round softly when the panel opens, then the rings rest.
+/// Everything is in place this long after opening, and then rests.
 pub const PLAY_TIME: f64 = 2.4;
-/// One mark in so many dresses up.
-const EVERY: usize = 9;
 
 /// Where a ring lies: its outer radius, and how long its marks are compared with a ring of their own.
 pub type Band = (f64, f64);
@@ -29,13 +28,39 @@ pub enum Shape {
     Digits(&'static [u8]),
 }
 
+/// What hangs around the ring, and flies about when the card is shaken.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Charm {
+    Bulb,
+    Lantern,
+    Glint,
+    Heart,
+    Coin,
+    Snow,
+    #[default]
+    Mark,
+    Glyphs(&'static [u8]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Crown {
+    Star,
+    Ears,
+    Moon,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Festival {
     pub name: &'static str,
-    /// A few marks take these in turn, like bulbs on a string. The others keep their provider's color, which comes first.
     pub palette: &'static [u32],
+    /// Eight of these around the ring, in the palette's colors.
+    pub hangs: Option<Charm>,
+    pub crown: Option<Crown>,
+    pub has_snow: bool,
     pub shape: Shape,
     pub reversed: bool,
+    /// What a shaken card is full of. An ordinary day has the marks of its own dials.
+    pub shaken: Charm,
 }
 
 /// The digits of pi, as many as there are marks.
@@ -77,43 +102,46 @@ fn lunar(day: i64) -> Option<usize> {
     LUNAR.get(usize::try_from(year - 2026).ok()?)?.iter().position(|d| *d == date)
 }
 
-const fn dress(name: &'static str, palette: &'static [u32], shape: Shape) -> Option<Festival> {
-    Some(Festival { name, palette, shape, reversed: false })
-}
-
 pub fn on(now: Local, all_full: bool) -> Option<Festival> {
+    use Charm::*;
     use Shape::*;
+    let dress = |name, palette, shape, shaken| Festival { name, palette, shape, shaken, ..Default::default() };
+    // The same things hang around the ring and fly about.
+    let hung = |name, palette, charm| Festival { hangs: Some(charm), ..dress(name, palette, Ring, charm) };
+    const RED_AND_GOLD: &[u32] = &[0xFF4B3E, 0xFFC23D];
     if lunar(now.day + 1) == Some(0) {
-        return dress("除夕", &[0xFFD24D, 0xFF5B4A, 0xFF8FC0], Rays(3));
+        return Some(Festival { shaken: Coin, ..hung("除夕", RED_AND_GOLD, Lantern) });
     }
-    match lunar(now.day) {
-        Some(0) => return dress("春节", &[0xFFD24D, 0xFF3B30, 0xFF3B30, 0xFF3B30], Rays(4)),
-        Some(1) => return dress("元宵", &[0xFFD27A, 0xFFF0C8], Ring),
-        Some(2) => return dress("端午", &[0x3FCF7F, 0x8BE8A8], Wave),
-        Some(3) => return dress("七夕", &[0xFF7AB8, 0xC89BFF], Heart),
-        Some(4) => return dress("中秋", &[0xFFE08A, 0xFFF1C2], Crescent),
-        Some(_) => return dress("重阳", &[0xFFB52E, 0xFFDD66], Rays(2)),
-        None => {}
+    if let Some(which) = lunar(now.day) {
+        return Some(match which {
+            0 => Festival { shaken: Coin, ..hung("春节", RED_AND_GOLD, Lantern) },
+            1 => hung("元宵", &[0xFFB347, 0xFF6B4A], Lantern),
+            2 => Festival { shape: Wave, shaken: Mark, ..hung("端午", &[0x4FD08A, 0xFF6B5E, 0xFFFFFF, 0x5AA9FF, 0xFFD24D], Bulb) },
+            3 => dress("七夕", &[0xFF7AB8, 0xC89BFF], Shape::Heart, Charm::Heart),
+            4 => Festival { crown: Some(Crown::Moon), ..dress("中秋", &[0xFFE08A, 0xFFF1C2], Crescent, Glint) },
+            _ => dress("重阳", &[0xFFB52E, 0xFFDD66], Rays(2), Coin),
+        });
     }
-    const RED: u32 = 0xFF3B30;
-    match date(now.day).1 {
-        101 => dress("元旦", &[0xFFD96B, 0xFFFFFF], Rays(6)),
-        214 => dress("情人节", &[0xFF4D7D, 0xFF9DB8], Heart),
-        314 => dress("π 日", &[], Digits(DIGITS)),
-        401 => Some(Festival { name: "愚人节", reversed: true, ..Default::default() }),
-        501 => dress("劳动节", &[0xFFC02E, 0xFFE27A], Rays(6)),
-        601 => dress("儿童节", &[0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], Wave),
-        1001 => dress("国庆", &[0xFFD84A, RED], Rays(9)),
-        1024 => dress("10 月 24 日", &[0x3BE37E], Digits(BITS)),
-        1031 => dress("万圣节", &[0xFF8A1F, 0xA45BFF], Ring),
-        1224 | 1225 => dress("圣诞", &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], Ring),
-        1231 => dress("12 月 31 日", &[0xFFE3A0], Ring),
-        _ if all_full => {
-            dress("三家都满格", &[0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], Ring)
+    Some(match date(now.day).1 {
+        101 => hung("元旦", &[0xFFD96B, 0xFFFFFF], Glint),
+        214 => dress("情人节", &[0xFF4D7D, 0xFF9DB8], Shape::Heart, Charm::Heart),
+        314 => dress("π 日", &[0xFFFFFF, 0x9FD8FF], Digits(DIGITS), Glyphs(DIGITS)),
+        401 => Festival { reversed: true, ..dress("愚人节", &[0xFFFFFF, 0xFFD24D], Ring, Glyphs(b"??!")) },
+        501 => dress("劳动节", &[0xFFC02E, 0xFFE27A], Rays(6), Coin),
+        601 => Festival { shape: Wave, ..hung("儿童节", &[0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], Bulb) },
+        1001 => hung("国庆", &[0xFFD84A, 0xFF5548], Glint),
+        1024 => dress("10 月 24 日", &[0x3BE37E], Digits(BITS), Glyphs(b"01")),
+        1031 => Festival { crown: Some(Crown::Ears), ..dress("万圣节", &[0xFF8A1F, 0xA45BFF], Ring, Bulb) },
+        1224 | 1225 => Festival {
+            crown: Some(Crown::Star), has_snow: true, shaken: Snow, ..hung("圣诞", &[0xFFD24D, 0xFF5A52, 0x3DDC7C, 0x5AA9FF], Bulb)
+        },
+        1231 => hung("12 月 31 日", &[0xFFE3A0, 0xFFFFFF], Glint),
+        _ if all_full => hung("三家都满格", &[0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], Bulb),
+        _ if (2..5).contains(&now.hour) => {
+            Festival { crown: Some(Crown::Moon), ..dress("深夜", &[0xC4CCFF, 0xFFFFFF], Ring, Glint) }
         }
-        _ if (2..5).contains(&now.hour) => dress("深夜", &[0x8FA0FF, 0xC4CCFF], Ring),
-        _ => None,
-    }
+        _ => return None,
+    })
 }
 
 /// The year now ending, in its last hour.
@@ -143,14 +171,6 @@ fn heart() -> &'static [(f64, f64)] {
 }
 
 impl Festival {
-    pub fn color(&self, i: usize) -> Option<[f64; 3]> {
-        if i % EVERY != EVERY / 2 {
-            return None;
-        }
-        let hex = self.palette.get(i / EVERY % self.palette.len().max(1))?;
-        Some([16, 8, 0].map(|shift| (hex >> shift & 0xFF) as f64 / 255.0))
-    }
-
     /// How much brighter a mark is while the light passes it. `strength` fades it in and out.
     pub fn glow(&self, i: usize, phase: f64, strength: f64) -> f64 {
         let behind = phase * 44.0 - i as f64;
