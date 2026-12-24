@@ -10,7 +10,12 @@ if arguments[1] == "screen" {
     let modes = (CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as? [CGDisplayMode] ?? [])
         .filter { $0.width >= 1024 && $0.isUsableForDesktopGUI() }.sorted { $0.width * $0.height < $1.width * $1.height }
     print(modes.map { "\($0.width)x\($0.height)" })
-    if let mode = numbers[0] == 0 ? modes.first : modes.last { CGDisplaySetDisplayMode(CGMainDisplayID(), mode, nil) }
+    var change: CGDisplayConfigRef?
+    if let mode = numbers[0] == 0 ? modes.first : modes.last, CGBeginDisplayConfiguration(&change) == .success {
+        CGConfigureDisplayWithDisplayMode(change, CGMainDisplayID(), mode, nil)
+        // The screen would change back as soon as this program ends.
+        print(CGCompleteDisplayConfiguration(change, .forSession) == .success)
+    }
     sleep(2)
     exit(0)
 }

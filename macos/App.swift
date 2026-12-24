@@ -377,8 +377,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         model.start()
         if !model.demo {
-            updates.onFound = { [weak self] version in self?.icon.say("新版 \(version) 可以更新，右键图标", about: "") }
+            updates.say = { [weak self] text in self?.icon.say(text, about: "") }
+            updates.isInUse = { [weak self] in
+                guard let self else { return false }
+                return popup != nil || desktop.map { !$0.view.isAtRest || $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? false
+            }
             updates.start()
+            let arguments = CommandLine.arguments
+            if let index = arguments.firstIndex(of: "--update"), arguments.count > index + 2 {
+                updates.install(archive: URL(fileURLWithPath: arguments[index + 1]), version: arguments[index + 2])
+            }
         }
         if let openingURL {
             self.openingURL = nil
@@ -607,9 +615,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(withTitle: "重置公告", action: nil, keyEquivalent: "").submenu = newsMenu
         if let version = updates.waiting {
-            add("更新到 \(version)…", #selector(checkUpdates))
+            add("现在更新到 \(version)", #selector(checkUpdates))
         } else {
-            add("检查更新…", #selector(checkUpdates), enabled: !model.demo)
+            add("检查更新", #selector(checkUpdates), enabled: !model.demo)
         }
         add("自动安装更新", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo)
         add("更新日志", #selector(openUpdateNotes))

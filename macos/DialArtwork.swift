@@ -142,47 +142,73 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
     unlit.stroke()
 }
 
-/// A little of each provider's light on the glass behind its dial, and a fine bright rim.
-/// The system's glass alone turns flat gray over a gray window.
+/// What makes the glass look lit rather than gray: each provider's light behind its dial, a deep blue where none of them
+/// reaches, a sheen from above, and a rim that catches it. The dial whose detail is open spreads its light over the card.
 final class LightView: NSView {
     private var lights: [String: CAGradientLayer] = [:]
+    private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.masksToBounds = true
-        layer?.cornerCurve = .continuous
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
-        layer?.backgroundColor = NSColor(srgbRed: 0.16, green: 0.24, blue: 0.6, alpha: 0.13).cgColor
+        guard let layer else { return }
+        layer.masksToBounds = true
+        layer.cornerCurve = .continuous
+        func fill(_ gradient: CAGradientLayer, _ colors: [(NSColor, Double)], at places: [NSNumber]) {
+            gradient.colors = colors.map { $0.0.withAlphaComponent($0.1).cgColor }
+            gradient.locations = places
+            // From the top left corner down.
+            gradient.startPoint = CGPoint(x: 0.3, y: 1)
+            gradient.endPoint = CGPoint(x: 0.7, y: 0)
+        }
+        fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
+        fill(sheen, [(.white, 0.16), (.white, 0.04), (.white, 0)], at: [0, 0.3, 0.55])
+        fill(rim, [(.white, 0.6), (.white, 0.16), (.white, 0.1), (.white, 0.3)], at: [0, 0.35, 0.7, 1])
+        edge.cornerCurve = .continuous
+        edge.borderColor = NSColor.black.cgColor
+        rim.mask = edge
+        for (order, part) in [depth, sheen, rim].enumerated() {
+            part.zPosition = Double(order == 0 ? -1 : order)
+            layer.addSublayer(part)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ dials: [(spot: Spot, provider: String, strength: Double)], size: NSSize, zoom: Double) {
+    /// `spread` is how far the detail of `open` has come out.
+    func show(
+        _ dials: [(spot: Spot, provider: String, strength: Double)], open: String?, spread: Double, size: NSSize, zoom: Double
+    ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let card = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
+        for part in [depth, sheen, rim, edge] where part.frame != card { part.frame = card }
         layer?.cornerRadius = Metrics.radius * zoom
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+        edge.cornerRadius = Metrics.radius * zoom
+        edge.borderWidth = 1
         for (id, light) in lights where !dials.contains(where: { $0.provider == id }) {
             light.removeFromSuperlayer()
             lights[id] = nil
         }
         for dial in dials {
-            let light = lights[dial.provider] ?? add(dial.provider), reach = (70 + 60 * dial.spot.scale) * zoom
-            light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
-            light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
-            light.opacity = Float(dial.strength)
+            let light = lights[dial.provider] ?? add(dial.provider), wide = dial.provider == open ? spread : 0
+            let reach = 80 + 75 * dial.spot.scale, across = reach + (size.width * 0.75 - reach) * wide
+            let down = reach + (size.height * 0.95 - reach) * wide
+            let x = dial.spot.x + (size.width / 2 - dial.spot.x) * wide * 0.35, y = dial.spot.y + (size.height * 0.55 - dial.spot.y) * wide
+            light.bounds = CGRect(x: 0, y: 0, width: across * 2 * zoom, height: down * 2 * zoom)
+            light.position = CGPoint(x: x * zoom, y: (size.height - y) * zoom)
+            light.opacity = Float(dial.strength * (dial.provider == open ? 1 : 1 - 0.5 * spread))
         }
         CATransaction.commit()
     }
 
     private func add(_ provider: String) -> CAGradientLayer {
-        let light = CAGradientLayer(), color = Tint.of(provider).color(0.15)
+        let light = CAGradientLayer(), color = Tint.of(provider).color(0)
         light.type = .radial
-        light.colors = [0.3, 0.16, 0].map { color.withAlphaComponent($0).cgColor }
-        light.locations = [0, 0.5, 1]
+        light.colors = [0.46, 0.3, 0.1, 0].map { color.withAlphaComponent($0).cgColor }
+        light.locations = [0, 0.4, 0.75, 1]
         light.startPoint = CGPoint(x: 0.5, y: 0.5)
         light.endPoint = CGPoint(x: 1, y: 1)
         layer?.addSublayer(light)
