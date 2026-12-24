@@ -450,7 +450,7 @@ impl Panel {
             moving = true;
         }
         self.is_loose = moving || pull.is_some();
-        moving
+        self.is_loose
     }
 
     /// Alt-click a ring and the dials tell the time for a moment.

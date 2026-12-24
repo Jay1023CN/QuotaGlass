@@ -98,6 +98,8 @@ struct App {
     popup_closed: Option<Instant>,
     pinned: Option<Panel>,
     dragging: Option<POINT>,
+    /// Escape just ended a drag. Until it comes up again it must not also close the panel.
+    escaped: bool,
     capsule: Option<Capsule>,
     waiting: Vec<Note>,
     icon: HICON,
@@ -171,6 +173,7 @@ impl App {
             popup_closed: None,
             pinned: None,
             dragging: None,
+            escaped: false,
             capsule: None,
             waiting: Vec::new(),
             icon: null_mut(),
@@ -259,6 +262,11 @@ impl App {
 
     /// Show the next moment of everything that moves.
     fn next_frame(&mut self) {
+        // A panel on the desktop never has the keyboard, so ask for the key itself.
+        let is_held = [&self.popup, &self.pinned].into_iter().flatten().any(Panel::is_held);
+        if is_held && unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } != 0 {
+            self.cancel();
+        }
         let mut is_new = false;
         for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten().filter(|p| p.is_moving()) {
             panel.step(&content!(self));
@@ -336,6 +344,7 @@ impl App {
     // ---- Panels ----
 
     fn open_popup(&mut self, provider: Option<&str>) {
+        self.escaped = false;
         self.capsule = None;
         self.popup = None;
         system::wait_for_screen();
@@ -564,8 +573,11 @@ impl App {
         let content = content!(self);
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window) else { return };
         let mut at = POINT::default();
+        self.escaped = false;
         unsafe {
             GetCursorPos(&mut at);
+            // Forget an Escape from before.
+            GetAsyncKeyState(VK_ESCAPE as i32);
             SetCapture(window);
         }
         take(p, at, &content);
@@ -587,6 +599,7 @@ impl App {
         let content = content!(self);
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.is_held()) else { return false };
         p.cancel(&content);
+        self.escaped = true;
         unsafe { ReleaseCapture() };
         self.laid_out();
         true
@@ -675,7 +688,7 @@ impl App {
     fn key(&mut self, window: HWND, key: VIRTUAL_KEY) -> After {
         match key {
             VK_ESCAPE => {
-                if !self.cancel() {
+                if !self.escaped && !self.cancel() {
                     self.close_popup();
                 }
             }
@@ -864,6 +877,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
         WM_MOUSELEAVE => with_app(|app| app.hover(window, Hit::Outside)).map(|_| After::Nothing),
         WM_RBUTTONUP if !main => with_app(|app| if app.panel(window).is_some() { After::Menu(window) } else { After::Nothing }),
         WM_KEYDOWN => with_app(|app| app.key(window, wparam as VIRTUAL_KEY)),
+        WM_KEYUP if wparam as VIRTUAL_KEY == VK_ESCAPE => with_app(|app| app.escaped = false).map(|_| After::Nothing),
         WM_MOUSEACTIVATE if unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE != 0 => {
             return MA_NOACTIVATE as LRESULT;
         }

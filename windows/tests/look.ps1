@@ -32,7 +32,7 @@ $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($so
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
 # Windows Server switches animations off; most people have them on.
-Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);'
+Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);'
 [void][Look.User]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
 
 function Stop($process) { Stop-Process $process; $process.WaitForExit() }
@@ -55,7 +55,8 @@ if ($left.Count) { throw 'A refresh left its tools running' }
 Stop $live
 
 # A pinned panel's glass starts at 300, 60. Everything here is in points from its corner.
-function Point($x, $y) { [void][Look.User]::SetCursorPos(300 + $x, 60 + $y); Start-Sleep -Milliseconds 16 }
+$corner = 300, 60
+function Point($x, $y) { [void][Look.User]::SetCursorPos($corner[0] + $x, $corner[1] + $y); Start-Sleep -Milliseconds 16 }
 function Press { [Look.User]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
 function Release { [Look.User]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Drag($x1, $y1, $x2, $y2) { Point $x1 $y1; Press; 1..25 | ForEach-Object { Point ($x1 + ($x2 - $x1) * $_ / 25) ($y1 + ($y2 - $y1) * $_ / 25) } }
@@ -66,6 +67,38 @@ Drag 290 92 40 92; Picture 'dragging to the left'; Release; Start-Sleep 1; Point
 Drag 138 108 300 108; Release; Start-Sleep 1; Point 10 100; Picture 'dragged back'
 Drag 200 233 200 180; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 10 100; Picture 'layout gauge'
 Point 290 100; Press; Release; Start-Sleep 1; Picture 'clicked'; Point 290 100; Press; Release; Start-Sleep 1
+
+function Key($code) { [Look.User]::keybd_event($code, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Look.User]::keybd_event($code, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
+function Expect($step, $layout, $order) {
+    $look = (Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') -Raw | ConvertFrom-Json).look
+    $line = '{0}: {1}, {2}' -f $step, $look.layout, ($look.order -join ' ')
+    $line; Add-Content (Join-Path $Out 'switching.txt') $line
+    if ($look.layout -ne $layout -or ($look.order -join ' ') -ne $order) { throw "$step should give $layout, $order" }
+}
+function Windows($step, $count) {
+    $found = 0; $next = [IntPtr]::Zero
+    while (($next = [Look.User]::FindWindowEx([IntPtr]::Zero, $next, 'QuotaGlass', [NullString]::Value)) -ne [IntPtr]::Zero) { $found++ }
+    "${step}: $found windows"; Add-Content (Join-Path $Out 'switching.txt') "${step}: $found windows"
+    if ($found -ne $count) { throw "$step should leave $count windows" }
+}
+$usual = 'codex claude antigravity'
+Expect 'edge pulled up' 'gauge' $usual
+Click 312 181; Expect 'third dot' 'hero' $usual
+Click 290 255; Expect 'second dot' 'gauge' $usual
+Click 268 181; Expect 'first dot' 'ring' $usual
+Drag 290 92 40 92; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
+Drag 200 233 200 180; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
+Point 20 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
+1..4 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
+Click 268 255; Expect 'back to the first dot' 'ring' $usual
+# The same in the panel from the tray, which has the keyboard: Escape first ends the drag, then closes the panel.
+Start-Process $Program; Start-Sleep 3; Windows 'panel opened' 3
+$corner = 432, 472
+Drag 290 92 40 92; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
+Expect 'escape in the tray panel' 'ring' $usual; Windows 'after the first escape' 3
+Key 0x1B; Start-Sleep 1; Windows 'after the second escape' 2
+$corner = 300, 60
 $p.Refresh(); $line = 'after dragging and opening: peak private {0:N1} MB, peak working set {1:N1} MB' -f ($p.PeakPagedMemorySize64 / 1MB), ($p.PeakWorkingSet64 / 1MB)
 $line; Add-Content (Join-Path $Out 'memory.txt') $line
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') | Tee-Object (Join-Path $Out 'settings.json')
