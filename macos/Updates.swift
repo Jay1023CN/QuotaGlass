@@ -15,7 +15,12 @@ final class Updates {
     #endif
     private let queue = DispatchQueue(label: "com.quotaglass.updates")
     private var checking = false
+    private var manualRequested = false
     private var timer: Timer?
+    var automaticallyChecks: Bool {
+        get { Self.defaults.object(forKey: "automaticallyChecksUpdates") as? Bool ?? true }
+        set { Self.defaults.set(newValue, forKey: "automaticallyChecksUpdates") }
+    }
     var automaticallyInstalls: Bool {
         get { UserDefaults.standard.bool(forKey: "automaticallyInstallsUpdates") }
         set { UserDefaults.standard.set(newValue, forKey: "automaticallyInstallsUpdates") }
@@ -44,7 +49,12 @@ final class Updates {
         }
     }
     func check(manual: Bool = true) {
-        guard !checking else { return }
+        if checking {
+            if manual { manualRequested = true }
+            return
+        }
+        guard manual || automaticallyChecks else { return }
+        manualRequested = manual
         let now = Date().timeIntervalSince1970
         if !manual, now - Self.defaults.double(forKey: "lastUpdateCheck") < Self.checkInterval { return }
         Self.defaults.set(now, forKey: "lastUpdateCheck")
@@ -56,50 +66,68 @@ final class Updates {
                 let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
                 let release = UpdatePolicy.latest(releases, assetName: Self.assetName, installed: installed)
                 DispatchQueue.main.async {
-                    self.checking = false
-                    if let release {
-                        self.offer(release, authenticated: catalog.authenticated)
-                    } else if manual { self.message("没有可用的更新", detail: "QuotaGlass \(installed)") }
+                    let manual = self.manualRequested
+                    if let release, (manual || self.automaticallyChecks), UpdatePolicy.shouldOffer(version: release.version, ignoredVersion: Self.defaults.string(forKey: "ignoredUpdateVersion"), manual: manual) {
+                        self.downloadAndOffer(release, authenticated: catalog.authenticated, manual: manual)
+                    } else {
+                        self.checking = false
+                        if manual { self.message("没有可用的更新", detail: "QuotaGlass \(installed)") }
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
                     self.checking = false
-                    if manual {
+                    if self.manualRequested {
                         let alert = NSAlert(); alert.messageText = "无法检查更新"
                         alert.informativeText = "公开发布查询失败；私有仓库可选用已经登录且具备读取权限的 GitHub CLI，也可手动打开发布页。\n\(error.localizedDescription)"
-                        alert.addButton(withTitle: "打开发布页"); alert.addButton(withTitle: "取消")
-                        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Self.notesURL) }
+                        alert.addButton(withTitle: "关闭"); alert.addButton(withTitle: "查看发布信息")
+                        if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(Self.notesURL) }
                     }
                 }
             }
         }
     }
-    private func offer(_ release: UpdateRelease, authenticated: Bool) {
-        // Ad-hoc current builds cannot establish publisher identity; always require consent.
-        let canInstallSilently = automaticallyInstalls && Self.signingIdentity(Bundle.main.bundleURL) != nil
-        if !canInstallSilently {
-            let alert = NSAlert(); alert.messageText = "QuotaGlass \(release.version) 可以更新"
-            alert.informativeText = String((release.body ?? "暂无更新说明").prefix(1800)) + "\n\n如发行身份无法核验，安装前仍需确认。"
-            alert.addButton(withTitle: "下载并验证"); alert.addButton(withTitle: "稍后")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
-        checking = true
+    /// Download and verify before asking. One consent dialog is sufficient for an
+    /// ad-hoc build; no separate download dialog or manual package replacement.
+    private func downloadAndOffer(_ release: UpdateRelease, authenticated: Bool, manual: Bool) {
         queue.async {
             do {
                 let stage = try Self.stage(release, authenticated: authenticated)
                 DispatchQueue.main.async {
-                    if !stage.trusted {
-                        let alert = NSAlert(); alert.alertStyle = .warning; alert.messageText = "无法独立验证发布者身份"
-                        alert.informativeText = "安装包已通过 SHA-256、应用标识、架构和代码完整性检查，但当前或新版使用临时签名。GitHub 校验值不证明发布者身份。仅在你信任此发行来源时安装。"
-                        alert.addButton(withTitle: "仍然安装"); alert.addButton(withTitle: "取消")
-                        guard alert.runModal() == .alertFirstButtonReturn else {
+                    let manual = manual || self.manualRequested
+                    let automatic = self.automaticallyInstalls
+                    let silently = UpdatePolicy.canInstallWithoutConfirmation(publisherVerified: stage.trusted, automaticInstallEnabled: automatic)
+                    // A background check that was disabled while downloading must not replace the app.
+                    guard manual || self.automaticallyChecks else {
+                        try? FileManager.default.removeItem(at: stage.root); self.checking = false; return
+                    }
+                    if !silently {
+                        let alert = NSAlert()
+                        alert.alertStyle = stage.trusted ? .informational : .warning
+                        alert.messageText = "QuotaGlass \(release.version) 已下载，可以安装"
+                        let notes = String((release.body ?? "暂无更新说明").prefix(1800))
+                        let verification = stage.trusted
+                            ? "已校验安装包、架构、应用标识和原发布者签名。"
+                            : "已校验 SHA-256、架构、应用标识和代码完整性，但使用临时签名，无法独立证明发布者身份。仅在信任该发行来源时安装。"
+                        alert.informativeText = notes + "\n\n" + verification + "\n安装将自动重启软件，若新版未能启动，将尝试恢复旧版。"
+                        alert.addButton(withTitle: "安装并重启"); alert.addButton(withTitle: "稍后"); alert.addButton(withTitle: "忽略此版本")
+                        let response = alert.runModal()
+                        guard response == .alertFirstButtonReturn else {
+                            if response == .alertThirdButtonReturn { Self.defaults.set(release.version, forKey: "ignoredUpdateVersion") }
                             try? FileManager.default.removeItem(at: stage.root); self.checking = false; return
                         }
                     }
+                    Self.defaults.removeObject(forKey: "ignoredUpdateVersion")
                     do { try Self.schedule(stage); NSApp.terminate(nil) }
-                    catch { try? FileManager.default.removeItem(at: stage.root); self.checking = false; self.message("更新失败", detail: error.localizedDescription) }
+                    catch { try? FileManager.default.removeItem(at: stage.root); self.checking = false; self.message("更新失败，旧版仍可使用", detail: error.localizedDescription) }
                 }
-            } catch { DispatchQueue.main.async { self.checking = false; self.message("更新失败", detail: error.localizedDescription) } }
+            } catch {
+                DispatchQueue.main.async {
+                    self.checking = false
+                    // Routine offline checks are silent; a manual check gives the reason.
+                    if manual || self.manualRequested { self.message("下载或验证失败，旧版仍可使用", detail: error.localizedDescription) }
+                }
+            }
         }
     }
     private func message(_ title: String, detail: String) {
@@ -284,6 +312,7 @@ final class Updates {
             if newProcess.isRunning { newProcess.terminate() }
             if newProcess.isRunning && !waitForExit(newProcess.processIdentifier, seconds: 5) { kill(newProcess.processIdentifier, SIGKILL) }
             guard waitForExit(newProcess.processIdentifier, seconds: 5) else { return true } // preserve previous good app
+            newProcess.waitUntilExit()
         }
         guard swap() else { return true } // do not delete old copy if rollback fails
         let failure = newProcess.map { "新版未能通过本地启动检查，已回滚（退出状态：\($0.terminationStatus)）。" } ?? "新版无法启动，已回滚。"

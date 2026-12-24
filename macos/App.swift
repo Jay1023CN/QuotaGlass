@@ -529,7 +529,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add("Antigravity 重置公告", #selector(openAntigravityNews))
         menu.addItem(.separator())
         add("检查更新…", #selector(checkUpdates), enabled: !model.demo)
-        add("自动安装更新", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo)
+        add("自动检查并下载更新", #selector(toggleAutomaticChecks), on: updates.automaticallyChecks, enabled: !model.demo)
+        add("验证发布者后自动安装", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo)
         add("查看更新日志", #selector(openUpdateNotes))
         menu.addItem(.separator())
         add("退出 QuotaGlass", #selector(quit))
@@ -563,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openClaudeNews() { NSWorkspace.shared.open(URL(string: "https://claude-reset.com/")!) }
     @objc private func openAntigravityNews() { NSWorkspace.shared.open(URL(string: "https://antigravity-resets.com/")!) }
     @objc private func checkUpdates() { updates.check() }
+    @objc private func toggleAutomaticChecks() { updates.automaticallyChecks.toggle() }
     @objc private func toggleAutomaticUpdates() { updates.automaticallyInstalls.toggle() }
     @objc private func openUpdateNotes() { NSWorkspace.shared.open(Updates.notesURL) }
     @objc private func quit() { NSApp.terminate(nil) }

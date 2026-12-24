@@ -14,6 +14,15 @@ import Foundation
         precondition(UpdatePolicy.latest(releases, assetName: name, installed: "0.10.0") == nil)
         precondition(UpdatePolicy.latest(releases, assetName: name, installed: "0.5.0.0") == nil)
         precondition(UpdatePolicy.latest(releases, assetName: "QuotaGlass-macos-x64.zip", installed: "0.5.0")?.version == "97.0.0")
+        precondition(UpdatePolicy.shouldOffer(version: "0.5.3", ignoredVersion: nil, manual: false))
+        precondition(!UpdatePolicy.shouldOffer(version: "0.5.3", ignoredVersion: "0.5.3", manual: false))
+        precondition(UpdatePolicy.shouldOffer(version: "0.5.3", ignoredVersion: "0.5.3", manual: true))
+        precondition(UpdatePolicy.shouldOffer(version: "0.5.4", ignoredVersion: "0.5.3", manual: false))
+        for trusted in [false, true] {
+            for automatic in [false, true] {
+                precondition(UpdatePolicy.canInstallWithoutConfirmation(publisherVerified: trusted, automaticInstallEnabled: automatic) == (trusted && automatic))
+            }
+        }
         print("Mac release policy: all assertions passed")
     }
 }

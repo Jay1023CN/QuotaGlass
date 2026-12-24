@@ -17,6 +17,12 @@ struct UpdateRelease: Decodable {
     }
 }
 enum UpdatePolicy {
+    static func shouldOffer(version: String, ignoredVersion: String?, manual: Bool) -> Bool {
+        manual || ignoredVersion != version
+    }
+    static func canInstallWithoutConfirmation(publisherVerified: Bool, automaticInstallEnabled: Bool) -> Bool {
+        publisherVerified && automaticInstallEnabled
+    }
     static func latest(_ releases: [UpdateRelease], assetName: String, installed: String) -> UpdateRelease? {
         guard let parts = version(installed) else { return nil }
         return releases.filter { release in
