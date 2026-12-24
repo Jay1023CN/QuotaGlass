@@ -143,6 +143,11 @@ impl Mover {
         self.0.iter_mut().zip(at.values()).for_each(|(s, v)| s.target = v);
     }
 
+    /// How far it still has to go to the side.
+    pub fn is_far(&self) -> bool {
+        (self.0[0].target - self.0[0].value).abs() > 24.0
+    }
+
     /// Follow the hand without delay.
     pub fn hold(&mut self, x: f64, y: f64) {
         self.0[0] = Spring::new(x, SPEED);
