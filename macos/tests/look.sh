@@ -70,8 +70,8 @@ for name in "$out"/states/*.json; do
 done
 for day in 2026-12-25 2026-12-31 2027-01-01 2027-02-05 2027-02-06 2027-02-20 2027-02-14 2027-03-14 2027-04-01 2027-05-01 2027-06-01 2027-06-09 2027-08-08 2027-09-15 2027-10-01 2027-10-08 2027-10-24 2027-10-31; do
   start 平时 --date $day; shot "d-$day" 684 374
-  at shake 262 205; shot "e-$day" 684 374; stop
+  at shake 70 195; shot "e-$day" 684 374; stop
 done
-start 平时 --date 2027-03-02; at shake 262 205; shot "e-ordinary" 684 374; sleep 1; shot "e-ordinary-2" 684 374; stop
+start 平时 --date 2027-03-02; at shake 70 195; shot "e-ordinary" 684 374; sleep 1; shot "e-ordinary-2" 684 374; stop
 fi
 exit 0
