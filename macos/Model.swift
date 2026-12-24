@@ -97,6 +97,7 @@ final class Model {
     private func load() {
         if let data = try? Data(contentsOf: source), let decoded = try? JSONDecoder().decode(Snapshot.self, from: data) {
             snapshot = decoded
+            if still { failure = decoded.failure }
         }
     }
 

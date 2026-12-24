@@ -50,6 +50,8 @@ private extension NSPanel {
 final class GlassPanel: NSPanel {
     let view: PanelView
     var onCancel: (() -> Void)?
+    /// Called with the frame the panel is about to take.
+    var onFit: ((NSRect) -> Void)?
     private let model: Model
 
     init(model: Model, showMenu: @escaping () -> Void) {
@@ -71,9 +73,10 @@ final class GlassPanel: NSPanel {
     /// Match the content height, keeping the top edge where it is.
     func fit(animated: Bool) {
         var target = frame
-        target.size.height = model.panelHeight(expanded: view.expanded)
+        target.size = model.panelSize(expanded: view.expanded)
         target.origin.y = frame.maxY - target.height
         guard target != frame else { return }
+        onFit?(target)
         if animated, isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = panelAnimation
@@ -87,9 +90,12 @@ final class GlassPanel: NSPanel {
 }
 
 extension Model {
-    func panelHeight(expanded: String?) -> Double {
-        let now = Date().timeIntervalSince1970 * 1000
-        return Metrics.panel(readings(now: now), expanded: expanded, failed: failure != nil)
+    func panelSize(expanded: String?) -> NSSize {
+        let readings = self.readings(now: Date().timeIntervalSince1970 * 1000)
+        return NSSize(
+            width: Metrics.width(readings),
+            height: Metrics.panel(readings, expanded: expanded, failed: failure != nil)
+        )
     }
 }
 
@@ -199,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.contentView = glass(around: view, radius: Metrics.bubbleRadius)
         let top = (popup?.frame.minY).map { $0 - 8 } ?? anchor.minY - 6
-        panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor), y: top))
+        panel.setFrameTopLeftPoint(NSPoint(x: popup?.frame.minX ?? panelX(under: anchor, width: Metrics.bubbleWidth), y: top))
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         panel.fade(to: 1, duration: 0.25)
@@ -213,6 +219,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let screen = NSScreen.screens.first(where: { $0.frame.minX <= frame.midX && frame.midX < $0.frame.maxX })
         else { return false }
         return frame.maxY >= screen.frame.maxY - 12
+    }
+
+    /// The bubble moves along when the open panel grows or shrinks above it.
+    private func keepBubble(under frame: NSRect) {
+        guard let bubble else { return }
+        var target = bubble.frame
+        target.origin = NSPoint(x: frame.minX, y: frame.minY - 8 - target.height)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = panelAnimation
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            bubble.animator().setFrame(target, display: true)
+        }
     }
 
     private func closeBubble() {
@@ -242,10 +260,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 
-    private func panelX(under anchor: NSRect) -> Double {
+    private func panelX(under anchor: NSRect, width: Double) -> Double {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let bounds = screen?.visibleFrame ?? anchor
-        return max(bounds.minX + 8, min(anchor.minX, bounds.maxX - Metrics.width - 8))
+        return max(bounds.minX + 8, min(anchor.minX, bounds.maxX - width - 8))
     }
 
     private func openPopup(showing provider: String? = nil) {
@@ -256,9 +274,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.onCancel = { [weak self] in self?.closePopup() }
+        panel.onFit = { [weak self] frame in self?.keepBubble(under: frame) }
         panel.view.open(provider)
         panel.fit(animated: false)
-        panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor), y: anchor.minY - 6))
+        panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor, width: panel.frame.width), y: anchor.minY - 6))
         panel.makeKeyAndOrderFront(nil)
         popup = panel
         greet(on: panel)

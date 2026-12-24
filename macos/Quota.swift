@@ -124,6 +124,8 @@ struct Snapshot: Decodable {
     let providers: [Provider]
     let resetSignal: ResetSignal?
     let events: [QuotaEvent]?
+    /// Only in the state files used for looking at the app.
+    var failure: String?
 }
 
 let placeholderProviders = [("codex", "Codex"), ("claude", "Claude Code"), ("antigravity", "Antigravity")].map {
@@ -159,7 +161,37 @@ func clock(_ ms: Double, now: Double) -> String {
     }
 }
 
-/// What one provider's ring shows, and the lines under it once opened.
+/// How long until `ms`, the way a countdown reads.
+func countdown(_ ms: Double, now: Double) -> String {
+    let minutes = max(1, Int(((ms - now) / 60000).rounded(.up)))
+    let days = minutes / 1440, hours = minutes % 1440 / 60
+    if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 时后" : "\(days) 天后" }
+    if hours > 0 { return minutes % 60 > 0 ? "\(hours) 时 \(minutes % 60) 分后" : "\(hours) 时后" }
+    return "\(minutes) 分后"
+}
+
+/// One ring with its three lines of text.
+struct Dial {
+    let id: String
+    let provider: String
+    let remaining: Double?
+    let value: String
+    let title: String
+    let caption: String
+    var isStale = false
+
+    /// Hours, minutes and seconds, for the hidden clock.
+    static func clock(_ date: Date) -> [Dial] {
+        zip(clockHands(date), [("codex", "时"), ("claude", "分"), ("antigravity", "秒")]).map { hand, place in
+            Dial(
+                id: place.0 + "-clock", provider: place.0, remaining: hand.share * 100,
+                value: hand.text, title: place.1, caption: ""
+            )
+        }
+    }
+}
+
+/// What one provider's rings show, and the lines under them once opened.
 struct Reading: Identifiable {
     enum Line {
         case window(Quota)
@@ -171,7 +203,11 @@ struct Reading: Identifiable {
     let name: String
     let headline: Quota?
     let isStale: Bool
-    let lines: [Line]
+    /// One ring for each length of window.
+    let dials: [Dial]
+    /// The windows on the left of the detail, everything else on the right.
+    let windows: [Line]
+    let notes: [Line]
     let help: String
 
     init(_ provider: Provider, scheduledReset: Double?, event: QuotaEvent?, now: Double) {
@@ -185,26 +221,47 @@ struct Reading: Identifiable {
         let runningOut = live.filter { $0.runsOutAt != nil }.min { $0.runsOutAt! < $1.runsOutAt! }
         headline = runningOut ?? live.min { $0.remaining < $1.remaining }
 
-        var lines: [Line] = []
+        let shortName = provider.id == "antigravity" ? "Anti" : name
+        let lengths = live.reduce(into: [String]()) { names, window in
+            if !names.contains(window.name) { names.append(window.name) }
+        }
+        let stale = isStale
+        dials = lengths.isEmpty
+            ? [Dial(
+                id: provider.id, provider: provider.id, remaining: nil, value: "—", title: shortName,
+                caption: provider.windows.isEmpty ? "未连接" : "等待更新", isStale: stale
+            )]
+            : lengths.map { length in
+                // Separate pools of the same length share a ring, which follows the tighter one.
+                let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
+                return Dial(
+                    id: provider.id + length, provider: provider.id, remaining: min(max(window.remaining, 0), 100),
+                    value: percent(window.remaining), title: shortName + " " + length,
+                    caption: countdown(window.resetAt, now: now) + "重置", isStale: stale
+                )
+            }
+
+        var windows: [Line] = [], lines: [Line] = []
         let groups = live.reduce(into: [String]()) { names, window in
             if let group = window.group, !names.contains(group) { names.append(group) }
         }
         if live.isEmpty {
-            lines.append(.note(provider.windows.isEmpty
+            windows.append(.note(provider.windows.isEmpty
                 ? Self.connectHint[provider.id] ?? "登录后会自动显示"
-                : "重置时间已过，下次更新后显示新额度", ""))
+                : "已到重置时间，等下次更新", ""))
         } else if groups.isEmpty {
-            lines = live.map(Line.window)
+            windows = live.map(Line.window)
         } else {
+            // The first pool goes on the left, any other on the right.
             for group in groups {
-                lines.append(.group(group))
-                lines += live.filter { $0.group == group }.map(Line.window)
+                let pool = [.group(group)] + live.filter { $0.group == group }.map(Line.window)
+                if group == groups.first { windows += pool } else { lines += pool }
             }
         }
 
         let budgetWindow = groups.count > 1 ? nil : live.last
         if isStale {
-            if !live.isEmpty { lines.append(.note("这是上次读到的数据，还没更新", "")) }
+            if !live.isEmpty { lines.append(.note("上次读到的数据，还没更新", "")) }
         } else {
             if let runningOut, runningOut.remaining > 0 {
                 lines.append(.note("预计用完", clock(runningOut.runsOutAt!, now: now)))
@@ -228,13 +285,14 @@ struct Reading: Identifiable {
             }
         }
         if let expiry = provider.publicCard?.expiresAt, expiry > now {
-            lines.append(.note("官方重置券，符合条件可用", clock(expiry, now: now) + " 到期"))
+            lines.append(.note("官方重置券", clock(expiry, now: now) + " 到期"))
         }
         // Lines above already say these.
         if let event, !["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"].contains(event.kind) {
             lines.append(.note(event.title(now: now), clock(event.at, now: now)))
         }
-        self.lines = lines
+        self.windows = windows
+        notes = lines
         help = budgetWindow?.plan?.conditional == true ? "建议按预计的重置时间计算，账户还没有确认重置" : ""
     }
 
@@ -267,16 +325,22 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 enum Metrics {
     static let bubbleHeight: Double = 84
     static let bubbleRadius: Double = 24
-    static let width: Double = 340
+    static let bubbleWidth: Double = 320
+    static let gap: Double = 14
     static let radius: Double = 38
-    static let rings: Double = 180
+    static let rings: Double = 196
     static let detailHeader: Double = 30
     static let line: Double = 26
     static let detailBottom: Double = 14
     static let failure: Double = 34
 
     static func detail(_ reading: Reading) -> Double {
-        detailHeader + Double(reading.lines.count) * line + detailBottom
+        detailHeader + Double(max(reading.windows.count, reading.notes.count)) * line + detailBottom
+    }
+
+    /// Room for five rings, more when a sixth shows up.
+    static func width(_ readings: [Reading]) -> Double {
+        24 + gap * 2 + Double(max(5, readings.reduce(0) { $0 + $1.dials.count })) * 96
     }
 
     static func panel(_ readings: [Reading], expanded: String?, failed: Bool) -> Double {
@@ -311,7 +375,7 @@ struct Festival {
         switch (day.month, day.day) {
         case (1, 1): return Festival(name: "元旦快乐", greeting: "新的一年，从满格开始", symbol: "sparkles")
         case (2, 14): return Festival(name: "情人节快乐", greeting: "代码可以等，人不能等", symbol: "heart.fill")
-        case (3, 14): return Festival(name: "π 日快乐", greeting: "三个圆环，3.14159", symbol: "circle")
+        case (3, 14): return Festival(name: "π 日快乐", greeting: "今天的圆环多转了 0.14 圈", symbol: "circle")
         case (4, 1): return Festival(name: "愚人节快乐", greeting: "圆环倒着转，数字是真的", symbol: "theatermasks.fill")
         case (5, 1): return Festival(name: "劳动节快乐", greeting: "让 AI 劳动，你休息", symbol: "sun.max.fill")
         case (6, 1): return Festival(name: "儿童节快乐", greeting: "今天的 bug 可以明天修", symbol: "balloon.fill")

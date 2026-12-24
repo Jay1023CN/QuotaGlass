@@ -57,17 +57,46 @@ private func withShadow(_ draw: () -> Void) {
 
 private enum Side { case left, center, right }
 
-/// Draws one line, vertically centered in `rect`.
-private func text(_ string: String, in rect: NSRect, size: Double, weight: NSFont.Weight = .medium, side: Side = .left) {
+/// Draws one line, vertically centered in `rect`, and returns its width.
+@discardableResult
+private func text(
+    _ string: String, in rect: NSRect, size: Double, weight: NSFont.Weight = .medium, side: Side = .left,
+    opacity: Double = 1
+) -> Double {
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingTail
     style.alignment = side == .left ? .left : side == .right ? .right : .center
     let line = NSAttributedString(string: string, attributes: [
         .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-        .foregroundColor: NSColor.white, .paragraphStyle: style,
+        .foregroundColor: NSColor.white.withAlphaComponent(opacity), .paragraphStyle: style,
     ])
-    let height = line.size().height
-    withShadow { line.draw(in: NSRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)) }
+    let bounds = line.size()
+    withShadow {
+        line.draw(in: NSRect(x: rect.minX, y: rect.midY - bounds.height / 2, width: rect.width, height: bounds.height))
+    }
+    return bounds.width
+}
+
+/// A name on the left and its value on the right; a long name gives way.
+private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium) {
+    let used = value.isEmpty ? 0 : text(value, in: rect, size: 11.5, side: .right) + 8
+    text(name, in: NSRect(x: rect.minX, y: rect.minY, width: rect.width - used, height: rect.height), size: 11.5, weight: weight)
+}
+
+/// A figure with a smaller percent sign, centered as one.
+private func figure(_ value: String, in rect: NSRect) {
+    let isPercent = value.hasSuffix("%")
+    let line = NSMutableAttributedString(string: value, attributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 25, weight: .semibold), .foregroundColor: NSColor.white,
+    ])
+    if isPercent {
+        line.addAttributes([
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.8),
+        ], range: NSRange(location: line.length - 1, length: 1))
+    }
+    let size = line.size()
+    withShadow { line.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)) }
 }
 
 private func stroke(from start: NSPoint, to end: NSPoint, width: Double, color: NSColor) {
@@ -96,18 +125,7 @@ private func drawDial(center: NSPoint, remaining: Double, tint: Tint, backwards:
     }
 }
 
-private func drawBar(in rect: NSRect, remaining: Double, tint: Tint) {
-    let count = 24, lit = litMarks(remaining, of: count)
-    for index in 0..<count {
-        let x = rect.minX + 1 + (rect.width - 2) * Double(index) / Double(count - 1)
-        stroke(
-            from: NSPoint(x: x, y: rect.midY - 4), to: NSPoint(x: x, y: rect.midY + 4), width: 1.6,
-            color: index < lit ? tint.color(Double(index) / Double(count - 1)) : NSColor.white.withAlphaComponent(0.32)
-        )
-    }
-}
-
-/// The three dials, and one provider's detail under them. The window's height decides how much detail shows.
+/// The rings, and one provider's detail under them. The window's height decides how much detail shows.
 final class PanelView: NSView {
     private let model: Model
     private let showMenu: () -> Void
@@ -128,7 +146,7 @@ final class PanelView: NSView {
     init(model: Model, showMenu: @escaping () -> Void) {
         self.model = model
         self.showMenu = showMenu
-        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.rings))
+        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width([]), height: Metrics.rings))
         layerContentsRedrawPolicy = .duringViewResize
         reload()
     }
@@ -163,7 +181,7 @@ final class PanelView: NSView {
 
     /// Skips the opening sweep, for still pictures.
     func settle() {
-        for reading in readings { levels[reading.id] = target(reading) }
+        for dial in dials { levels[dial.id] = dial.remaining ?? 0 }
     }
 
     func celebrate(_ festival: Festival, reversed: Bool) {
@@ -175,22 +193,23 @@ final class PanelView: NSView {
         animate()
     }
 
-    /// Option-click a ring and the three dials tell the time for a moment.
+    /// Option-click a ring and three of them tell the time for a moment.
     func showClock(for seconds: Double = 10) {
         guard !isClock else { return }
         isClock = true
         animate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.isClock = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.endClock() }
+    }
+
+    private func endClock() {
+        isClock = false
+        needsDisplay = true
     }
 
     // MARK: Motion
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    private func target(_ reading: Reading) -> Double { min(max(reading.headline?.remaining ?? 0, 0), 100) }
-
-    private func targets() -> [Double] {
-        isClock ? clockHands(Date()).map { $0.share * 100 } : readings.map(target)
-    }
+    private var dials: [Dial] { isClock ? Dial.clock(Date()) : readings.flatMap(\.dials) }
 
     private func animate() {
         guard animation == nil || animation?.isValid == false else { return }
@@ -204,14 +223,14 @@ final class PanelView: NSView {
         animation = timer
     }
 
-    /// Eases every dial toward its value. Returns whether anything is still moving.
+    /// Eases every ring toward its value. Returns whether anything is still moving.
     private func step() -> Bool {
         var moving = isClock
-        for (reading, target) in zip(readings, targets()) {
-            let level = levels[reading.id] ?? 0
+        for dial in dials {
+            let target = dial.remaining ?? 0, level = levels[dial.id] ?? 0
             let next = reduceMotion || abs(target - level) < 0.2 ? target : level + (target - level) * 0.11
             if next != level { moving = true }
-            levels[reading.id] = next
+            levels[dial.id] = next
         }
         if let start = falling?.start {
             if Date().timeIntervalSince(start) > 5 { falling = nil }
@@ -223,28 +242,38 @@ final class PanelView: NSView {
 
     // MARK: Drawing
 
-    private func column(_ index: Int) -> NSRect {
-        let width = (bounds.width - 32) / Double(max(readings.count, 1))
-        return NSRect(x: 16 + width * Double(index), y: 0, width: width, height: Metrics.rings)
+    /// Rings of one provider sit together; a little more space parts them from the next.
+    private func columns(_ dials: [Dial]) -> [NSRect] {
+        let parted = zip(dials, dials.dropFirst()).filter { $0.provider != $1.provider }.count
+        let width = (bounds.width - 24 - Double(parted) * Metrics.gap) / Double(max(dials.count, 1))
+        var x = 12.0, previous = dials.first?.provider
+        return dials.map { dial in
+            if dial.provider != previous { x += Metrics.gap }
+            previous = dial.provider
+            defer { x += width }
+            return NSRect(x: x, y: 0, width: width, height: Metrics.rings)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let now = Date().timeIntervalSince1970 * 1000
-        let hands = isClock ? clockHands(Date()) : nil
+        let dials = self.dials, areas = columns(dials)
         let detail = readings.first { $0.id == shown }
         let failure = model.failure == nil ? 0 : Metrics.failure
         let reveal = detail.map { min(1, max(0, (bounds.height - Metrics.rings - failure) / Metrics.detail($0))) } ?? 0
 
-        for (index, reading) in readings.enumerated() {
-            let area = column(index)
-            let center = NSPoint(x: area.midX, y: 68)
-            var alpha = 1.0
-            if hands == nil {
-                if reading.isStale { alpha = 0.6 }
-                if reading.id != shown { alpha *= 1 - 0.55 * reveal }
-            }
+        // Behind the figures, so they stay readable.
+        drawFalling()
+        for (index, dial) in dials.enumerated() {
+            let area = areas[index]
+            let center = NSPoint(x: area.midX, y: 64)
+            var alpha = dial.isStale ? 0.6 : 1
+            if !isClock, dial.provider != shown { alpha *= 1 - 0.36 * reveal }
             NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current?.cgContext.setAlpha(alpha)
+            // Faded as one, or the logo would stay bright.
+            let context = NSGraphicsContext.current?.cgContext
+            context?.setAlpha(alpha)
+            if alpha < 1 { context?.beginTransparencyLayer(auxiliaryInfo: nil) }
             if hovered == index, !reduceMotion {
                 let zoom = NSAffineTransform()
                 zoom.translateX(by: center.x, yBy: center.y)
@@ -252,23 +281,28 @@ final class PanelView: NSView {
                 zoom.translateX(by: -center.x, yBy: -center.y)
                 zoom.concat()
             }
-            let isLow = hands == nil && target(reading) <= 10
+            let isLow = !isClock && (dial.remaining ?? 0) <= 10
             drawDial(
-                center: center, remaining: levels[reading.id] ?? 0,
-                tint: isLow ? .red : .of(reading.id), backwards: backwards
+                center: center, remaining: levels[dial.id] ?? 0,
+                tint: isLow ? .red : .of(dial.provider), backwards: backwards
             )
             withShadow {
-                marks[reading.id]?.draw(
+                marks[dial.provider]?.draw(
                     in: NSRect(x: center.x - 13.5, y: center.y - 13.5, width: 27, height: 27),
-                    from: .zero, operation: .sourceOver, fraction: reading.headline == nil ? 0.55 : 1,
+                    from: .zero, operation: .sourceOver, fraction: dial.remaining == nil ? 0.55 : 1,
                     respectFlipped: true, hints: nil
                 )
             }
-            text(
-                hands?[index].text ?? reading.headline.map { percent($0.remaining) } ?? "—",
-                in: NSRect(x: area.minX, y: 122, width: area.width, height: 30),
-                size: 23, weight: .semibold, side: .center
-            )
+            func label(_ string: String, y: Double, height: Double, size: Double, weight: NSFont.Weight, opacity: Double = 1) {
+                text(
+                    string, in: NSRect(x: area.minX, y: y, width: area.width, height: height),
+                    size: size, weight: weight, side: .center, opacity: opacity
+                )
+            }
+            figure(dial.value, in: NSRect(x: area.minX, y: 112, width: area.width, height: 30))
+            label(dial.title, y: 142, height: 18, size: 12, weight: .semibold)
+            label(dial.caption, y: 160, height: 16, size: 11.5, weight: .regular, opacity: 0.82)
+            if alpha < 1 { context?.endTransparencyLayer() }
             NSGraphicsContext.restoreGraphicsState()
         }
 
@@ -282,7 +316,6 @@ final class PanelView: NSView {
             let y = bounds.height - Metrics.failure
             text(message, in: NSRect(x: 24, y: y, width: bounds.width - 48, height: 20), size: 11.5, side: .center)
         }
-        drawFalling()
     }
 
     private var moreButton: NSRect {
@@ -305,24 +338,21 @@ final class PanelView: NSView {
 
         row.origin.y = row.maxY
         row.size.height = Metrics.line
-        for line in reading.lines {
+        let leftWidth = (width * 0.42).rounded(), gap = 24.0
+        draw(reading.windows, from: NSRect(x: left, y: row.minY, width: leftWidth, height: row.height), now: now)
+        draw(reading.notes, from: NSRect(
+            x: left + leftWidth + gap, y: row.minY, width: width - leftWidth - gap, height: row.height
+        ), now: now)
+    }
+
+    private func draw(_ lines: [Reading.Line], from first: NSRect, now: Double) {
+        var row = first
+        for line in lines {
             switch line {
             case .window(let quota):
-                text(quota.name, in: NSRect(x: left, y: row.minY, width: 44, height: row.height), size: 11.5)
-                drawBar(
-                    in: NSRect(x: left + 50, y: row.minY, width: 88, height: row.height),
-                    remaining: quota.remaining, tint: quota.remaining <= 10 ? .red : .of(reading.id)
-                )
-                text(
-                    percent(quota.remaining),
-                    in: NSRect(x: left + 142, y: row.minY, width: 38, height: row.height), size: 11.5, side: .right
-                )
-                text(clock(quota.resetAt, now: now) + " 重置", in: row, size: 11.5, side: .right)
-            case .group(let name):
-                text(name, in: row, size: 11.5, weight: .semibold)
-            case .note(let title, let value):
-                text(title, in: row, size: 11.5)
-                text(value, in: row, size: 11.5, side: .right)
+                pair(quota.name + "  " + percent(quota.remaining), clock(quota.resetAt, now: now) + " 重置", in: row)
+            case .group(let name): pair(name, "", in: row, weight: .semibold)
+            case .note(let title, let value): pair(title, value, in: row)
             }
             row.origin.y += Metrics.line
         }
@@ -337,7 +367,7 @@ final class PanelView: NSView {
             let x = (seed * 0.618).truncatingRemainder(dividingBy: 1) * bounds.width
             let speed = 46 + (seed * 0.377).truncatingRemainder(dividingBy: 1) * 40
             let y = time * speed - 20 - seed * 7
-            let size = 8 + (seed * 0.271).truncatingRemainder(dividingBy: 1) * 7
+            let size = 13 + (seed * 0.271).truncatingRemainder(dividingBy: 1) * 9
             falling.symbol.draw(
                 in: NSRect(x: x + sin(time * 1.4 + seed) * 7, y: y, width: size, height: size),
                 from: .zero, operation: .sourceOver, fraction: min(1, max(0, 5 - time)) * 0.8,
@@ -358,7 +388,7 @@ final class PanelView: NSView {
 
     private func ring(at event: NSEvent) -> Int? {
         let point = convert(event.locationInWindow, from: nil)
-        return readings.indices.first { column($0).insetBy(dx: 4, dy: 16).contains(point) }
+        return columns(dials).firstIndex { $0.insetBy(dx: 2, dy: 14).contains(point) }
     }
 
     private func hover(_ index: Int?) {
@@ -374,7 +404,7 @@ final class PanelView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         if let index = ring(at: event) {
-            if event.modifierFlags.contains(.option) { showClock() } else { toggle(readings[index].id) }
+            if event.modifierFlags.contains(.option) { showClock() } else { toggle(dials[index].provider) }
         } else if expanded != nil, moreButton.contains(convert(event.locationInWindow, from: nil)) {
             showMenu()
         } else if window?.isMovableByWindowBackground == true {
@@ -394,15 +424,16 @@ final class PanelView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     override func accessibilityChildren() -> [Any]? {
-        readings.enumerated().map { index, reading in
+        let dials = readings.flatMap(\.dials), areas = columns(dials)
+        return dials.enumerated().map { index, dial in
             let element = RingElement()
-            element.press = { [weak self] in self?.toggle(reading.id) }
+            element.press = { [weak self] in self?.toggle(dial.provider) }
             element.setAccessibilityParent(self)
             element.setAccessibilityRole(.button)
-            element.setAccessibilityLabel(reading.name)
-            element.setAccessibilityValue(reading.headline.map { "剩余 " + percent($0.remaining) } ?? "未连接")
+            element.setAccessibilityLabel(dial.title)
+            element.setAccessibilityValue(dial.remaining == nil ? dial.caption : "剩余 \(dial.value)，\(dial.caption)")
             element.setAccessibilityHelp("展开或收起明细")
-            element.setAccessibilityFrameInParentSpace(convertToParentSpace(column(index)))
+            element.setAccessibilityFrameInParentSpace(convertToParentSpace(areas[index]))
             return element
         }
     }
@@ -450,7 +481,7 @@ final class BubbleView: NSView {
     init(_ bubble: Bubble, action: @escaping () -> Void) {
         self.bubble = bubble
         self.action = action
-        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.bubbleHeight))
+        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.bubbleWidth, height: Metrics.bubbleHeight))
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityValue(([bubble.title] + bubble.lines).joined(separator: "，"))

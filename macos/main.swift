@@ -12,7 +12,7 @@ if let index = arguments.firstIndex(of: "--render"), arguments.count > index + 1
         view.open(arguments[expand + 1])
     }
     view.settle()
-    view.setFrameSize(NSSize(width: Metrics.width, height: model.panelHeight(expanded: view.expanded)))
+    view.setFrameSize(model.panelSize(expanded: view.expanded))
     let size = view.bounds.size
     guard let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
