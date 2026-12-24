@@ -24,13 +24,13 @@ fn banked(v: &Value) -> Option<Banked> {
 fn forecasts_and_credit_advice() {
     for (i, case) in rules()["forecasts"].as_array().unwrap().iter().enumerate() {
         let (window, history): (Quota, Vec<Quota>) = (read(&case["window"]), read(&case["history"]));
-        let (now, scheduled) = (case["now"].as_f64().unwrap(), case["scheduled"].as_f64());
-        let (got, want): (Plan, Plan) = (forecast(&window, &history, now, scheduled), read(&case["plan"]));
-        assert_eq!((&got.state, got.deadline, got.conditional), (&want.state, want.deadline, want.conditional), "case {i}");
+        let now = case["now"].as_f64().unwrap();
+        let (got, want): (Plan, Plan) = (forecast(&window, &history, now), read(&case["plan"]));
+        assert_eq!((&got.state, got.deadline), (&want.state, want.deadline), "case {i}");
         for (a, b) in [(got.eta, want.eta), (got.budget_today, want.budget_today)] {
             assert!(a.is_some() == b.is_some() && (a.unwrap_or(0.0) - b.unwrap_or(0.0)).abs() < 1e-3, "case {i}: {got:?} {want:?}");
         }
-        let got = bank_plan(Some(&window), banked(&case["banked"]).as_ref(), &history, now, scheduled);
+        let got = bank_plan(Some(&window), banked(&case["banked"]).as_ref(), &history, now);
         let want: Option<BankPlan> = read(&case["bank"]);
         assert_eq!(got.as_ref().map(|b| (b.count, &b.advice, b.expires_at)), want.as_ref().map(|b| (b.count, &b.advice, b.expires_at)), "case {i}");
         let (a, b) = (got.and_then(|b| b.planned_at), want.and_then(|b| b.planned_at));
@@ -47,7 +47,7 @@ fn thinned_history_forecasts_the_same() {
             continue; // Real history never runs ahead of the reading it belongs to.
         }
         let thin = prune_history(history.clone(), now);
-        assert_eq!(forecast(&window, &history, now, None), forecast(&window, &thin, now, None), "case {i}");
+        assert_eq!(forecast(&window, &history, now), forecast(&window, &thin, now), "case {i}");
     }
 }
 
@@ -63,8 +63,7 @@ fn events() {
             }));
             provider.banked = banked(&step["provider"]["banked"]);
             let feeds: Option<Feeds> = read(&step["announcements"]);
-            let scheduled = step["known"].as_bool().unwrap().then(|| step["scheduled"].as_f64());
-            let (b, e) = detect_events(&[provider], feeds.as_ref(), scheduled, baseline.as_ref(), &events, step["now"].as_f64().unwrap());
+            let (b, e) = detect_events(&[provider], feeds.as_ref(), baseline.as_ref(), &events, step["now"].as_f64().unwrap());
             assert_eq!(b, read::<Baselines>(&step["baseline"]), "story {i} step {j}");
             assert_eq!(e, read::<Vec<Event>>(&step["events"]), "story {i} step {j}");
             // The saved file must bring back the same baseline.
@@ -78,11 +77,11 @@ fn events() {
 fn feeds_and_adapters() {
     let rules = rules();
     let now = rules["now"].as_f64().unwrap();
-    for case in rules["signals"].as_array().unwrap() {
-        let got = parse_signal(&case["body"], now);
-        assert_eq!((got.scheduled, got.latest), (read(&case["scheduled"]), read(&case["latest"])), "{}", case["body"]);
+    for case in rules["pages"].as_array().unwrap() {
+        let previous: Option<Feed> = read(&case["previous"]);
+        let got = parse_announcement(case["id"].as_str().unwrap(), &case["body"], previous.as_ref(), now);
+        assert_eq!(got, read::<Feed>(&case["out"]), "{}", case["body"]);
     }
-    assert_eq!(parse_announcements(&rules["feed"]["body"], now), read::<Feeds>(&rules["feed"]["out"]));
     for case in rules["adapters"].as_array().unwrap() {
         let parse = match case["id"].as_str().unwrap() {
             "codex" => parse_codex,
@@ -95,12 +94,16 @@ fn feeds_and_adapters() {
 }
 
 #[test]
-fn a_failed_feed_keeps_the_schedule() {
-    let old = Signal { scheduled: Some(Schedule { at: 100.0, url: String::new() }), latest: None, checked_at: 1.0 };
-    assert_eq!(keep_signal(None, Some(old.clone()), 50.0), Some(old.clone()));
-    assert_eq!(keep_signal(None, Some(old.clone()), 150.0), None);
-    let fresh = Signal { checked_at: 50.0, ..Default::default() };
-    assert_eq!(keep_signal(Some(fresh.clone()), Some(old), 50.0), Some(fresh));
+fn an_unreadable_page_keeps_what_still_holds() {
+    let card = Announcement { id: "c".into(), kind: "banked".into(), at: 1.0, expires_at: Some(100.0) };
+    let schedule = Schedule { at: 200.0, url: String::new() };
+    let old = Feed { latest: Some(card.clone()), card: Some(card), scheduled: Some(Some(schedule)) };
+    assert_eq!(keep_announcement(Some(&old), 50.0), old);
+    let later = keep_announcement(Some(&old), 150.0);
+    assert_eq!((&later.latest, &later.card, &later.scheduled), (&old.latest, &None, &old.scheduled));
+    // Not `Some(None)`: that would announce the reset as cancelled.
+    assert_eq!(keep_announcement(Some(&old), 250.0).scheduled, None);
+    assert_eq!(keep_announcement(None, 50.0), Feed::default());
 }
 
 #[test]

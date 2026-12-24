@@ -9,7 +9,6 @@ use serde_json::Value;
 pub struct Plan {
     pub state: String,
     pub deadline: f64,
-    pub conditional: bool,
     pub eta: Option<f64>,
     pub budget_today: Option<f64>,
 }
@@ -92,22 +91,19 @@ pub fn epoch_ms(value: &Value) -> Option<f64> {
     }
 }
 
-fn plan(state: &str, deadline: f64, conditional: bool, eta: Option<f64>, budget: Option<f64>) -> Plan {
-    Plan { state: state.into(), deadline, conditional, eta, budget_today: budget }
+fn plan(state: &str, deadline: f64, eta: Option<f64>, budget: Option<f64>) -> Plan {
+    Plan { state: state.into(), deadline, eta, budget_today: budget }
 }
 
-pub fn forecast(window: &Quota, history: &[Quota], now: f64, scheduled: Option<f64>) -> Plan {
-    let (left, official) = (window.remaining, window.reset_at);
-    if official <= now {
-        return plan("awaiting-reset", official, false, None, None);
+/// Only the account's own balance and reset time decide the budget. Announcements and credits never do.
+pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
+    let (left, deadline) = (window.remaining, window.reset_at);
+    if deadline <= now {
+        return plan("awaiting-reset", deadline, None, None);
     }
-    // Announcements are conditional and never overwrite account data.
-    let announced = scheduled.filter(|s| *s > now && *s < official);
-    let conditional = announced.is_some();
-    let deadline = announced.unwrap_or(official);
     let budget = (left * ((next_midnight(now) - now) / (deadline - now)).min(1.0)).clamp(0.0, left);
     if left == 0.0 {
-        return plan("empty", deadline, conditional, Some(now), Some(0.0));
+        return plan("empty", deadline, Some(now), Some(0.0));
     }
 
     let observed = now.min(window.observed_at);
@@ -115,21 +111,21 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64, scheduled: Option<f
         .iter()
         .filter(|x| {
             x.id == window.id
-                && (x.reset_at - official).abs() <= 120_000.0
+                && (x.reset_at - deadline).abs() <= 120_000.0
                 && x.observed_at < observed
                 && x.observed_at >= observed - 6.0 * HOUR
         })
         .collect();
     points.sort_by(|a, b| a.observed_at.total_cmp(&b.observed_at));
-    // A drop in use means a correction or reset, even when the reset time did not move.
-    if let Some(i) = (1..points.len()).rev().find(|&i| points[i - 1].used - points[i].used > 5.0) {
+    // Any drop in use may be a correction or a reset, even when the reset time did not move.
+    if let Some(i) = (1..points.len()).rev().find(|&i| points[i - 1].used > points[i].used) {
         points.drain(..i);
     }
-    if points.last().is_some_and(|last| last.used - window.used > 5.0) {
+    if points.last().is_some_and(|last| last.used > window.used) {
         points.clear();
     }
     let Some(first) = keep_last_per_bin(&mut points).then(|| points[0]) else {
-        return plan("measuring", deadline, conditional, None, Some(budget));
+        return plan("measuring", deadline, None, Some(budget));
     };
 
     let span = (observed - first.observed_at) / HOUR;
@@ -137,10 +133,10 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64, scheduled: Option<f
     let reliable = points.len() >= 2 && span >= 0.5 && used >= 2.0;
     let rough = points.len() == 1 && span >= 2.0 && used >= 3.0;
     if !reliable && !rough {
-        return plan("measuring", deadline, conditional, None, Some(budget));
+        return plan("measuring", deadline, None, Some(budget));
     }
     let eta = observed + left / (used / span) * HOUR;
-    plan(if eta < deadline { "depleting" } else { "lasts-to-reset" }, deadline, conditional, Some(eta), Some(budget))
+    plan(if eta < deadline { "depleting" } else { "lasts-to-reset" }, deadline, Some(eta), Some(budget))
 }
 
 fn bin(q: &Quota) -> i64 {
@@ -172,20 +168,17 @@ fn waking_time(t: f64, latest: f64, now: f64) -> f64 {
 }
 
 /// A reset credit is not quota until the user redeems it and the account confirms a new window.
-pub fn bank_plan(weekly: Option<&Quota>, banked: Option<&Banked>, history: &[Quota], now: f64, public: Option<f64>) -> Option<BankPlan> {
+pub fn bank_plan(weekly: Option<&Quota>, banked: Option<&Banked>, history: &[Quota], now: f64) -> Option<BankPlan> {
     let (weekly, banked) = (weekly?, banked.filter(|b| b.count > 0)?);
     let expiry = banked.expiries.iter().copied().filter(|t| *t > now).min_by(f64::total_cmp);
     let advise = |advice: &str, planned_at| {
         Some(BankPlan { count: banked.count, expires_at: expiry, advice: advice.into(), planned_at })
     };
     let Some(expiry) = expiry else { return advise("expiry-unknown", None) };
-    if public.is_some_and(|p| p > now && p < expiry) {
-        return advise("wait-for-public-reset", None);
-    }
-    let forecast = forecast(weekly, history, now, None);
+    let forecast = forecast(weekly, history, now);
     let last_safe = expiry - (2.0 * HOUR).min((expiry - now) / 2.0);
     if weekly.reset_at <= last_safe && forecast.eta.is_none_or(|eta| eta >= weekly.reset_at) {
-        return advise("wait-for-natural-reset", None);
+        return advise("wait-for-natural-reset", Some(last_safe));
     }
     let target = match forecast.eta {
         Some(eta) if forecast.state == "depleting" => last_safe.min(now.max(eta - 0.5 * HOUR)),
@@ -204,7 +197,7 @@ pub fn prune_history(history: Vec<Quota>, now: f64) -> Vec<Quota> {
         let same = |x: &Quota| x.id == row.id && (x.reset_at - row.reset_at).abs() <= 120_000.0;
         // Never thin away a drop in use: that is where a forecast starts over.
         let replaces = match out.as_slice() {
-            [.., before, last] if same(before) && before.used - last.used > 5.0 => false,
+            [.., before, last] if same(before) && before.used > last.used => false,
             [.., last] => same(last) && bin(last) == bin(&row) && last.used <= row.used,
             [] => false,
         };

@@ -22,18 +22,12 @@ pub struct Announcement {
 pub struct Feed {
     pub latest: Option<Announcement>,
     pub card: Option<Announcement>,
+    /// Missing when the page could not be read; null when it promises nothing.
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<Option<Schedule>>,
 }
 
 pub type Feeds = BTreeMap<String, Feed>;
-
-/// Codex resets come from their own feed, which can also carry a future schedule.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Signal {
-    pub scheduled: Option<Schedule>,
-    pub latest: Option<Announcement>,
-    pub checked_at: f64,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PublicCard {
@@ -52,6 +46,8 @@ pub struct Provider {
     pub banked: Option<Banked>,
     pub bank_plan: Option<BankPlan>,
     pub public_card: Option<PublicCard>,
+    /// When an official post says the next reset comes. Shown, never budgeted.
+    pub scheduled_reset: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,78 +91,91 @@ pub struct Baseline {
     pub reminded_of: Option<f64>,
 }
 
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(d).map(Some)
 }
 
 pub type Baselines = BTreeMap<String, Baseline>;
 
-pub fn parse_announcements(body: &Value, now: f64) -> Feeds {
-    let mut out = Feeds::new();
-    for (key, id) in [("claude", "claude"), ("gemini", "antigravity")] {
-        let Some(events) = body["providers"][key]["events"].as_array() else { continue };
-        let mut resets: Vec<Announcement> = events
-            .iter()
-            .filter(|e| e["kind"] == "reset" && e["resetCoverage"].is_null())
-            .filter(|e| e["url"].as_str().is_some_and(|u| u.starts_with("https://")))
-            .filter_map(|e| {
-                Some(Announcement {
-                    id: e["id"].as_str().map(str::to_owned).unwrap_or_else(|| e["id"].to_string()),
-                    kind: if e["resetType"] == "banked" { "banked" } else { "regular" }.into(),
-                    at: epoch_ms(&e["date"]).filter(|at| *at <= now)?,
-                    expires_at: epoch_ms(&e["usableUntil"]),
+/// Small status pages that follow the official accounts, one per provider.
+pub const PAGES: [(&str, &str); 3] =
+    [("codex", "codex-resets.com"), ("claude", "claude-reset.com"), ("antigravity", "antigravity-resets.com")];
+
+/// Whether a link leads to a post by the provider itself. Nothing else on those pages counts.
+fn is_official(id: &str, url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let post_by = |rest: &str, names: &[&str]| {
+        let number = names.iter().find_map(|name| rest.strip_prefix(&format!("x.com/{name}/status/")));
+        number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    match id {
+        "codex" => post_by(rest, &["thsottiaux"]),
+        "claude" => {
+            let Some((host, _)) = rest.split_once('/') else { return false };
+            let part_of = |site: &str| {
+                host.strip_suffix(site).is_some_and(|sub| {
+                    sub.is_empty() || sub.strip_suffix('.').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))
                 })
-            })
-            .collect();
-        resets.sort_by(|a, b| b.at.total_cmp(&a.at));
-        let card = resets.iter().find(|e| e.kind == "banked" && e.expires_at.is_some_and(|t| t > now)).cloned();
-        if let Some(latest) = resets.into_iter().next() {
-            out.insert(id.into(), Feed { latest: Some(latest), card });
+            };
+            host == "x.com" || part_of("claude.com") || part_of("anthropic.com")
         }
+        _ => post_by(&rest.to_ascii_lowercase(), &["_mohansolo", "antigravity"]),
     }
-    out
 }
 
-/// Only a structured future schedule from the canonical account is actionable, and always conditional.
-pub fn parse_signal(body: &Value, now: f64) -> Signal {
-    let data = &body["data"];
-    let source = |entry: &Value| {
-        let url = entry["source"]["url"].as_str()?;
-        let post = url.strip_prefix("https://x.com/thsottiaux/status/")?;
-        let author = entry["source"]["author"].as_str()?;
-        (author.eq_ignore_ascii_case("thsottiaux") && !post.is_empty() && post.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| url.to_owned())
+/// Both shapes of page in one: what was posted last, a public credit still usable, and a reset promised for later.
+pub fn parse_announcement(id: &str, body: &Value, previous: Option<&Feed>, now: f64) -> Feed {
+    fn first<'a>(entry: &'a Value, names: &[&str]) -> &'a Value {
+        names.iter().map(|name| &entry[*name]).find(|v| !v.is_null()).unwrap_or(&Value::Null)
+    }
+    let data = if body["data"].is_null() { body } else { &body["data"] };
+    let link = |entry: &Value, names: &[&str]| {
+        let source = &entry["source"]["url"];
+        let url = if source.is_null() { first(entry, names) } else { source };
+        url.as_str().filter(|url| is_official(id, url)).map(str::to_owned)
     };
-    let first = |values: [&Value; 3]| values.into_iter().find(|v| !v.is_null()).and_then(epoch_ms);
+    let is_banked = |entry: &Value| first(entry, &["reset_type", "type"]) == "banked";
 
-    let entry = &data["scheduled_reset"];
-    let at = first([&entry["scheduled_at"], &entry["expected_at"], &entry["reset_at"]]);
-    let announced = first([&entry["announced_at"], &body["meta"]["generated_at"], &Value::Null]);
-    let scheduled = match (source(entry), at, announced) {
-        (Some(url), Some(at), Some(said)) if at > now && at < now + 7.0 * DAY && said <= now && said > now - 7.0 * DAY => {
-            Some(Schedule { at, url })
-        }
-        _ => None,
-    };
-    let entry = &data["latest_reset"];
-    let latest = source(entry).and_then(|url| {
+    let last = first(data, &["latest_reset", "latest"]);
+    let latest = link(last, &["url"]).and_then(|url| {
         Some(Announcement {
-            id: url,
-            kind: if entry["reset_type"] == "banked" { "banked" } else { "regular" }.into(),
-            at: epoch_ms(&entry["announced_at"])?,
-            expires_at: None,
+            id: match &last["id"] {
+                Value::Null => url,
+                Value::String(id) => id.clone(),
+                other => other.to_string(),
+            },
+            kind: if is_banked(last) { "banked" } else { "regular" }.into(),
+            at: epoch_ms(first(last, &["announced_at", "timestamp"])).filter(|at| *at <= now)?,
+            expires_at: epoch_ms(&last["usable_until"]),
         })
     });
-    Signal { scheduled, latest, checked_at: now }
+    // The account itself knows its Codex credits. Elsewhere a credit outlives the next plain reset.
+    let card = [latest.as_ref().filter(|l| l.kind == "banked"), previous.and_then(|p| p.card.as_ref())]
+        .into_iter()
+        .flatten()
+        .find(|c| id != "codex" && c.expires_at.is_some_and(|t| t > now))
+        .cloned();
+
+    let next = first(data, &["scheduled_reset", "upcomingReset"]);
+    let said = epoch_ms(first(next, &["announced_at", "observed_at", "announcedAt"])).unwrap_or(now);
+    // Only a dated, official and recent promise of a real reset is worth telling.
+    let scheduled = link(next, &["tweet_url", "url"]).and_then(|url| {
+        let at = epoch_ms(first(next, &["scheduled_for", "expectedBy"]))?;
+        let is_plain = !is_banked(next) && next["status"] != "possible";
+        let in_time = at > now && at < now + 7.0 * DAY && said <= now && said > now - 7.0 * DAY;
+        (is_plain && in_time).then_some(Schedule { at, url })
+    });
+    Feed { latest, card, scheduled: Some(scheduled) }
 }
 
-/// A failed request must not make a known schedule, and today's plan with it, come and go.
-pub fn keep_signal(fresh: Option<Signal>, previous: Option<Signal>, now: f64) -> Option<Signal> {
-    fresh.or_else(|| {
-        let old = previous?;
-        let scheduled = Some(old.scheduled.filter(|s| s.at > now)?);
-        Some(Signal { scheduled, latest: None, checked_at: old.checked_at })
-    })
+/// A page that could not be read keeps what it said before, while that still holds.
+pub fn keep_announcement(previous: Option<&Feed>, now: f64) -> Feed {
+    let old = previous.cloned().unwrap_or_default();
+    Feed {
+        latest: old.latest,
+        card: old.card.filter(|c| c.expires_at.is_some_and(|t| t > now)),
+        scheduled: old.scheduled.flatten().filter(|s| s.at > now).map(Some),
+    }
 }
 
 fn longest<'a>(windows: impl IntoIterator<Item = &'a Quota>) -> Option<&'a Quota> {
@@ -178,11 +187,9 @@ fn longest<'a>(windows: impl IntoIterator<Item = &'a Quota>) -> Option<&'a Quota
 
 /// Compare the account's new reading with the last real one and say why the plan changed.
 /// Only the account's own numbers count as a reset; an announcement alone is reported as just that.
-/// `scheduled` is `None` when the feed could not be read, and `Some(None)` when no reset is planned.
 pub fn detect_events(
     providers: &[Provider],
     feeds: Option<&Feeds>,
-    scheduled: Option<Option<f64>>,
     baseline: Option<&Baselines>,
     events: &[Event],
     now: f64,
@@ -196,9 +203,9 @@ pub fn detect_events(
         let feed = feeds.and_then(|f| f.get(&p.id));
         let latest = feed.and_then(|f| f.latest.as_ref());
         let card = feed.and_then(|f| f.card.as_ref());
-        let codex = p.id == "codex";
-        let none_planned = codex && scheduled == Some(None);
-        let scheduled = scheduled.flatten().filter(|_| codex);
+        let promise = feed.and_then(|f| f.scheduled.as_ref());
+        let none_planned = promise == Some(&None);
+        let scheduled = promise.and_then(|s| s.as_ref()).map(|s| s.at);
         let live = p.status == "live";
         let count = p.banked.as_ref().filter(|_| live).map(|b| b.count);
         let event = |kind: &str| Event {
@@ -243,9 +250,7 @@ pub fn detect_events(
                     budget_to: w.budget(),
                     ..event(kind)
                 });
-                if codex {
-                    current.scheduled = None;
-                }
+                current.scheduled = None;
             } else {
                 let main = longest(&p.windows);
                 let budget_from = main.and_then(|w| old.windows.get(&w.id)).and_then(|r| r.budget);
@@ -264,7 +269,7 @@ pub fn detect_events(
                     found.push(Event { expires_at: l.expires_at, ..event(kind) });
                 } else if scheduled.is_some() && scheduled != old.scheduled {
                     found.push(Event { reset_at: scheduled, budget_from, budget_to, ..event("scheduled") });
-                } else if let Some(at) = old.scheduled.filter(|_| codex) {
+                } else if let Some(at) = old.scheduled {
                     let kind = if at < now - HOUR / 2.0 {
                         Some("schedule-missed")
                     } else if at > now && none_planned {

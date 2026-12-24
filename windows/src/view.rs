@@ -74,7 +74,7 @@ fn note(title: impl Into<String>, value: impl Into<String>) -> Line {
 }
 
 impl Reading {
-    fn new(p: &Provider, scheduled: Option<f64>, event: Option<&Event>, now: f64) -> Self {
+    fn new(p: &Provider, event: Option<&Event>, now: f64) -> Self {
         let mut live: Vec<&Quota> = p.windows.iter().filter(|w| w.reset_at > now).collect();
         live.sort_by_key(|w| w.minutes());
         // A window about to run out matters more than one that is merely lower.
@@ -130,18 +130,16 @@ impl Reading {
                 lines.push(note("今天建议最多再用", percent(budget)));
             }
         }
-        if let Some(at) = scheduled.filter(|at| *at > now) {
+        if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
             lines.push(note("公告预计重置", clock(at, now)));
         }
         if let Some(bank) = &p.bank_plan {
             let expiry = bank.expires_at.map_or("到期时间未知".into(), |t| clock(t, now) + " 到期");
             lines.push(note(format!("重置券 {} 张", bank.count), expiry));
-            if let Some(at) = bank.planned_at {
-                lines.push(note("建议使用时间", clock(at, now) + " 前"));
-            } else if bank.advice == "wait-for-public-reset" {
-                lines.push(note("重置券先留着", "等官方重置"));
-            } else if bank.advice == "wait-for-natural-reset" {
+            if bank.advice == "wait-for-natural-reset" {
                 lines.push(note("重置券先留着", "等到点重置"));
+            } else if let Some(at) = bank.planned_at {
+                lines.push(note("建议使用时间", clock(at, now) + " 前"));
             }
         }
         if let Some(t) = p.public_card.as_ref().and_then(|c| c.expires_at).filter(|t| *t > now) {
@@ -195,7 +193,6 @@ pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
         .into_iter()
         .map(|id| {
             let found = state.and_then(|s| s.providers.iter().find(|p| p.id == id));
-            let scheduled = state.and_then(|s| s.reset_signal.as_ref()?.scheduled.as_ref()).filter(|_| id == "codex");
             let event = state.and_then(|s| s.events.iter().rev().find(|e| e.provider == id));
             let missing;
             let p = match found {
@@ -205,7 +202,7 @@ pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
                     &missing
                 }
             };
-            Reading::new(p, scheduled.map(|s| s.at), event, now)
+            Reading::new(p, event, now)
         })
         .collect()
 }
@@ -239,9 +236,9 @@ pub fn event_title(e: &Event, now: f64) -> String {
         "card-announced" => format!("{name} 发了重置券"),
         "announcement" if codex => "Tibo 宣布重置 Codex 额度".into(),
         "announcement" => format!("官方宣布重置 {name} 额度"),
-        "scheduled" => format!("Codex 预计{} 重置", clock(e.reset_at.unwrap_or(now), now)),
+        "scheduled" => format!("{name} 预计{} 重置", clock(e.reset_at.unwrap_or(now), now)),
         "schedule-missed" => "预告的重置还没到账".into(),
-        "schedule-cancelled" => "Codex 的重置预告取消了".into(),
+        "schedule-cancelled" => format!("{name} 的重置预告取消了"),
         "low" => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
         "empty" => format!("{name} {}额度用完了", e.duration_minutes.map(duration_name).unwrap_or_default()),
         "card-expiring" => format!("{name} 重置券快到期了"),

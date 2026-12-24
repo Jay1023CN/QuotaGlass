@@ -641,8 +641,9 @@ impl App {
                 }
             }
             6 => system::open_link("https://codex-resets.com/zh-CN"),
-            7 => system::open_link("https://claude-resets.com/?lang=zh-Hans"),
-            8 => unsafe { PostQuitMessage(0) },
+            7 => system::open_link("https://claude-reset.com/"),
+            8 => system::open_link("https://antigravity-resets.com/"),
+            9 => unsafe { PostQuitMessage(0) },
             _ => {}
         }
     }
@@ -675,9 +676,10 @@ fn show_menu(owner: HWND) {
         }
         line();
         add(6, "Codex 重置公告", false, true);
-        add(7, "Claude 和 Antigravity 重置公告", false, true);
+        add(7, "Claude 重置公告", false, true);
+        add(8, "Antigravity 重置公告", false, true);
         line();
-        add(8, "退出 QuotaGlass", false, true);
+        add(9, "退出 QuotaGlass", false, true);
 
         let mut at = POINT::default();
         GetCursorPos(&mut at);

@@ -31,7 +31,7 @@ $soon = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($soon + 11000) + '},"seven_day":{"used_percentage":51,"resets_at":' + ($soon + 200000) + '}}}'
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
-function Stop($process) { Stop $process; $process.WaitForExit() }
+function Stop($process) { Stop-Process $process; $process.WaitForExit() }
 
 # Live: the panel opens by itself the first time.
 $live = Start-Process $Program -PassThru
