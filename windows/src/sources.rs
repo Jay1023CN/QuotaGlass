@@ -92,7 +92,7 @@ fn pick<'a>(value: &'a Value, keys: &[&str]) -> &'a Value {
 }
 
 pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
-    let inner = if raw["command"]["name"] == "usage" { &raw["command"]["data"] } else { pick(raw, &["result"]) };
+    let inner = if raw["command"]["name"] == "usage" { &raw["command"]["data"] } else { pick(raw, &["response", "result"]) };
     let inner = if inner.is_null() { raw } else { inner };
     let parsed: Value;
     let body = match inner.as_str() {
@@ -104,7 +104,7 @@ pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
     };
     let rows: Vec<(Option<&str>, &Value)> = if let Some(groups) = body["groups"].as_array() {
         groups.iter()
-            .flat_map(|g| g["buckets"].as_array().into_iter().flatten().map(move |b| (g["name"].as_str(), b)))
+            .flat_map(|g| g["buckets"].as_array().into_iter().flatten().map(move |b| (pick(g, &["name", "displayName"]).as_str(), b)))
             .collect()
     } else {
         let list = if body.is_array() { body } else { pick(body, &["quotas", "limits", "quotaLimits"]) };

@@ -153,6 +153,7 @@ final class LightView: NSView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        layer?.backgroundColor = NSColor(srgbRed: 0.16, green: 0.24, blue: 0.6, alpha: 0.13).cgColor
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

@@ -293,7 +293,7 @@ impl Panel {
         self.is_open
     }
 
-    /// Look at new readings: a ring that just ran low blinks.
+    /// Look at new readings: a ring that just ran low swells once.
     pub fn notice(&mut self, content: &Content) {
         let hands = content.readings.iter().flat_map(|r| &r.dial.hands);
         let low: HashSet<String> = hands.filter(|h| h.remaining.is_some_and(|r| r <= 10.0)).map(|h| h.id.clone()).collect();
