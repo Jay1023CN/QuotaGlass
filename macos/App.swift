@@ -83,7 +83,8 @@ final class GlassPanel: NSPanel {
     func applyGlass(_ style: GlassStyle) {
         if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
             glass.style = style == .clear ? .clear : .regular
-            glass.tintColor = NSColor.black.withAlphaComponent(style == .shaded ? 0.42 : style == .regular ? 0.2 : 0.06)
+            // The system's own dark glass is right as it is; only the ends of the range need help.
+            glass.tintColor = style == .regular ? nil : .black.withAlphaComponent(style == .shaded ? 0.3 : 0.2)
         } else if let blur = pane.subviews.first as? NSVisualEffectView {
             switch style {
             case .clear: blur.alphaValue = 0.45
@@ -539,7 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             add("显示还没连接的", #selector(toggleUnconnected), on: model.showsAll)
         }
         let sizeMenu = NSMenu()
-        for (title, zoom) in [("和系统中号组件一样", 1.0), ("大一点", 1.25), ("更大", 1.5)] {
+        for (title, zoom) in [("小", 0.8), ("标准", 1.0), ("大", 1.25), ("特大", 1.5)] {
             let entry = sizeMenu.addItem(withTitle: title, action: #selector(changeSize), keyEquivalent: "")
             entry.target = self
             entry.representedObject = zoom

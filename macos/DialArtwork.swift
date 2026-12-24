@@ -132,7 +132,7 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
         let path = NSBezierPath()
         path.move(to: start)
         path.line(to: end)
-        path.lineWidth = 1.5 + 0.4 * share
+        path.lineWidth = 1.5 + 0.55 * share
         path.lineCapStyle = .round
         color.withAlphaComponent(opacity * mark.opacity).setStroke()
         path.stroke()
