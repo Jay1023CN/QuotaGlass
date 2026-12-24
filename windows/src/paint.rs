@@ -20,9 +20,9 @@ const BOTTOM: f64 = 14.0;
 const SIDE: f64 = 24.0;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// What the glass itself is tinted with.
-const DEEP: [f64; 3] = [0.055, 0.075, 0.11];
+const DEEP: [f64; 3] = [0.028, 0.041, 0.065];
 /// A bright desktop must never wash out the white typography.
-const GLASS_TINT: f64 = 0.80;
+const GLASS_TINT: f64 = 0.90;
 fn glass_base(behind: [f64; 3]) -> [f64; 3] { mix(behind, DEEP, GLASS_TINT) }
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
@@ -381,7 +381,7 @@ fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), r
             lay([0.0; 3], 0.16 * below * (1.0 - away).powi(2) * (1.0 - cover));
         }
         if cover > 0.0 {
-            lay(if backdrop.is_some() { glass_base(behind) } else { DEEP }, if backdrop.is_some() { cover } else { 0.90 * cover });
+            lay(if backdrop.is_some() { glass_base(behind) } else { DEEP }, if backdrop.is_some() { cover } else { 0.96 * cover });
             // Light from the upper left, answered at the lower right.
             let facing = nx * -0.55 + ny * -0.84;
             let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
@@ -906,9 +906,9 @@ impl Scene<'_> {
                     piece.stroke(at(left + 1.5, y - 3.5), at(left + 1.5, y + 3.5), 3.0 * scale, tint(provider, i + 1 < lines.len(), 0.0), 0.88 * alpha);
                     let (left, y) = (MARGIN + left + KEY, MARGIN + y);
                     let right = left + title_width + GAP + value_width;
-                    pen.text(title, Font::Text, SMALL, left, y, 0.0, 0.88 * alpha, f64::MAX);
+                    pen.text(title, Font::Text, SMALL, left, y, 0.0, 0.96 * alpha, f64::MAX);
                     pen.text(value, Font::Strong, SMALL, right, y, 1.0, *alpha, f64::MAX);
-                    pen.text(caption, Font::Text, SMALL, right + GAP, y, 0.0, 0.82 * alpha, f64::MAX);
+                    pen.text(caption, Font::Text, SMALL, right + GAP, y, 0.0, 0.94 * alpha, f64::MAX);
                 }
                 if *focus {
                     let (y, x) = (top + ROW * lines.len() as f64 + 3.0, left + (KEY + title_width + GAP + value_width) / 2.0);
@@ -1279,8 +1279,9 @@ mod tests {
         };
         for bg in [[0.0; 3], [1.0; 3], [0.7, 0.8, 1.0]] {
             let base = glass_base(bg);
-            let caption = mix(base, WHITE, 0.82);
-            assert!((luminance(caption) + 0.05) / (luminance(base) + 0.05) >= 4.5);
+            let caption = mix(base, WHITE, 0.94);
+            assert!(base.into_iter().all(|c| c < 0.17));
+            assert!((luminance(caption) + 0.05) / (luminance(base) + 0.05) >= 8.0);
         }
     }
 

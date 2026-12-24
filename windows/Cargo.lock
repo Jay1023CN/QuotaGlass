@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "quotaglass"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "ruzstd",
  "serde",
