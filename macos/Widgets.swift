@@ -61,15 +61,23 @@ final class Carry {
         var place = card.offsetBy(dx: mouse.x - grip.x, dy: mouse.y - grip.y)
         let near = widgets.filter { $0.insetBy(dx: -gap * 2, dy: -gap * 2).intersects(place) }
         func nearest(_ offsets: [Double]) -> Double { offsets.min { abs($0) < abs($1) }.map { abs($0) <= Self.reach ? $0 : 0 } ?? 0 }
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) }?.visibleFrame.insetBy(dx: gap, dy: gap)
-        let sides = screen.map { [$0.minX - place.minX, $0.maxX - place.maxX] } ?? []
-        let ends = screen.map { [$0.minY - place.minY, $0.maxY - place.maxY] } ?? []
-        place.origin.x += nearest(sides + near.flatMap {
-            [$0.minX - place.minX, $0.maxX - place.maxX, $0.maxX + gap - place.minX, $0.minX - gap - place.maxX]
-        })
-        place.origin.y += nearest(ends + near.flatMap {
-            [$0.maxY - place.maxY, $0.minY - place.minY, $0.minY - gap - place.maxY, $0.maxY + gap - place.minY]
-        })
+        var across: [Double] = [], along: [Double] = []
+        for widget in near {
+            across.append(widget.minX - place.minX)
+            across.append(widget.maxX - place.maxX)
+            across.append(widget.maxX + gap - place.minX)
+            across.append(widget.minX - gap - place.maxX)
+            along.append(widget.maxY - place.maxY)
+            along.append(widget.minY - place.minY)
+            along.append(widget.minY - gap - place.maxY)
+            along.append(widget.maxY + gap - place.minY)
+        }
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })?.visibleFrame.insetBy(dx: gap, dy: gap) {
+            across += [screen.minX - place.minX, screen.maxX - place.maxX]
+            along += [screen.minY - place.minY, screen.maxY - place.maxY]
+        }
+        place.origin.x += nearest(across)
+        place.origin.y += nearest(along)
         (window as? GlassPanel)?.place(at: NSPoint(x: place.minX, y: place.maxY))
     }
 
