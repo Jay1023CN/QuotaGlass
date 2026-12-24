@@ -323,10 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for panel in [self?.popup, self?.desktop] { panel?.view.rearrange() }
         }
         model.onChange = { [weak self] in self?.modelChanged() }
-        // A demo starts from whatever its last run left behind; a fixed state shows its capsule every time.
-        lastEvent = model.still ? 0 : model.demo
-            ? model.snapshot?.events?.map(\.at).max() ?? 0
-            : defaults.double(forKey: "lastEvent")
+        lastEvent = model.demo ? 0 : defaults.double(forKey: "lastEvent")
         modelChanged()
         if model.onDesktop { showDesktop() }
         model.start()

@@ -23,11 +23,14 @@ function Memory($process, $name) {
     if ($process.HasExited) { throw 'QuotaGlass ended early' }
 }
 
-# A stand-in Codex, installed the way npm does it, and one reply from Claude Code.
-$codex = Join-Path $env:TEMP 'codex.cmd'
-Set-Content $codex ('@node "{0}" %*' -f (Join-Path $PSScriptRoot 'fake-codex.mjs'))
-$env:QUOTAGLASS_CODEX = $codex
-$soon = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+# A local Codex quota event and one reply from Claude Code.
+$env:CODEX_HOME = Join-Path $env:QUOTAGLASS_DATA_DIR 'codex'
+$stamp = [DateTimeOffset]::UtcNow
+$soon = $stamp.ToUnixTimeSeconds()
+$day = Join-Path $env:CODEX_HOME ('sessions/' + $stamp.ToString('yyyy/MM/dd'))
+New-Item -ItemType Directory -Force $day | Out-Null
+$entry = @{ type='event_msg'; timestamp=$stamp.ToString('o'); payload=@{type='token_count'; rate_limits=@{limit_id='codex'; primary=@{used_percent=40; window_minutes=10080; resets_at=($soon+216000)}}}}
+$entry | ConvertTo-Json -Depth 5 -Compress | Set-Content -Encoding Ascii (Join-Path $day 'local.jsonl')
 $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($soon + 11000) + '},"seven_day":{"used_percentage":51,"resets_at":' + ($soon + 200000) + '}}}'
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
@@ -50,8 +53,6 @@ Start-Sleep 2; Picture 'keyboard'
 Start-Sleep 20; Memory $live 'tray only, later'
 Get-ChildItem $env:QUOTAGLASS_DATA_DIR | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length } | Tee-Object (Join-Path $Out 'files.txt')
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Encoding utf8 | Set-Content (Join-Path $Out 'state.json') -Encoding utf8
-$left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*fake-codex*')
-if ($left.Count) { throw 'A refresh left its tools running' }
 Stop $live
 
 # A pinned panel's glass starts at 300, 60. Everything here is in points from its corner.

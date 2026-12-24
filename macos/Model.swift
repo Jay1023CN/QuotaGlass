@@ -59,7 +59,7 @@ final class Model {
             }
         }
         if let name = value("--arrange"), let arrangement = Arrangement(rawValue: name) { look.choose(arrangement) }
-        load()
+        if !demo || still { load() }
     }
 
     func readings(now: Double) -> [Reading] {
@@ -84,7 +84,12 @@ final class Model {
 
     /// A reset that has not had its cheer yet. It waits until a panel is there to show it.
     func uncheered(_ provider: String) -> QuotaEvent? {
-        snapshot?.events?.last { $0.provider == provider && $0.isReset && $0.at > cheered[provider] ?? 0 }
+        guard let event = snapshot?.events?.last(where: { $0.provider == provider && $0.to != nil }),
+              event.isReset, event.at > (cheered[provider] ?? 0),
+              snapshot?.providers.first(where: { $0.id == provider })?.windows.contains(where: {
+                  $0.durationMinutes == event.durationMinutes && $0.remaining >= 95 && $0.resetAt > Date().timeIntervalSince1970 * 1000
+              }) == true else { return nil }
+        return event
     }
 
     func didCheer(_ event: QuotaEvent) {
@@ -122,11 +127,6 @@ final class Model {
         process.arguments = [resources.appendingPathComponent("src/refresh.mjs").path] + (demo ? ["--demo"] : [])
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin:\(home)/.gemini/bin:"
-            + (environment["PATH"] ?? "/usr/bin:/bin")
-        process.environment = environment
         process.terminationHandler = { [weak self] process in
             DispatchQueue.main.async { self?.finish(succeeded: process.terminationStatus == 0) }
         }

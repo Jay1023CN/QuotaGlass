@@ -11,6 +11,7 @@ struct Quota: Decodable, Identifiable {
     let label: String
     let remaining: Double
     let resetAt: Double
+    let observedAt: Double?
     let durationMinutes: Int?
     let group: String?
     let plan: Plan?
@@ -85,16 +86,16 @@ struct QuotaEvent: Decodable, Identifiable {
         }
     }
 
-    /// The allowance came back, which is worth a cheer. A five-hour window on schedule never gets an event.
+    /// Routine refills only sweep the dial.
     var isReset: Bool {
-        ["natural", "early", "announced", "card", "card-likely"].contains(kind) && (to ?? 0) >= 95
+        durationMinutes == 10080 && ["announced", "card"].contains(kind) && (to ?? 0) >= 95
     }
 
     /// One line for the menu bar: what happened, then why.
     func notice(now: Double) -> String {
         let name = provider == "antigravity" ? "Anti" : self.name
         switch kind {
-        case "natural": return "\(name) 回满了，到点重置"
+        case "natural": return "\(name) 到点重置了"
         case "announced": return provider == "codex" ? "Codex 回满了，Tibo 重置" : "\(name) 回满了，官方重置"
         case "card": return "\(name) 回满了，用了重置券"
         case "card-likely": return "\(name) 回满了，应该是用了重置券"
@@ -317,7 +318,8 @@ struct Reading: Identifiable {
         }
         if let bank = provider.bankPlan {
             let expiry = bank.expiresAt.map { $0 > now ? countdown($0, now: now) + "到期" : "已到期" } ?? "到期时间未知"
-            lines.append(.note("重置券 \(bank.count) 张", expiry))
+            let label = bank.advice == "cached" ? "上次记录的重置券" : "重置券"
+            lines.append(.note("\(label) \(bank.count) 张", expiry))
             if bank.advice == "wait-for-natural-reset" {
                 lines.append(.note("重置券先留着", "等到点重置"))
             } else if let planned = bank.plannedAt {
@@ -336,15 +338,17 @@ struct Reading: Identifiable {
     }
 
     private static let connectHint = [
-        "codex": "登录 Codex 后会自动显示",
-        "claude": "接上 Claude Code 状态栏后显示",
-        "antigravity": "安装并登录 agy 后会自动显示",
+        "codex": "等待 Codex 本地会话记录",
+        "claude": "等待 Claude 本地缓存或状态栏",
+        "antigravity": "等待 Antigravity 本地额度快照",
     ]
 }
 
-func updatedText(_ snapshot: Snapshot?, now: Double) -> String {
+func updatedText(_ snapshot: Snapshot?, provider: String, now: Double) -> String {
     guard let snapshot else { return "正在读取额度" }
-    let minutes = Int((now - snapshot.updatedAt) / 60000)
+    guard let observed = snapshot.providers.first(where: { $0.id == provider })?.windows
+        .filter({ $0.resetAt > now }).compactMap(\.observedAt).min() else { return "暂无读数" }
+    let minutes = Int((now - observed) / 60000)
     if minutes < 1 { return "刚刚更新" }
     return minutes < 60 ? "\(minutes) 分钟前更新" : "\(minutes / 60) 小时前更新"
 }

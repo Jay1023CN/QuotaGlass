@@ -706,7 +706,7 @@ final class PanelView: NSView {
         NSBezierPath(roundedRect: NSRect(x: left, y: row.midY - 5, width: 2, height: 10), xRadius: 1, yRadius: 1).fill()
         text(reading.name, in: NSRect(x: left + 8, y: row.minY, width: width - 8, height: row.height), size: 14, weight: .semibold)
         text(
-            model.refreshing ? "正在更新" : updatedText(model.snapshot, now: now),
+            model.refreshing ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now),
             in: NSRect(x: left, y: row.minY, width: width - 28, height: row.height), size: 11, side: .right, opacity: 0.76
         )
         NSColor.white.setFill()

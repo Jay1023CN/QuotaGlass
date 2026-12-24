@@ -623,8 +623,8 @@ impl App {
         let (Some(panel), Some(state)) = (self.popup.as_mut().or(self.pinned.as_mut()), &self.state) else { return };
         for e in reasons_to_cheer(&state.events, |provider| self.settings.cheered.get(provider).copied().unwrap_or(0.0)) {
             // Some of it may be used again by now.
-            let is_full = |r: &Reading| r.id == e.provider && r.dial.hands.iter().any(|h| h.remaining.is_some_and(|left| left >= 95.0));
-            if self.readings.iter().any(is_full) {
+            if state.providers.iter().any(|p| p.id == e.provider && p.windows.iter().any(|w|
+                w.duration_minutes == e.duration_minutes && w.remaining >= 95.0 && w.reset_at > when::now())) {
                 panel.cheer(&e.provider, e.at);
             }
         }

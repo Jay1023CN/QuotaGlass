@@ -4,9 +4,9 @@ const DAY = 24 * HOUR;
 
 /** Small status pages that follow the official accounts. Only posts from the official hosts below count. */
 const SOURCES = {
-  codex: { url: 'https://codex-resets.com/api/v1/status', post: /^https:\/\/x\.com\/thsottiaux\/status\/\d+$/ },
-  claude: { url: 'https://claude-reset.com/api/v1/status', post: /^https:\/\/(x\.com|([a-z]+\.)?(claude|anthropic)\.com)\// },
-  antigravity: { url: 'https://antigravity-resets.com/api/v1/status', post: /^https:\/\/x\.com\/(_mohansolo|antigravity)\/status\/\d+$/i },
+  codex: { post: /^https:\/\/x\.com\/thsottiaux\/status\/\d+$/ },
+  claude: { post: /^https:\/\/(x\.com|([a-z]+\.)?(claude|anthropic)\.com)\// },
+  antigravity: { post: /^https:\/\/x\.com\/(_mohansolo|antigravity)\/status\/\d+$/i },
 };
 
 /** Both API shapes in one: what was posted last, a public credit still usable, and a reset announced for later. */
@@ -40,24 +40,13 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   return { latest, card, scheduled };
 }
 
-/** `scheduled` is left undefined for a source that could not be read, unless its last promise still stands. */
-export async function readAnnouncements(previous, now = Date.now()) {
-  if (process.env.QUOTAGLASS_DISABLE_RESET_FEED === '1') return {};
-  const read = async ([id, { url }]) => {
-    const old = previous?.[id];
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'error' });
-      if (!response.ok) throw Error();
-      return [id, parseAnnouncement(id, await response.json(), old, now)];
-    } catch {
-      return [id, {
-        latest: old?.latest ?? null,
-        card: old?.card?.expiresAt > now ? old.card : null,
-        scheduled: old?.scheduled?.at > now ? old.scheduled : undefined,
-      }];
-    }
-  };
-  return Object.fromEntries(await Promise.all(Object.entries(SOURCES).map(read)));
+// Retain only previously saved notices while they are applicable.
+export function readAnnouncements(previous, now = Date.now()) {
+  return Object.fromEntries(Object.entries(previous ?? {}).map(([id, old]) => [id, {
+    latest: null,
+    card: old?.card?.expiresAt > now ? old.card : null,
+    scheduled: old?.scheduled?.at > now ? old.scheduled : undefined,
+  }]));
 }
 
 const longest = windows => windows.reduce((a, b) => ((b.durationMinutes ?? 0) > (a?.durationMinutes ?? -1) ? b : a), null);
@@ -80,24 +69,26 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     const live = p.status === 'live';
     const count = live && p.banked ? p.banked.availableCount : null;
 
+    // Treat rounded deadlines and a refresh straddling the boundary as routine.
+    const onTime = before => before.resetAt <= now + 60000;
     const risen = live && old
       ? p.windows.filter(w => {
           const before = old.windows[w.id];
           if (!before || w.remaining - before.remaining < 5) return false;
           // A short window coming back on time is routine.
-          return before.resetAt > now || (w.durationMinutes ?? 0) > 1440;
+          return !onTime(before) || (w.durationMinutes ?? 0) > 1440;
         })
       : [];
     const w = longest(risen);
 
     if (w) {
       const before = old.windows[w.id];
-      const announced = latest?.type === 'regular' && latest.at > now - 3 * DAY && old.explainedBy !== latest.id;
+      const announced = latest?.type === 'regular' && latest.id !== old.seen && latest.at > now - 15 * 60000
+        && latest.at <= w.observedAt && old.explainedBy !== latest.id && w.durationMinutes === 10080 && w.resetAt > before.resetAt;
       let kind = 'early';
-      if (before.resetAt <= now) kind = 'natural';
+      if (onTime(before)) kind = 'natural';
       else if (count !== null && old.cards > count) kind = 'card';
       else if (announced) { kind = 'announced'; current.explainedBy = latest.id; }
-      else if (card && old.usedCard !== card.id) { kind = 'card-likely'; current.usedCard = card.id; }
       add(kind, {
         durationMinutes: w.durationMinutes, from: before.remaining, to: w.remaining,
         budgetFrom: before.budget, budgetTo: budgetOf(w),

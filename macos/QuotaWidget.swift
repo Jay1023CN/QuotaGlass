@@ -158,7 +158,7 @@ private struct QuotaWidgetView: View {
                     Text(reading.name).fontWeight(.semibold).lineLimit(1)
                     Spacer(minLength: 0)
                     if size != .small {
-                        Text(updatedText(entry.snapshot, now: now)).font(.system(size: 9)).foregroundStyle(.white.opacity(0.8))
+                        Text(updatedText(entry.snapshot, provider: reading.id, now: now)).font(.system(size: 9)).foregroundStyle(.white.opacity(0.8))
                     }
                     Link(destination: URL(string: "quotaglass://refresh")!) {
                         Image(systemName: "arrow.clockwise").frame(width: 20, height: 16)

@@ -1,15 +1,22 @@
-import {spawn,execFile} from 'node:child_process';import {promisify} from 'node:util';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import readline from 'node:readline';import {windowOf,epochMs} from './core.mjs';
-const exec=promisify(execFile);const home=os.homedir();
+import {createHash} from 'node:crypto';import zlib from 'node:zlib';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';
+const home=os.homedir();
 export function dataDir(){return process.env.QUOTAGLASS_DATA_DIR|| (process.platform==='win32'?path.join(process.env.LOCALAPPDATA||home,'QuotaGlass'):process.platform==='darwin'?path.join(home,'Library','Application Support','QuotaGlass'):path.join(home,'.local','share','quotaglass'));}
 export function atomicJSON(p,o){fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});const tmp=`${p}.${process.pid}.${Date.now()}.tmp`;fs.writeFileSync(tmp,JSON.stringify(o),{mode:0o600});fs.renameSync(tmp,p);}
 export function readJSON(p,fallback=null){try{return JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''))}catch{return fallback;}}
-async function which(name,env,alternates=[]){const found=[process.env[env],...alternates].filter(Boolean).find(p=>fs.existsSync(p));if(found)return found;try{return (await exec(process.platform==='win32'?'where.exe':'which',[name],{timeout:2000,windowsHide:true})).stdout.trim().split(/\r?\n/)[0]||null}catch{return null;}}
-export async function codexExecutable(){const alternates=['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',path.join(home,'.local','bin','codex')];if(process.platform==='win32'){try{const {stdout}=await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$p=Get-Process ChatGPT -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path; if($p){Join-Path (Split-Path $p) 'resources\\codex.exe'}"],{timeout:3000,windowsHide:true});if(stdout.trim())alternates.push(stdout.trim());}catch{}}return which('codex','QUOTAGLASS_CODEX',alternates);}
-export function codexRPC(exe){return new Promise((resolve,reject)=>{const p=spawn(exe,['app-server','--listen','stdio://'],{stdio:['pipe','pipe','ignore'],windowsHide:true});let done=false;const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);try{p.stdin.end();p.kill()}catch{};err?reject(err):resolve(value);};const send=o=>p.stdin.write(JSON.stringify(o)+'\n');p.on('error',()=>finish(Error('Codex CLI unavailable')));p.on('exit',()=>finish(Error('Codex app-server closed')));p.stdin.on('error',()=>finish(Error('Codex app-server pipe closed')));const timer=setTimeout(()=>finish(Error('Codex timed out')),12000);const rl=readline.createInterface({input:p.stdout});rl.on('line',l=>{let m;try{m=JSON.parse(l)}catch{return}if(m.id===1){if(m.error)return finish(Error('Codex initialization unavailable'));send({method:'initialized',params:{}});send({jsonrpc:'2.0',id:2,method:'account/rateLimits/read',params:{}})}if(m.id===2){if(m.error)return finish(Error('Codex subscription quota unavailable'));finish(null,m.result)}});send({jsonrpc:'2.0',id:1,method:'initialize',params:{clientInfo:{name:'quotaglass',title:'QuotaGlass',version:'0.1.0'},capabilities:{experimentalApi:true}}});});}
 export function parseCodex(raw,at=Date.now()){const r=raw?.rateLimitsByLimitId?.codex??raw?.rateLimits;return ['primary','secondary'].map(k=>{const w=r?.[k];if(!w)return null;const n=w.windowDurationMins;return windowOf({id:`codex:${n??k}`,label:n===300?'5h':n===10080?'7d':n?`${n}m`:k,used:w.usedPercent,reset:w.resetsAt,duration:n,at});}).filter(Boolean);}
 export function parseBanked(raw){const c=raw?.rateLimitResetCredits;if(!c||!Number.isInteger(c.availableCount)||c.availableCount<0)return null;return{availableCount:c.availableCount,details:Array.isArray(c.credits)?c.credits.filter(x=>x.status==='available'&&x.resetType==='codexRateLimits').map(x=>({expiresAt:epochMs(x.expiresAt)})):null};}
 export function parseClaude(obj,at=Date.now()){return Object.entries({five_hour:[300,'5h'],seven_day:[10080,'7d']}).map(([k,[n,label]])=>{const w=obj?.rate_limits?.[k];if(!w)return null;return windowOf({id:`claude:${k}`,label,used:w.used_percentage,reset:w.resets_at,duration:n,at});}).filter(Boolean);}
 export function parseAntigravity(obj,at=Date.now()){
+ if(obj?.quota){
+  const groups={gemini:'Gemini Models','3p':'Claude and GPT Models',argon:'Argon'};
+  const quotas=[];
+  for(const [key,w] of Object.entries(obj.quota)){
+   const [pool,window]=key.split('-');
+   if(!Object.hasOwn(groups,pool)||!['5h','weekly'].includes(window)||!(w?.reset_in_seconds>0)||!Number.isFinite(w.reset_in_seconds))continue;
+   quotas.push({group:groups[pool],window,remainingFraction:w.remaining_fraction,resetAt:at+w.reset_in_seconds*1000});
+  }
+  obj={quotas};
+ }
  // Google CLI JSON may wrap /usage in `result`; parse only provider quota records, never token/cost counters.
  let raw=obj?.command?.name==='usage'?obj.command.data:(obj?.result??obj);if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return []}}
  const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>(g.buckets??[]).map(b=>({...b,group:g.name}))):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
@@ -20,18 +27,83 @@ export function parseUsageStatus(raw,now=Date.now()){
  for(const [key,id] of Object.entries(map)){const a=raw.agents?.[key];if(!a?.available)continue;const at=epochMs(a.updated_at);if(!at||at>now+60000)continue;const windows=[];
   const groups=id==='antigravity'&&Array.isArray(a.groups)?a.groups.map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
   for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){const w=g[k];const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;const q=windowOf({id:wid,label,used:w?.used_percent,reset:w?.resets_at,duration:minutes,at});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});}
-  if(windows.length)out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:now-at>15*60000?'stale':'live',windows,source:'usage-cli local snapshot'};
+  if(windows.length)out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:now-at>15*60000?'stale':'live',windows,source:'local snapshot'};
  }return out;
 }
-async function readUsageCLI(){try{const exe=await which('usage','QUOTAGLASS_USAGE',[path.join(home,'.local','bin','usage'),path.join(home,'.local','bin','usage.exe'),path.join(dataDir(),'usage-cli-venv','Scripts','usage.exe')]);if(!exe)return {};const {stdout}=await exec(exe,['status','--json'],{timeout:8000,windowsHide:true,maxBuffer:1024*1024});return parseUsageStatus(JSON.parse(stdout));}catch{return {};}}
-export async function readProviders(){const now=Date.now();const codex=async()=>{try{const exe=await codexExecutable();if(!exe)throw Error('Codex CLI not found');const raw=await codexRPC(exe);const windows=parseCodex(raw);if(!windows.length)throw Error('No subscription window reported');return{id:'codex',name:'Codex',status:'live',windows,banked:parseBanked(raw)};}catch(e){return{id:'codex',name:'Codex',status:'unavailable',windows:[],message:e.message}}};const claude=async()=>{const data=readJSON(path.join(dataDir(),'claude-status.json'));const windows=(data?.windows??[]).filter(x=>x.resetAt>now);const age=now-(data?.observedAt??0);return{id:'claude',name:'Claude Code',status:windows.length?(age>15*60000?'stale':'live'):'unavailable',windows,message:windows.length?'':'Connect the Claude Code status line'};};const anti=async()=>{try{const exe=await which('agy','QUOTAGLASS_AGY',[path.join(dataDir(),'bin',process.platform==='win32'?'agy.exe':'agy'),path.join(home,'.local','bin','agy'),path.join(home,'.local','bin','agy.exe'),path.join(home,'.gemini','bin',process.platform==='win32'?'agy.exe':'agy'),'/opt/homebrew/bin/agy','/usr/local/bin/agy']);if(!exe)throw Error('Antigravity CLI not found');const {stdout}=await exec(exe,['usage','--json'],{timeout:12000,windowsHide:true,maxBuffer:1024*1024,env:{...process.env,AGY_CLI_DISABLE_AUTO_UPDATE:'true'}});const windows=parseAntigravity(JSON.parse(stdout));if(!windows.length)throw Error('No supported quota rows reported');return{id:'antigravity',name:'Antigravity',status:'live',windows};}catch(e){return{id:'antigravity',name:'Antigravity',status:'unavailable',windows:[],message:e.message?.slice(0,120)}}};const primary=await Promise.all([codex(),claude(),anti()]);const fallback=primary.some(p=>p.status!=='live')?await readUsageCLI():{};return primary.map(p=>{const f=fallback[p.id];return f&&(p.status==='unavailable'||(p.status==='stale'&&f.status==='live'))?f:p;});}
+// Chromium Simple Cache filenames are the low 64 bits of the cache key hash.
+// Look up only the active organization's quota entries, without scanning the cache.
+function claudeDesktop(){
+ const dir=path.join(home,'Library','Application Support','Claude');
+ const org=readJSON(path.join(dir,'plan-usage-history.json'))?.samples?.at?.(-1)?.org;
+ if(typeof org!=='string'||!/^[a-f0-9-]{36}$/i.test(org))return [];
+ const readings=[];
+ for(const query of ['?via=plan&pace=1','?cedar_ember=1&skip_spend=1','?starry_waterfall=code_usage_band&skip_spend=1','']){
+  const key=Buffer.from('1/0/https://claude.ai/api/organizations/'+org+'/usage'+query);
+  const name=createHash('sha1').update(key).digest().subarray(0,8).reverse().toString('hex')+'_0';
+  const file=path.join(dir,'Cache','Cache_Data',name);
+  try{
+   const stat=fs.statSync(file);
+   if(stat.size>1024*1024)continue;
+   const bytes=fs.readFileSync(file),start=24+key.length;
+   if(bytes.readUInt32LE(12)!==key.length||!bytes.subarray(24,start).equals(key))continue;
+   const body=bytes.subarray(start);
+   const data=body.readUInt32LE(0)===0xfd2fb528?zlib.zstdDecompressSync(body,{maxOutputLength:1024*1024}):body;
+   const raw=JSON.parse(data.toString('utf8',0,data.lastIndexOf(125)+1));
+   readings.push(['five_hour','seven_day'].flatMap(k=>parseClaude({rate_limits:{
+    [k]:{used_percentage:raw[k]?.utilization,resets_at:raw[k]?.resets_at}
+   }},stat.mtimeMs)));
+  }catch{}
+ }
+ return readings;
+}
 
+function agyCache(cache){
+ const at=epochMs(cache?.fetched_at);
+ if(!at||!Array.isArray(cache.groups))return [];
+ return cache.groups.flatMap(g=>{
+  if(!g?.name||cache.carried_groups?.includes?.(g.name))return [];
+  return [['five_hour','session',300,'5h'],['weekly','weekly',10080,'7d']].flatMap(([k,period,n,label])=>{
+   const w=g[k];
+   if(typeof w?.remaining_percent!=='number'||g.unknown_periods?.includes?.(period))return [];
+   const t=k==='weekly'?epochMs(g.weekly_fetched_at)??at:at;
+   const q=windowOf({id:'antigravity:'+g.name+':'+label,label,used:100-w.remaining_percent,
+    reset:w.resets_at??(k==='weekly'?g.weekly_resets_at:null),duration:n,at:t});
+   return q?[{...q,group:g.name}]:[];
+  });
+ });
+}
+
+export function readProviders(now=Date.now(),recent=recentCodexHistory(now)){
+ const usage=path.join(home,'.usage');
+ const snapshot=parseUsageStatus(readJSON(path.join(usage,'quota_snapshot.json')),now);
+ const saved=readJSON(path.join(dataDir(),'claude-status.json'));
+ const hook=readJSON(path.join(process.env.CLAUDE_CONFIG_DIR||path.join(home,'.claude'),'usage-status.json'));
+ const anti=readJSON(path.join(dataDir(),'antigravity-status.json'));
+ const codex=readJSON(path.join(dataDir(),'codex-status.json'));
+ const latest=recent.reduce((t,w)=>Math.max(t,w.observedAt),0);
+ function select(id,name,...sources){
+  let windows=[],time=0;
+  for(const rows of [...sources,snapshot[id]?.windows]){
+   if(!Array.isArray(rows))continue;
+   const valid=rows.filter(w=>w?.resetAt>now&&w.observedAt>0&&w.observedAt<=now+60000);
+   const updated=Math.max(0,...valid.map(w=>w.observedAt));
+   if(updated>time){windows=valid;time=updated;}
+  }
+  const status=!time?'unavailable':windows.some(w=>now-w.observedAt>15*60000)?'stale':'live';
+  return {id,name,status,windows};
+ }
+ const account=select('codex','Codex',[...new Map(recent.filter(w=>w.observedAt===latest).map(w=>[w.id,w])).values()],parseCodex(codex,epochMs(codex?.observedAt)));
+ if(account.status==='live'&&account.windows[0].observedAt===epochMs(codex?.observedAt))account.banked=parseBanked(codex);
+ return [account,
+  select('claude','Claude Code',saved?.windows,parseClaude(hook,epochMs(hook?._received_at_ts)),...claudeDesktop()),
+  select('antigravity','Antigravity',anti?.windows,agyCache(readJSON(path.join(usage,'agy_quota_cache.json'))))];
+}
 // Bounded, local-only recent Codex telemetry; never persists conversation text.
-export function recentCodexHistory(now=Date.now(),root=path.join(home,'.codex','sessions')){
- const cutoff=now-6*3600000,files=[];
+export function recentCodexHistory(now=Date.now(),root=path.join(process.env.CODEX_HOME||path.join(home,'.codex'),'sessions')){
+ const cutoff=now-7*24*3600000,files=[];
  function walk(d){let entries;try{entries=fs.readdirSync(d,{withFileTypes:true})}catch{return};for(const e of entries){const p=path.join(d,e.name);if(e.isSymbolicLink())continue;if(e.isDirectory())walk(p);else if(e.isFile()&&e.name.endsWith('.jsonl'))try{const st=fs.statSync(p);if(st.mtimeMs>=cutoff)files.push({p,st})}catch{}}}
  // Date-sharded telemetry: look only in recent UTC and local calendar folders, never the entire session archive.
- const dirs=new Set();for(const t of [cutoff,now]){const d=new Date(t);for(const utc of [true,false]){const y=utc?d.getUTCFullYear():d.getFullYear(),m=(utc?d.getUTCMonth():d.getMonth())+1,day=utc?d.getUTCDate():d.getDate();dirs.add(path.join(root,String(y),String(m).padStart(2,'0'),String(day).padStart(2,'0')));}}for(const d of dirs)walk(d);
+ const dirs=new Set();for(let t=now;t>=cutoff;t-=86400000){const d=new Date(t);for(const utc of [true,false]){const y=utc?d.getUTCFullYear():d.getFullYear(),m=(utc?d.getUTCMonth():d.getMonth())+1,day=utc?d.getUTCDate():d.getDate();dirs.add(path.join(root,String(y),String(m).padStart(2,'0'),String(day).padStart(2,'0')));}}for(const d of dirs)walk(d);
  const out=[];for(const {p,st} of files.sort((a,b)=>b.st.mtimeMs-a.st.mtimeMs).slice(0,12)){const len=Math.min(st.size,512*1024);if(!len)continue;let fd;try{const b=Buffer.alloc(len);fd=fs.openSync(p,'r');fs.readSync(fd,b,0,len,st.size-len);for(const l of b.toString('utf8').split('\n').slice(st.size>len?1:0)){if(!l.includes('"token_count"')||!l.includes('"rate_limits"'))continue;let e;try{e=JSON.parse(l)}catch{continue}if(e.type!=='event_msg'||e.payload?.type!=='token_count')continue;const t=Date.parse(e.timestamp),r=e.payload?.rate_limits;if(!Number.isFinite(t)||t<cutoff||t>now||r?.limit_id!=='codex')continue;for(const w of [r.primary,r.secondary]){const n=w?.window_minutes;if(!n)continue;const q=windowOf({id:`codex:${n}`,label:n===10080?'7d':n===300?'5h':`${n}m`,used:w.used_percent,reset:w.resets_at,duration:n,at:t});if(q)out.push(q);}}}catch{}finally{if(fd!==undefined)fs.closeSync(fd);}}
  return out;
 }

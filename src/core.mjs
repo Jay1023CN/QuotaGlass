@@ -27,11 +27,15 @@ export function providerPlan(windows,history,now){return windows.map(w=>({...w,p
 // credit redemption reminders can become an input to a spending forecast.
 export function enrichProviders(providers,previous,history,now){return providers.map(p=>{
  let what=p;
- if(p.status==='unavailable'){
-  const old=previous?.providers?.find(x=>x.id===p.id);
-  if(old?.windows?.some(w=>w.resetAt>now))what={...p,status:'stale',windows:old.windows.filter(w=>w.resetAt>now).map(({plan,...w})=>w)};
+ const old=previous?.providers?.find(x=>x.id===p.id);
+ const newest=rows=>rows?.reduce((t,w)=>w.resetAt>now?Math.max(t,w.observedAt):t,0)??0;
+ if(p.status==='unavailable'||newest(old?.windows)>newest(p.windows)){
+  if(old?.windows?.some(w=>w.resetAt>now))what={...p,banked:null,status:'stale',windows:old.windows.filter(w=>w.resetAt>now).map(({plan,...w})=>w)};
  }
- const bank=p.id==='codex'&&p.status==='live'?bankedPlan(p.windows.find(w=>w.durationMinutes===10080),p.banked,history,now):null;
+ let bank=p.id==='codex'&&what.status==='live'?bankedPlan(what.windows.find(w=>w.durationMinutes===10080),what.banked,history,now):null;
+ if(!what.banked&&old?.bankPlan?.expiresAt>now&&what.windows.some(w=>w.durationMinutes===10080&&old.windows.some(x=>x.id===w.id&&x.resetAt===w.resetAt))){
+  bank={...old.bankPlan,advice:'cached',plannedAt:null};
+ }
  return {...what,windows:providerPlan(what.windows,history,now),bankPlan:bank};
 });}
 export function normalizedResetSignal(body,now=Date.now()){

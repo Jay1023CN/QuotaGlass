@@ -2,19 +2,25 @@
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    use quotaglass::{app, refresh, sources, system, updater, when};
+    use quotaglass::{app, refresh, sources, updater, when};
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| arguments.iter().skip_while(|a| *a != name).nth(1).cloned();
     match arguments.first().map(String::as_str) {
-        Some("--claude-status") => {
+        Some("--connect-antigravity") => {
+            let settings = sources::home().join(".gemini/antigravity-cli/settings.json");
+            let Ok(program) = std::env::current_exe() else { return 1.into() };
+            if !matches!(sources::connect_status(&settings, &program, true), sources::Connected::Done | sources::Connected::Already) {
+                return 1.into();
+            }
+        }
+        Some("--claude-status" | "--antigravity-status") => {
             use std::io::Write;
-            let _ = writeln!(std::io::stdout(), "{}", sources::claude_status_line());
+            let _ = writeln!(std::io::stdout(), "{}", sources::status_line(arguments[0] == "--antigravity-status"));
         }
         // Legacy updater allowed a caller-supplied replacement target. Do not execute it.
         Some("--apply-update") => return 1.into(),
         Some("--refresh") => {
-            system::end_children_with_me();
-            if refresh::run(system::fetch).is_err() {
+            if refresh::run().is_err() {
                 return 1.into();
             }
         }
