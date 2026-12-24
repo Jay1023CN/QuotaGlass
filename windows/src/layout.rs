@@ -18,31 +18,30 @@ pub enum Layout {
 
 pub const LAYOUTS: [(Layout, &str); 3] = [(Layout::Ring, "三家等宽"), (Layout::Gauge, "半圆仪表"), (Layout::Hero, "一大两小")];
 
+/// As wide as a medium widget on the Mac. Everything grows with the size you choose for the card.
+pub const WIDTH: f64 = 344.0;
+
 impl Layout {
     /// The part of the glass that holds the dials.
     pub fn height(self) -> f64 {
         match self {
-            Layout::Ring => 236.0,
-            Layout::Gauge => 192.0,
-            Layout::Hero => 266.0,
+            Layout::Ring => 162.0,
+            Layout::Gauge => 136.0,
+            Layout::Hero => 206.0,
         }
     }
 
+    /// One provider alone is a small widget.
     pub fn width(self, count: usize) -> f64 {
-        match count {
-            _ if self == Layout::Hero => 580.0,
-            0 | 1 => 300.0,
-            2 => 420.0,
-            _ => 580.0,
-        }
+        if count > 1 { WIDTH } else { 162.0 }
     }
 }
 
 /// How high a row of small text is.
-pub const ROW: f64 = 19.0;
+pub const ROW: f64 = 17.5;
 
 /// Where one dial and everything on it goes, in points from the glass' upper left corner.
-/// Sizes and offsets inside the dial are for a dial with a radius of 52 and grow with `scale`.
+/// Offsets and sizes inside the dial are for a dial with a radius of 52 and grow with `scale`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
     pub x: f64,
@@ -92,19 +91,24 @@ pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, in
     };
     let mut p = match layout {
         Layout::Hero if i > 0 => {
-            let y = if count < 3 { 116.0 } else if i == 1 { 76.0 } else { 184.0 };
-            new(326.0, y, 0.76, 0.0, 0.0, 1.12, 0.0, 16.0, 0.0, 386.0, y - ROW * rows as f64 / 2.0)
+            let y = if count < 3 { 96.0 } else if i == 1 { 53.0 } else { 140.0 };
+            new(184.0, y, 0.52, 0.0, 0.0, 28.0, 0.0, 20.0, 0.0, 218.0, y - ROW * rows as f64 / 2.0)
         }
-        Layout::Hero => new(138.0, 108.0, 1.6, 0.0, -17.0, 0.56, 7.0, 25.0, 1.0, 138.0 - width / 2.0, 204.0),
-        Layout::Gauge => new(across, 98.0, 1.44, 1.0, -20.0, 0.5, 3.0, 21.5, 1.0, across - width / 2.0, 127.0),
-        Layout::Ring => new(across, 92.0, 1.29, 0.0, -14.0, 0.54, 6.0, 21.5, 1.0, across - width / 2.0, 174.0),
+        Layout::Hero => new(81.0, 82.0, 1.34, 0.0, -16.0, 14.0, 7.0, 28.0, 1.0, 81.0 - width / 2.0, 159.0),
+        Layout::Gauge => new(across, 57.0, 0.9, 1.0, -19.0, 14.0, 4.0, 28.0, 1.0, across - width / 2.0, 81.0),
+        Layout::Ring => new(across, 55.0, 0.87, 0.0, -16.0, 14.0, 7.0, 28.0, 1.0, across - width / 2.0, 105.0),
     };
-    // A heart leaves less room, and more of it below the notch.
+    // A heart narrows downward, so the number moves up and the mark goes under it.
+    // Two hearts leave room for the mark alone; the rows below still say every number.
     if in_heart && p.gauge == 0.0 {
-        let is_large = p.number_alpha > 0.0;
-        (p.logo_y, p.logo_size, p.number_y) = if is_large { (15.0, 0.42, -1.0) } else { (2.0, 0.8, -1.0) };
-        if is_large {
-            p.number_size = 18.0;
+        if rows > 1 {
+            (p.logo_y, p.logo_size, p.number_alpha) = (1.0, 19.0, 0.0);
+        } else {
+            let is_large = p.number_alpha > 0.0;
+            (p.logo_y, p.logo_size, p.number_y) = if is_large { (15.0, 10.0, -1.0) } else { (2.0, 19.0, -1.0) };
+            if is_large {
+                p.number_size = 23.0;
+            }
         }
     }
     p
@@ -207,11 +211,11 @@ impl Arrangement {
         let count = shown.len();
         let Some(at) = shown.iter().position(|p| p == provider) else { return };
         let layout = self.layout(count);
-        let is_first = if layout == Layout::Hero { x < if at == 0 { 232.0 } else { 180.0 } } else { count > 1 && x < if count > 2 { 58.0 } else { 64.0 } };
+        let is_first = if layout == Layout::Hero { x < if at == 0 { 138.0 } else { 107.0 } } else { count > 1 && x < if count > 2 { 34.0 } else { 50.0 } };
         let (layout, to) = if is_first {
             (Layout::Hero, 0)
         } else if layout == Layout::Hero && at > 0 {
-            (Layout::Hero, if count < 3 || y < 130.0 { 1 } else { 2 })
+            (Layout::Hero, if count < 3 || y < 97.0 { 1 } else { 2 })
         } else {
             let to = (x / layout.width(count) * count as f64).floor().clamp(0.0, count as f64 - 1.0) as usize;
             (self.upright, to)
@@ -244,7 +248,7 @@ impl Arrangement {
 /// How far the free edge has been pulled, from half dials at 0 to full ones at 1. It gives a little at both ends.
 pub fn pulled(height: f64) -> f64 {
     let (low, high) = (Layout::Gauge.height(), Layout::Ring.height());
-    let give = |over: f64| 0.18 * (1.0 - (-over / 40.0).exp());
+    let give = |over: f64| 0.18 * (1.0 - (-over / 25.0).exp());
     if height < low {
         -give(low - height)
     } else if height > high {
@@ -273,15 +277,15 @@ mod tests {
         let mut a = Arrangement::default();
         a.choose(Layout::Gauge, |_| 0.0);
         let shown = names(&a);
-        a.drag("claude", (300.0, 90.0), &shown);
+        a.drag("claude", (172.0, 60.0), &shown);
         assert_eq!((a.layout, names(&a)), (Layout::Gauge, shown.clone()));
-        a.drag("claude", (50.0, 90.0), &shown);
+        a.drag("claude", (30.0, 60.0), &shown);
         assert_eq!((a.layout, a.order[0].as_str()), (Layout::Hero, "claude"));
         // It stays large until it is well past where it became so.
         let shown = names(&a);
-        a.drag("claude", (200.0, 90.0), &shown);
+        a.drag("claude", (120.0, 60.0), &shown);
         assert_eq!(a.layout, Layout::Hero);
-        a.drag("claude", (300.0, 90.0), &shown);
+        a.drag("claude", (172.0, 60.0), &shown);
         assert_eq!((a.layout, a.order[1].as_str()), (Layout::Gauge, "claude"));
     }
 
@@ -304,13 +308,13 @@ mod tests {
     fn unseen_providers_keep_their_turn() {
         let mut a = Arrangement::default();
         let shown = vec!["codex".to_owned(), "antigravity".to_owned()];
-        a.drag("antigravity", (80.0, 90.0), &shown);
+        a.drag("antigravity", (60.0, 60.0), &shown);
         assert_eq!(names(&a), ["antigravity", "codex", "claude"]);
     }
 
     #[test]
     fn the_edge_gives_a_little_and_snaps() {
-        assert_eq!((pulled(192.0), pulled(236.0)), (0.0, 1.0));
+        assert_eq!((pulled(136.0), pulled(162.0)), (0.0, 1.0));
         assert!(pulled(100.0) > -0.18 && pulled(400.0) < 1.18);
         assert_eq!((released(0.2, 0.0), released(0.2, 400.0)), (Layout::Gauge, Layout::Ring));
     }
@@ -320,11 +324,11 @@ mod tests {
         for count in 1..=3 {
             for (layout, _) in LAYOUTS.into_iter().filter(|(l, _)| count > 1 || *l != Layout::Hero) {
                 for i in 0..count {
-                    let p = place(layout, i, count, 2, 176.0, false);
-                    let (left, right) = (p.x - 56.0 * p.scale, p.x + 56.0 * p.scale);
-                    assert!(left > 6.0 && right < layout.width(count) - 6.0, "{layout:?} {i}/{count}");
-                    assert!(p.x + p.rows_x > 6.0 && p.x + p.rows_x + 176.0 < layout.width(count) - 6.0, "{layout:?} {i}/{count}");
-                    assert!(p.y + p.rows_y + 2.0 * ROW <= layout.height() - 16.0);
+                    let p = place(layout, i, count, 2, 108.0, false);
+                    let (left, right) = (p.x - 53.0 * p.scale, p.x + 53.0 * p.scale);
+                    assert!(left >= 8.0 && right <= layout.width(count) - 8.0, "{layout:?} {i}/{count}");
+                    assert!(p.x + p.rows_x >= 3.0 && p.x + p.rows_x + 108.0 <= layout.width(count) - 3.0, "{layout:?} {i}/{count}");
+                    assert!(p.y + p.rows_y + 2.0 * ROW <= layout.height() - 12.0);
                 }
             }
         }

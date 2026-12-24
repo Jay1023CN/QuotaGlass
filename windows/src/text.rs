@@ -104,6 +104,10 @@ impl Type for Fonts {
     fn draw(&mut self, text: &str, font: Font, pixels: f64) -> Mask {
         self.fine(text, font, (pixels * FINER as f64).round() as i32)
     }
+
+    fn forget(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// A 32-bit bitmap whose pixels can be reached directly, top row first.

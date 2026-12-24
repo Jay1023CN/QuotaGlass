@@ -1,5 +1,5 @@
 //! Draws saved situations over a stand-in wallpaper, to look at without a desktop.
-//! cargo run --example gallery -- <folder of state files> <output folder> [scale]
+//! cargo run --example gallery -- <folder of state files> <output folder> [scale] [white|dark]
 
 #[cfg(not(windows))]
 fn main() {}
@@ -7,12 +7,13 @@ fn main() {}
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
     use quotaglass::festival::{self, Festival};
-    use quotaglass::layout::{place, Layout, LAYOUTS};
+    use quotaglass::layout::{place, Layout, LAYOUTS, WIDTH};
     use quotaglass::motion::{Confetti, Glow};
     use quotaglass::paint::*;
     use quotaglass::refresh::State;
     use quotaglass::sources::read_json;
     use quotaglass::text::Fonts;
+    use quotaglass::updates;
     use quotaglass::view::{event_line, readings, shown, updated_text};
     use quotaglass::when::{days_from_civil, Local};
     use std::path::PathBuf;
@@ -21,10 +22,14 @@ fn main() -> std::io::Result<()> {
     let arguments: Vec<String> = std::env::args().collect();
     let (from, to) = (PathBuf::from(&arguments[1]), PathBuf::from(&arguments[2]));
     let scale: f64 = arguments.get(3).and_then(|s| s.parse().ok()).unwrap_or(2.0);
+    let plain = arguments.get(4).map(|name| if name == "white" { [244.0, 246.0, 250.0] } else { [20.0, 21.0, 26.0] });
     std::fs::create_dir_all(&to)?;
 
     // Broad bands of color, the kind of picture that shows glass at its best and text at its worst.
     let wallpaper = |x: f64, y: f64| -> [f64; 3] {
+        if let Some(color) = plain {
+            return color;
+        }
         let bands = [(30.0, 60.0, 190.0), (120.0, 170.0, 235.0), (240.0, 190.0, 150.0), (245.0, 120.0, 95.0), (235.0, 90.0, 160.0), (110.0, 50.0, 190.0)];
         let t = ((y + 60.0 * (x / 170.0).sin() - x * 0.35 + 190.0) / 105.0).clamp(0.0, 4.999);
         let (a, b) = (bands[t as usize], bands[t as usize + 1]);
@@ -52,7 +57,7 @@ fn main() -> std::io::Result<()> {
         let laid_out = |layout: Layout, ink: &mut Ink| -> Vec<Pose> {
             let in_heart = festival.is_some_and(|f| f.shape == festival::Shape::Heart);
             let pose = |(i, d): (usize, &quotaglass::view::Dial)| {
-                Pose::resting(d, place(layout, i, count, d.hands.len(), rows_width(d, ink), in_heart))
+                Pose::resting(d, place(layout, i, count, d.hands.len(), rows_width(d, count == 1, ink), in_heart))
             };
             dials.iter().enumerate().map(pose).collect()
         };
@@ -62,11 +67,12 @@ fn main() -> std::io::Result<()> {
         if let Some(chosen) = &state.provider {
             dials.iter().zip(&mut poses).filter(|(d, _)| d.provider != *chosen).for_each(|(_, p)| p.presence = 0.64);
         }
-        let below = detail.map_or(0.0, |i| detail_height(&readings[i], count < 3)) + if state.failure.is_some() { FAILURE } else { 0.0 };
+        let below = detail.map_or(0.0, |i| detail_height(&readings[i])) + if state.failure.is_some() { FAILURE } else { 0.0 };
         let mut scene = Scene {
             readings: &readings, dials: &dials, poses: &poses,
-            size: (whole(Layout::Ring.width(count), scale), whole(Layout::Ring.height() + below, scale)),
+            size: (whole(if below > 0.0 { WIDTH } else { Layout::Ring.width(count) }, scale), whole(Layout::Ring.height() + below, scale)),
             stage: Layout::Ring.height(), layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, grows_up: false,
+            left: 0.0, from_right: false,
             detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated,
             failure: state.failure.as_deref(), is_clock: false, festival, confetti: None,
         };
@@ -146,6 +152,11 @@ fn main() -> std::io::Result<()> {
                 scene.paint(&mut ink, Some(&behind), &mut None, &mut picture.pixels);
                 canvases.push(picture);
             }
+        }
+        if name == "平时" {
+            let names = ["全部日志", "以后再说", "下载并安装"].map(String::from).into();
+            let letter = Letter::new("QuotaGlass 0.6.0 可以更新了", "现在用的是 0.5.0", &updates::items(updates::own_notes()), names, 900.0, &mut ink);
+            canvases.push(letter.draw(None, &mut ink, Some(&backdrop((LETTER, letter.height)))));
         }
         for e in &state.events {
             let text = event_line(e, now);

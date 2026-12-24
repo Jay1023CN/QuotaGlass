@@ -160,7 +160,7 @@ pub fn parse_announcement(id: &str, body: &Value, previous: Option<&Feed>, now: 
     let said = epoch_ms(first(next, &["announced_at", "observed_at", "announcedAt"])).unwrap_or(now);
     // Only a dated, official and recent promise of a real reset is worth telling.
     let scheduled = link(next, &["tweet_url", "url"]).and_then(|url| {
-        let at = epoch_ms(first(next, &["scheduled_for", "expectedBy"]))?;
+        let at = epoch_ms(first(next, &["scheduled_for", "expectedBy", "scheduled_at", "expected_at"]))?;
         let is_plain = !is_banked(next) && next["status"] != "possible";
         let in_time = at > now && at < now + 7.0 * DAY && said <= now && said > now - 7.0 * DAY;
         (is_plain && in_time).then_some(Schedule { at, url })

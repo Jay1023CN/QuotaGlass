@@ -32,82 +32,182 @@ $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($so
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
 # Windows Server switches animations off; most people have them on.
-Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);'
+Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr w, int i); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
 [void][Look.User]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
 
 function Stop($process) { Stop-Process $process; $process.WaitForExit() }
 
-# Live: the panel opens by itself the first time.
+# Live: the first time, the card is on the desktop by itself.
 $live = Start-Process $Program -PassThru
-Start-Sleep 4; Picture 'first-run'; Memory $live 'panel open'
-[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-Start-Sleep 12; Memory $live 'tray only'
+Start-Sleep 4; Picture 'first-run'; Memory $live 'first run'
+Start-Sleep 12; Memory $live 'card and tray'
 Start-Process $Program   # a second copy asks the first to show itself
 Start-Sleep 3; Picture 'second-copy'; Memory $live 'open again'
 [System.Windows.Forms.SendKeys]::SendWait('{RIGHT}{ENTER}')
 Start-Sleep 2; Picture 'keyboard'
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-Start-Sleep 20; Memory $live 'tray only, later'
+Start-Sleep 20; Memory $live 'card and tray, later'
 Get-ChildItem $env:QUOTAGLASS_DATA_DIR | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length } | Tee-Object (Join-Path $Out 'files.txt')
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Encoding utf8 | Set-Content (Join-Path $Out 'state.json') -Encoding utf8
 $left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*fake-codex*')
 if ($left.Count) { throw 'A refresh left its tools running' }
 Stop $live
 
-# A pinned panel's glass starts at 300, 60. Everything here is in points from its corner.
+# ---- The card on the desktop ----
+
+function Frames {
+    $all = @(); $next = [IntPtr]::Zero
+    while (($next = [Look.User]::FindWindowEx([IntPtr]::Zero, $next, 'QuotaGlass', [NullString]::Value)) -ne [IntPtr]::Zero) {
+        $title = New-Object Text.StringBuilder 200; [void][Look.User]::GetWindowText($next, $title, 200)
+        $r = New-Object 'int[]' 4; [void][Look.User]::GetWindowRect($next, $r)
+        $all += [pscustomobject]@{ Window = $next; Title = "$title"; Left = $r[0]; Top = $r[1]; Right = $r[2]; Bottom = $r[3] }
+    }
+    $all
+}
+# The glass of the card, without the room for its shadow.
+function Card($zoom = 1) {
+    $f = Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1
+    if (!$f) { throw 'There is no card on the desktop' }
+    $m = [Math]::Round(16 * $zoom)
+    [pscustomobject]@{ Window = $f.Window; Left = $f.Left + $m; Top = $f.Top + $m; Right = $f.Right - $m; Bottom = $f.Bottom - $m }
+}
+function Note($line) { $line; Add-Content (Join-Path $Out 'switching.txt') $line }
+function Same($step, $found, $wanted) { Note "${step}: $found"; if ("$found" -ne "$wanted") { Picture "failed"; throw "$step should be $wanted, not $found" } }
+function IsAbove { ([Look.User]::GetWindowLong((Card).Window, -20) -band 8) -ne 0 }
+$work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $corner = 300, 60
 function Point($x, $y) { [void][Look.User]::SetCursorPos($corner[0] + $x, $corner[1] + $y); Start-Sleep -Milliseconds 16 }
 function Press { [Look.User]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
 function Release { [Look.User]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Drag($x1, $y1, $x2, $y2) { Point $x1 $y1; Press; 1..25 | ForEach-Object { Point ($x1 + ($x2 - $x1) * $_ / 25) ($y1 + ($y2 - $y1) * $_ / 25) } }
-Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true}'
-$p = Start-Process $Program -PassThru
-Start-Sleep 4; Point 10 100; Picture 'layout ring'
-Drag 290 92 40 92; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 10 100; Picture 'layout hero'; Memory $p 'after dragging'
-Drag 138 108 300 108; Release; Start-Sleep 1; Point 10 100; Picture 'dragged back'
-Drag 200 233 200 180; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 10 100; Picture 'layout gauge'
-Point 290 100; Press; Release; Start-Sleep 1; Picture 'clicked'; Point 290 100; Press; Release; Start-Sleep 1
-
 function Key($code) { [Look.User]::keybd_event($code, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Look.User]::keybd_event($code, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+function ShowDesktop { [Look.User]::keybd_event(0x5B, 0, 0, [IntPtr]::Zero); Key 0x44; [Look.User]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); Start-Sleep 2 }
 function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
+function Settings($json) { Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') $json }
+function Saved { Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') -Raw | ConvertFrom-Json }
+
+# Wallpapers that show glass at its best and text at its worst.
+$bright = Join-Path $env:TEMP 'colors.bmp'; $white = Join-Path $env:TEMP 'white.bmp'; $dark = Join-Path $env:TEMP 'dark.bmp'
+foreach ($paper in $bright, $white, $dark) {
+    $image = New-Object System.Drawing.Bitmap 1024, 768, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $graphics = [System.Drawing.Graphics]::FromImage($image)
+    if ($paper -eq $bright) {
+        $area = New-Object System.Drawing.Rectangle 0, 0, 1024, 768
+        $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush $area, ([System.Drawing.Color]::Black), ([System.Drawing.Color]::Black), 35
+        $blend = New-Object System.Drawing.Drawing2D.ColorBlend 6
+        $blend.Colors = [System.Drawing.Color[]]@('#1E3CBE', '#78AAEB', '#F0BE96', '#F5785F', '#EB5AA0', '#6E32BE' | ForEach-Object { [System.Drawing.ColorTranslator]::FromHtml($_) })
+        $blend.Positions = [single[]](0, .2, .4, .6, .8, 1); $brush.InterpolationColors = $blend
+        $graphics.FillRectangle($brush, $area)
+    } else { $graphics.Clear([System.Drawing.ColorTranslator]::FromHtml($(if ($paper -eq $white) { '#F4F6FA' } else { '#14151A' }))) }
+    $image.Save($paper, [System.Drawing.Imaging.ImageFormat]::Bmp)
+}
+function Wallpaper($file) { [void][Look.User]::SystemParametersInfoW(20, 0, $file, 3); Start-Sleep 2 }
+
+# As it comes: large enough to read, in the upper right corner, and there after "Show desktop".
+Wallpaper $bright
+Settings '{"opened":true}'
+$p = Start-Process $Program -PassThru
+Start-Sleep 4
+$c = Card 1.25; Same 'card in the upper right corner' "$($work.Right - $c.Right) $($c.Top - $work.Top) $($c.Right - $c.Left)" '16 16 430'
+ShowDesktop; Same 'above the shown desktop' (IsAbove) $true; Picture 'desktop colors'
+$corner = $c.Left, $c.Top
+Click 215 70; Picture 'desktop colors, detail'
+$d = Card 1.25; Same 'the dials stay where they are' "$($d.Left) $($d.Top)" "$($c.Left) $($c.Top)"
+Memory $p 'card with detail'
+Click 215 70
+foreach ($paper in $white, $dark) { Wallpaper $paper; Start-Sleep 1; Picture ('desktop ' + [IO.Path]::GetFileNameWithoutExtension($paper)) }
+Wallpaper $bright
+$other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'; Stop $other
+Stop $p
+
+# Everything from here is in points from the card's corner, at the standard size.
+Settings '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true,"zoom":1}'
+$p = Start-Process $Program -PassThru
+Start-Sleep 4; Point 114 -20; Picture 'layout ring'
+Drag 172 55 20 55; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 114 -20; Picture 'layout hero'; Memory $p 'after dragging'
+Drag 81 82 172 82; Release; Start-Sleep 1; Point 114 -20; Picture 'dragged back'
+Drag 172 158 172 120; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 114 -20; Picture 'layout gauge'
+Click 172 57; Picture 'clicked'; Click 172 57
 function Expect($step, $layout, $order) {
-    $look = (Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') -Raw | ConvertFrom-Json).look
-    $line = '{0}: {1}, {2}' -f $step, $look.layout, ($look.order -join ' ')
-    $line; Add-Content (Join-Path $Out 'switching.txt') $line
-    if ($look.layout -ne $layout -or ($look.order -join ' ') -ne $order) { throw "$step should give $layout, $order" }
+    $look = (Saved).look
+    Same $step "$($look.layout), $($look.order -join ' ')" "$layout, $order"
 }
-function Windows($step, $count) {
-    $found = 0; $next = [IntPtr]::Zero
-    while (($next = [Look.User]::FindWindowEx([IntPtr]::Zero, $next, 'QuotaGlass', [NullString]::Value)) -ne [IntPtr]::Zero) { $found++ }
-    "${step}: $found windows"; Add-Content (Join-Path $Out 'switching.txt') "${step}: $found windows"
-    if ($found -ne $count) { throw "$step should leave $count windows" }
-}
+function Windows($step, $count) { Same $step "$(@(Frames).Count) windows" "$count windows" }
 $usual = 'codex claude antigravity'
 Expect 'edge pulled up' 'gauge' $usual
-Click 312 181; Expect 'third dot' 'hero' $usual
-Click 290 255; Expect 'second dot' 'gauge' $usual
-Click 268 181; Expect 'first dot' 'ring' $usual
-Drag 290 92 40 92; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
-Drag 200 233 200 180; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
-Point 20 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
+Click 188 126; Expect 'third dot' 'hero' $usual
+Click 172 196; Expect 'second dot' 'gauge' $usual
+Click 156 126; Expect 'first dot' 'ring' $usual
+Drag 172 55 20 55; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
+Drag 172 158 172 120; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
+Point 114 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
 1..4 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-Click 268 255; Expect 'back to the first dot' 'ring' $usual
+Click 156 196; Expect 'back to the first dot' 'ring' $usual
+
+# The whole card: carried by its bare glass, caught at the edge, made larger by its corner.
+$gap = 16
+Drag 114 20 60 200; Picture 'carrying the card'; Key 0x1B; Start-Sleep 1; Release; $c = Card; Same 'escape while carrying' "$($c.Left) $($c.Top)" '300 60'
+Drag 114 20 ($work.Left + $gap + 5 - 300 + 114) ($work.Top + $gap - 6 - 60 + 20); Release; Start-Sleep 1
+$c = Card; Same 'caught in the corner' "$($c.Left - $work.Left) $($c.Top - $work.Top)" "$gap $gap"
+$corner = $c.Left, $c.Top
+Drag 339 157 439 200; Picture 'making it larger'; Release; Start-Sleep 1; $c = Card 1.29; Same 'made larger' ((Saved).zoom) 1.29
+Drag ([int](339 * 1.29)) ([int](157 * 1.29)) 200 60; Release; Start-Sleep 1; Same 'back to the usual size' ((Saved).zoom) 1
+Drag 114 20 300 ($work.Bottom - $corner[1] - 162 - $gap + 20 + 4); Release; Start-Sleep 1
+$c = Card; Same 'caught at the lower edge' ($work.Bottom - $c.Bottom) $gap
+$corner = $c.Left, $c.Top; Click 172 55; Picture 'opens upward'; $d = Card; Same 'the lower edge stays' ($work.Bottom - $d.Bottom) $gap
+if ($d.Top -ge $c.Top) { throw 'The card should have grown upward' }
+$corner = $d.Left, $d.Top; Click 172 55
+$c = Card; $corner = $c.Left, $c.Top; Drag 114 20 (300 - $c.Left + 114) (60 - $c.Top + 20); Release; Start-Sleep 1
+$corner = 300, 60
+
 # The same in the panel from the tray, which has the keyboard: Escape first ends the drag, then closes the panel.
 Start-Process $Program; Start-Sleep 3; Windows 'panel opened' 3
-$corner = 432, 472
-Drag 290 92 40 92; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
+$f = Frames | Where-Object { $_.Title -like 'QuotaGlass *%*' }; $corner = ($f.Left + 16), ($f.Top + 16)
+Drag 172 55 20 55; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
 Expect 'escape in the tray panel' 'ring' $usual; Windows 'after the first escape' 3
 Key 0x1B; Start-Sleep 1; Windows 'after the second escape' 2
-$corner = 300, 60
 $p.Refresh(); $line = 'after dragging and opening: peak private {0:N1} MB, peak working set {1:N1} MB' -f ($p.PeakPagedMemorySize64 / 1MB), ($p.PeakWorkingSet64 / 1MB)
 $line; Add-Content (Join-Path $Out 'memory.txt') $line
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') | Tee-Object (Join-Path $Out 'settings.json')
-Stop $p
+Memory $p 'card alone'; Start-Sleep 5; Stop $p
 
-# Pinned, in front so the runner's own window does not hide it.
-Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[420,40],"inFront":true,"opened":true}'
-$p = Start-Process $Program -PassThru
-Start-Sleep 5; Picture 'pinned'; Memory $p 'pinned'; Stop $p
+# ---- Updates ----
+
+$home2 = Join-Path $env:TEMP ('installed-' + [guid]::NewGuid()); New-Item -ItemType Directory $home2 | Out-Null
+$installed = Join-Path $home2 'QuotaGlass.exe'
+function Hash($file) { (Get-FileHash $file).Hash.ToLower() }
+function Running($file) { Get-Process QuotaGlass -ErrorAction SilentlyContinue | Where-Object Path -eq $file }
+$staged = Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\QuotaGlass.exe'; New-Item -ItemType Directory -Force (Split-Path $staged) | Out-Null
+
+# The new program takes the place of an old one. A byte at the end tells them apart.
+Copy-Item $Program $installed; Add-Content $installed 'x' -NoNewline; Copy-Item $Program $staged
+$old = Start-Process $installed -PassThru; Start-Sleep 2
+$swap = Start-Process $staged -ArgumentList '--apply-update', $old.Id, ('"' + $installed + '"') -PassThru; Start-Sleep 1; Stop $old
+$swap.WaitForExit(30000) | Out-Null
+Same 'the new version is in place' (Hash $installed) (Hash $Program); Same 'nothing is left over' @(Get-ChildItem $home2).Count 1
+Start-Sleep 1; Picture 'updated'; $new = Running $installed; Same 'the new version runs' @($new).Count 1
+
+# It does not start, here because another one is running: the old program comes back.
+$second = Join-Path $home2 'Second.exe'; Copy-Item $Program $second; Add-Content $second 'y' -NoNewline; $before = Hash $second
+$swap = Start-Process $staged -ArgumentList '--apply-update', 999999, ('"' + $second + '"') -PassThru; Start-Sleep 5; Picture 'not updated'
+Same 'the old version is back' (Hash $second) $before; Same 'nothing is left over' @(Get-ChildItem $home2).Count 2
+Stop $swap; Stop $new
+
+# A real one from GitHub, as if this were 0.4.0. Runners share an address, and GitHub may have had enough of it.
+$reached = try { (Invoke-WebRequest 'https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=1').StatusCode -eq 200 } catch { $false }
+if ($reached) {
+    $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"offDesktop":true}'; Copy-Item $Program $installed -Force
+    $old = Start-Process $installed -PassThru; Start-Sleep 25
+    $f = Frames | Where-Object Title -like '*可以更新了*' | Select-Object -First 1; if (!$f) { Picture 'failed'; throw 'No word of the new version' }
+    Picture 'update found'; $corner = $f.Left, $f.Top; Click (($f.Right - $f.Left) / 2) (($f.Bottom - $f.Top) / 2); Picture 'what is new'
+    Key 0x0D; Start-Sleep 2; Picture 'downloading'
+    if (!$old.WaitForExit(60000)) { Picture 'failed'; throw 'The update did not start' }
+    Start-Sleep 12; Picture 'updated from GitHub'
+    $env:QUOTAGLASS_VERSION = $null
+    $answer = Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\answer.json') -Raw | ConvertFrom-Json
+    Same 'the released file is installed' (Hash $installed) $answer.Found.digest
+    Running $installed | ForEach-Object { Stop $_ }
+} else { Note 'GitHub did not answer, so its release was not installed' }
 
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
 foreach ($name in '展开明细', '快用完了') {
@@ -126,7 +226,7 @@ function Work($process, $name, $seconds) {
     Add-Content (Join-Path $Out 'memory.txt') $line
 }
 foreach ($layout in 'gauge', 'hero') {
-    $p = Start-Process $Program -ArgumentList '--demo', '--layout', $layout, '--date', '2027-06-23' -PassThru
+    $p = Start-Process $Program -ArgumentList '--demo', '--zoom', '1.5', '--layout', $layout, '--date', '2027-06-23' -PassThru
     Start-Sleep 3; Picture "popup $layout"; Stop $p
 }
 $p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru

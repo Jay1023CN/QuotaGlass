@@ -1,11 +1,12 @@
 //! One glass panel on screen: where it sits, what is moving on it, and its pixels.
 
 use crate::festival::{Festival, Shape, MARKS, PLAY_TIME};
-use crate::layout::{self, Arrangement, Layout, Mover, SPEED};
+use crate::layout::{self, Arrangement, Layout, Mover, SPEED, WIDTH};
 use crate::motion::{Confetti, Glow, Spring};
 use crate::paint::*;
 use crate::refresh::State;
 use crate::system::{backdrop, backdrop_behind, present, reduce_motion, Screen};
+use serde::{Deserialize, Serialize};
 use crate::text::{Fonts, Picture};
 use crate::view::{clock_dials, updated_text, Dial, Hand, Reading};
 use crate::when::{local, now};
@@ -60,6 +61,39 @@ struct Pull {
     trail: Trail,
 }
 
+/// The whole card in the hand.
+struct Carry {
+    start: POINT,
+    /// The glass' upper left corner before.
+    from: (i32, i32),
+    before: Anchor,
+}
+
+/// The free corner in the hand.
+struct Stretch {
+    start: POINT,
+    width: f64,
+    zoom: f64,
+}
+
+/// The glass corner that stays put while the card changes size, in screen pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Anchor {
+    pub x: i32,
+    pub y: i32,
+    /// It is a right corner, and the card grows to the left.
+    pub from_right: bool,
+    /// It is a lower corner, and the card grows upward.
+    pub grows_up: bool,
+}
+
+/// Room between the card and the edge of the screen, as between two widgets on the Mac.
+pub const GAP: f64 = 16.0;
+/// This close to where it would line up, a card in the hand is caught.
+const CATCH: f64 = 10.0;
+pub const ZOOMS: (f64, f64) = (1.0, 1.8);
+
 /// Where the pointer has been lately, in screen pixels.
 struct Trail(VecDeque<(Instant, POINT)>);
 
@@ -96,11 +130,10 @@ type Key = (&'static str, String);
 pub struct Panel {
     pub window: HWND,
     pub pinned: bool,
-    /// The glass corner that stays put while the height changes, in screen pixels.
-    pub left: i32,
-    pub edge: i32,
-    pub grows_up: bool,
+    pub anchor: Anchor,
+    /// Pixels in a point of the card: the screen's own scale times how large you made the card.
     scale: f64,
+    dpi: f64,
     /// The provider whose detail shows, also while it closes.
     detail: Option<usize>,
     is_open: bool,
@@ -108,14 +141,15 @@ pub struct Panel {
     stage: Spring,
     extra: Spring,
     width: Spring,
-    /// The right side stays put while the width changes.
-    from_right: bool,
     movers: HashMap<String, Mover>,
     grab: Option<Grab>,
     pull: Option<Pull>,
+    carry: Option<Carry>,
+    stretch: Option<Stretch>,
     /// The dials are not at rest where they belong.
     is_loose: bool,
     on_edge: bool,
+    on_corner: bool,
     hovered: Option<usize>,
     pub focus: Option<usize>,
     springs: HashMap<Key, Spring>,
@@ -133,6 +167,8 @@ pub struct Panel {
     festival: Option<Festival>,
     ink: Option<Ink>,
     backdrop: Option<Backdrop>,
+    /// The canvas corner the picture behind starts at, in screen pixels, and its scale.
+    behind: ((i32, i32), f64),
     sheet: Option<Sheet>,
     picture: Option<Picture>,
     /// Where and how strongly the picture was last shown.
@@ -150,11 +186,8 @@ pub struct Content<'a> {
     /// What each ring showed last, so the next opening starts from there.
     pub seen: &'a RefCell<HashMap<String, f64>>,
     pub look: &'a RefCell<Arrangement>,
-}
-
-/// The widest layout for this many dials.
-pub fn widest(count: usize) -> f64 {
-    if count > 1 { Layout::Hero } else { Layout::Ring }.width(count)
+    /// How much of its own color the glass has.
+    pub tint: f64,
 }
 
 impl Content<'_> {
@@ -177,11 +210,22 @@ impl Content<'_> {
         shown
     }
 
+    /// How high the glass gets with the longest detail open.
+    fn deepest(&self, dials: f64) -> f64 {
+        dials + FAILURE + self.readings.iter().map(detail_height).fold(0.0, f64::max)
+    }
+
     /// The most room any layout may take.
-    fn largest(&self, scale: f64) -> (f64, f64) {
-        let is_narrow = self.readings.len() < 3;
-        let detail = self.readings.iter().map(|r| detail_height(r, is_narrow)).fold(0.0, f64::max);
-        (whole(widest(self.readings.len()), scale), whole(Layout::Hero.height() + FAILURE + detail, scale))
+    fn largest(&self) -> (f64, f64) {
+        (WIDTH, self.deepest(Layout::Hero.height()))
+    }
+
+    /// No card gets too large for its screen.
+    pub fn zoom_on(&self, screen: &Screen, zoom: f64) -> f64 {
+        let (width, height) = self.largest();
+        let room = |pixels: i32, points: f64| (pixels as f64 / screen.scale - 2.0 * GAP) / points;
+        let work = screen.work;
+        zoom.clamp(ZOOMS.0, ZOOMS.1).min(room(work.right - work.left, width)).min(room(work.bottom - work.top, height)).max(0.6)
     }
 }
 
@@ -190,16 +234,16 @@ fn is_full(hand: &Hand) -> bool {
 }
 
 impl Panel {
-    pub fn new(window: HWND, pinned: bool, screen: &Screen, content: &Content) -> Self {
+    pub fn new(window: HWND, pinned: bool, anchor: Anchor, screen: &Screen, zoom: f64, content: &Content) -> Self {
         let now = Instant::now();
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
-            window, pinned, left: 0, edge: 0, grows_up: false, scale: screen.scale, detail: None, is_open: false,
+            window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
             stage: Spring::new(content.layout().height(), SPEED), extra: Spring::new(content.failure_height(), 16.0),
-            width: Spring::new(content.width(), SPEED), from_right: false, movers: HashMap::new(), grab: None, pull: None,
-            is_loose: false, on_edge: false, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
+            width: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, stretch: None,
+            is_loose: false, on_edge: false, on_corner: false, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
-            clock_until: None, festival: None, ink: None, backdrop: None, sheet: None,
+            clock_until: None, festival: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
             picture: None, shown: (0, 0, 0.0),
         };
         panel.notice(content);
@@ -250,16 +294,20 @@ impl Panel {
         self.detail = detail.or(self.detail);
         if at_once {
             self.extra = Spring::new(self.reach(content), 16.0);
+            self.width = Spring::new(self.breadth(content), SPEED);
         }
         self.move_on();
     }
 
     /// How far below the dials the glass should go.
     fn reach(&self, content: &Content) -> f64 {
-        let detail = self.detail.filter(|_| self.is_open).map_or(0.0, |i| {
-            detail_height(&content.readings[i], content.readings.len() < 3 && content.layout() != Layout::Hero)
-        });
+        let detail = self.detail.filter(|_| self.is_open).map_or(0.0, |i| detail_height(&content.readings[i]));
         detail + content.failure_height()
+    }
+
+    /// How wide the glass should be. A small card opens to the full width.
+    fn breadth(&self, content: &Content) -> f64 {
+        if self.is_open || content.failure.is_some() { WIDTH } else { content.width() }
     }
 
     /// The dials from left to right.
@@ -286,8 +334,9 @@ impl Panel {
 
     pub fn hover(&mut self, over: Hit) {
         let dial = if let Hit::Dial(i) = over { Some(i) } else { None };
-        if (self.hovered, self.on_edge) != (dial, over == Hit::Edge) {
-            (self.hovered, self.on_edge) = (dial, over == Hit::Edge);
+        let new = (dial, over == Hit::Edge, over == Hit::Corner);
+        if (self.hovered, self.on_edge, self.on_corner) != new {
+            (self.hovered, self.on_edge, self.on_corner) = new;
             self.move_on();
         }
     }
@@ -314,16 +363,45 @@ impl Panel {
         self.pull = Some(Pull { start: at, height: self.stage.value, to: None, trail: Trail::new(at) });
     }
 
+    /// The button went down on bare glass.
+    pub fn carry(&mut self, at: POINT, screen: &Screen) {
+        self.carry = Some(Carry { start: at, from: self.corner(), before: self.anchor });
+        self.look_around(screen);
+    }
+
+    /// The button went down on the free corner.
+    pub fn stretch(&mut self, at: POINT, screen: &Screen) {
+        self.stretch = Some(Stretch { start: at, width: self.size().0, zoom: self.zoom() });
+        self.look_around(screen);
+    }
+
+    pub fn zoom(&self) -> f64 {
+        self.scale / self.dpi
+    }
+
+    /// Make the whole card larger or smaller around its anchor.
+    pub fn resize(&mut self, zoom: f64) {
+        let scale = self.dpi * zoom;
+        if scale != self.scale {
+            self.scale = scale;
+            if let Some(ink) = &mut self.ink {
+                ink.rescale(scale);
+            }
+            self.sheet = None;
+            self.move_on();
+        }
+    }
+
     /// Something follows the pointer, or will once it moves.
     pub fn is_held(&self) -> bool {
-        self.grab.is_some() || self.pull.is_some()
+        self.grab.is_some() || self.pull.is_some() || self.carry.is_some() || self.stretch.is_some()
     }
 
     pub fn is_dragging(&self) -> bool {
-        self.pull.is_some() || self.grab.as_ref().is_some_and(|g| g.is_drag)
+        self.pull.is_some() || self.carry.is_some() || self.stretch.is_some() || self.grab.as_ref().is_some_and(|g| g.is_drag)
     }
 
-    pub fn drag_to(&mut self, at: POINT) {
+    pub fn drag_to(&mut self, at: POINT, screen: &Screen, content: &Content) {
         if let Some(g) = &mut self.grab {
             g.trail.add(at);
             let far = ((at.x - g.start.x) as f64).hypot((at.y - g.start.y) as f64);
@@ -335,8 +413,18 @@ impl Panel {
         if let Some(p) = &mut self.pull {
             p.trail.add(at);
             // An edge that is above the dials opens upward.
-            let down = (at.y - p.start.y) as f64 / self.scale * if self.grows_up { -1.0 } else { 1.0 };
+            let down = (at.y - p.start.y) as f64 / self.scale * if self.anchor.grows_up { -1.0 } else { 1.0 };
             p.to = Some(layout::pulled(p.height + down));
+        }
+        if let Some(c) = &self.carry {
+            let (x, y) = (c.from.0 + at.x - c.start.x, c.from.1 + at.y - c.start.y);
+            self.stand_at(self.caught(x, y, screen));
+        }
+        if let Some(s) = &self.stretch {
+            let across = (at.x - s.start.x) as f64 / self.dpi * if self.anchor.from_right { -1.0 } else { 1.0 };
+            let zoom = (s.width * s.zoom + across) / s.width;
+            // It holds on to the usual size for a moment.
+            self.resize(content.zoom_on(screen, if zoom < 1.05 { 1.0 } else { zoom }));
         }
         self.move_on();
     }
@@ -346,9 +434,13 @@ impl Panel {
         self.move_on();
         if let Some(p) = self.pull.take() {
             if let Some(to) = p.to {
-                let speed = p.trail.speed().1 / self.scale * if self.grows_up { -1.0 } else { 1.0 };
+                let speed = p.trail.speed().1 / self.scale * if self.anchor.grows_up { -1.0 } else { 1.0 };
                 content.look.borrow_mut().choose(layout::released(to, speed), |_| 0.0);
             }
+        }
+        if self.carry.take().is_some() || self.stretch.take().is_some() {
+            // The wide picture was only needed on the way.
+            self.sheet = None;
         }
         let g = self.grab.take()?;
         if g.is_drag {
@@ -368,6 +460,13 @@ impl Panel {
             *content.look.borrow_mut() = g.before;
         }
         self.pull = None;
+        if let Some(c) = self.carry.take() {
+            self.anchor = c.before;
+            self.sheet = None;
+        }
+        if let Some(s) = self.stretch.take() {
+            self.resize(s.zoom);
+        }
         self.move_on();
     }
 
@@ -379,18 +478,48 @@ impl Panel {
         content.shown().iter().position(|p| p == provider).unwrap_or(i)
     }
 
-    /// A point on the screen, in points from the glass' upper left corner.
+    /// A point on the screen, in points from the upper left corner of the dials' part.
     fn on_glass(&self, at: POINT, content: &Content) -> (f64, f64) {
-        let (left, top) = self.corner(content);
-        ((at.x - left) as f64 / self.scale, (at.y - top) as f64 / self.scale)
+        let (left, top) = self.corner();
+        ((at.x - left) as f64 / self.scale - self.dials_left(content), (at.y - top) as f64 / self.scale)
+    }
+
+    /// Where the dials' part starts. A single dial stays where it is when its card widens to the left.
+    fn dials_left(&self, content: &Content) -> f64 {
+        if self.anchor.from_right && content.readings.len() == 1 { self.size().0 - content.width() } else { 0.0 }
+    }
+
+    fn pixels(&self, points: f64) -> i32 {
+        (points * self.scale).round() as i32
     }
 
     /// The glass' upper left corner on the screen.
-    fn corner(&self, content: &Content) -> (i32, i32) {
-        let size = self.size();
-        let pixels = |points: f64| (points * self.scale).round() as i32;
-        let left = self.left + if self.from_right { pixels(content.largest(self.scale).0 - size.0) } else { 0 };
-        (left, if self.grows_up { self.edge - pixels(size.1) } else { self.edge })
+    fn corner(&self) -> (i32, i32) {
+        let (width, height) = self.size();
+        let Anchor { x, y, from_right, grows_up } = self.anchor;
+        (if from_right { x - self.pixels(width) } else { x }, if grows_up { y - self.pixels(height) } else { y })
+    }
+
+    /// Put the glass' upper left corner here, without changing which corner stays put.
+    fn stand_at(&mut self, (left, top): (i32, i32)) {
+        let (x, y) = self.corner();
+        self.anchor.x += left - x;
+        self.anchor.y += top - y;
+    }
+
+    /// Close to where the card would line up with the edge of the screen, it goes there by itself.
+    fn caught(&self, x: i32, y: i32, screen: &Screen) -> (i32, i32) {
+        let (width, height) = self.size();
+        let pixels = |points: f64| (points * self.dpi).round() as i32;
+        let near = |v: i32, low: i32, high: i32| [low + pixels(GAP), high - pixels(GAP)].into_iter().find(|to| (v - to).abs() <= pixels(CATCH)).unwrap_or(v);
+        let work = screen.work;
+        (near(x, work.left, work.right - self.pixels(width)), near(y, work.top, work.bottom - self.pixels(height)))
+    }
+
+    /// The glass on the screen.
+    pub fn frame(&self) -> RECT {
+        let ((left, top), (width, height)) = (self.corner(), self.size());
+        RECT { left, top, right: left + self.pixels(width), bottom: top + self.pixels(height) }
     }
 
     /// Bring every dial closer to its place. Returns whether anything still moves.
@@ -408,7 +537,7 @@ impl Panel {
         let pull = self.pull.as_ref().and_then(|p| p.to);
         let (low, high) = (Layout::Gauge.height(), Layout::Ring.height());
         self.stage.target = pull.map_or(layout.height(), |t| low + (high - low) * t);
-        self.width.target = content.width();
+        self.width.target = self.breadth(content);
         if still || pull.is_some() {
             self.stage.settle();
         }
@@ -425,7 +554,7 @@ impl Panel {
         let mut dials = dials;
         content.look.borrow().sort(&mut dials, |d| &d.provider);
         for (i, dial) in dials.iter().enumerate() {
-            let rows = rows_width(dial, &mut ink);
+            let rows = rows_width(dial, count == 1, &mut ink);
             let place = |layout| layout::place(layout, i, count, dial.hands.len(), rows, in_heart);
             let to = pull.map_or_else(|| place(layout), |t| place(Layout::Gauge).toward(place(Layout::Ring), t));
             let mover = self.movers.entry(dial.provider.clone()).or_insert_with(|| Mover::new(to));
@@ -441,7 +570,7 @@ impl Panel {
         self.ink = Some(ink);
         if let Some((provider, at, offset)) = held {
             let (x, y) = self.on_glass(at, content);
-            let (width, height) = (self.width.value, self.stage.value);
+            let (width, height) = (content.width(), self.stage.value);
             if let Some(mover) = self.movers.get_mut(&provider) {
                 let reach = 52.0 * mover.place().scale + 9.0;
                 let within = |v: f64, limit: f64| v.clamp(reach, (limit - reach).max(reach));
@@ -481,24 +610,40 @@ impl Panel {
 
     /// Take a new picture of what lies behind. Before a panel first shows, nothing needs leaving out.
     pub fn look_behind(&mut self, content: &Content, on_screen: bool) {
-        let size = content.largest(self.scale);
-        let top = if self.grows_up { self.edge - (size.1 * self.scale).round() as i32 } else { self.edge };
-        let margin = (MARGIN * self.scale).round() as i32;
-        let (left, top) = (self.left - margin, top - margin);
-        let picture = if on_screen {
-            backdrop_behind(self.window, left, top, size, self.scale)
-        } else {
-            backdrop(left, top, size, self.scale)
-        };
+        let (width, height) = content.largest();
+        let Anchor { x, y, from_right, grows_up } = self.anchor;
+        let left = if from_right { x - self.pixels(width) } else { x };
+        let top = if grows_up { y - self.pixels(height) } else { y };
+        self.look((left, top), (width, height), self.scale, on_screen);
+    }
+
+    /// The whole screen behind the card, for a card that is about to move across it.
+    fn look_around(&mut self, screen: &Screen) {
+        let full = screen.full;
+        let size = ((full.right - full.left) as f64 / self.scale, (full.bottom - full.top) as f64 / self.scale);
+        self.look((full.left, full.top), size, self.scale, true);
+        self.move_on();
+    }
+
+    fn look(&mut self, (left, top): (i32, i32), size: (f64, f64), scale: f64, on_screen: bool) {
+        let margin = (MARGIN * scale).round() as i32;
+        let at = (left - margin, top - margin);
+        let picture = if on_screen { backdrop_behind(self.window, at, size, scale) } else { backdrop(at, size, scale) };
         // Mostly nothing has changed back there, and then there is nothing to draw.
-        if picture.is_some() && picture != self.backdrop {
+        if picture.is_some() && (self.behind != (at, scale) || !picture.as_ref().zip(self.backdrop.as_ref()).is_some_and(|(a, b)| a.is_like(b))) {
             self.backdrop = picture;
+            self.behind = (at, scale);
             self.sheet = None;
         }
     }
 
     pub fn forget_backdrop(&mut self) {
         self.backdrop = None;
+        self.sheet = None;
+    }
+
+    /// Draw the glass itself again.
+    pub fn repaint(&mut self) {
         self.sheet = None;
     }
 
@@ -596,6 +741,7 @@ impl Panel {
         }
         moving |= self.celebrate(&arrived, still);
         let handle = (self.on_edge || self.pull.is_some()) as u8 as f64;
+        moving |= self.carry.is_some() || self.stretch.is_some();
         moving |= self.ease("handle", "", 0.0, handle, 16.0, seconds);
         moving |= self.ease("detail", "", 1.0, 1.0, 16.0, seconds);
         self.is_moving = moving;
@@ -662,6 +808,11 @@ impl Panel {
     /// Hand `use_scene` everything on the panel right now.
     fn scene<T>(&self, content: &Content, use_scene: impl FnOnce(Scene) -> T) -> T {
         let dials = self.dials(content);
+        let left = self.dials_left(content);
+        let placed = |mut place: layout::Place| {
+            place.x += left;
+            place
+        };
         let pose = |d: &Dial| Pose {
             levels: d.hands.iter().map(|h| self.value("level", &h.id).or(h.remaining).unwrap_or(0.0)).collect(),
             presence: self.value("presence", &d.provider).unwrap_or(1.0),
@@ -669,7 +820,7 @@ impl Panel {
             lift: self.value("lift", &d.provider).unwrap_or(0.0) + 1.7 * self.value("held", &d.provider).unwrap_or(0.0),
             rows: 1.0 - self.value("held", &d.provider).unwrap_or(0.0),
             glows: self.glows(d),
-            place: self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, false), Mover::place),
+            place: placed(self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, false), Mover::place)),
         };
         let held = self.grab.as_ref().filter(|g| g.is_drag);
         use_scene(Scene {
@@ -679,10 +830,12 @@ impl Panel {
             size: self.size(),
             stage: self.stage.value,
             layout: content.layout(),
+            left,
             is_loose: self.is_loose,
             held: held.and_then(|g| dials.iter().position(|d| d.provider == g.provider)),
             handle: self.value("handle", "").unwrap_or(0.0).max(0.0),
-            grows_up: self.grows_up,
+            grows_up: self.anchor.grows_up,
+            from_right: self.anchor.from_right,
             detail: self.detail,
             clarity: self.value("detail", "").unwrap_or(1.0),
             is_open: self.is_open,
@@ -699,9 +852,16 @@ impl Panel {
     pub fn draw(&mut self, content: &Content) {
         let size = self.size();
         let (width, height) = pixel_size(size, self.scale);
+        let margin = self.pixels(MARGIN);
+        let (left, top) = self.corner();
         if let Some(b) = &mut self.backdrop {
-            let largest = content.largest(self.scale);
-            b.offset = (if self.from_right { largest.0 - size.0 } else { 0.0 }, if self.grows_up { largest.1 - size.1 } else { 0.0 });
+            let ((x, y), scale) = self.behind;
+            let view = (((left - margin - x) as f64 / scale, (top - margin - y) as f64 / scale), self.scale / scale, content.tint);
+            // While the card is carried, everything behind it moves.
+            if (self.carry.is_some() || self.stretch.is_some() || b.tint != content.tint) && (b.offset, b.zoom, b.tint) != view {
+                self.sheet = None;
+            }
+            (b.offset, b.zoom, b.tint) = view;
         }
         if self.picture.as_ref().is_none_or(|p| (p.width, p.height) != (width, height)) {
             self.picture = Picture::new(width, height);
@@ -715,8 +875,6 @@ impl Panel {
         });
         (self.ink, self.sheet) = (Some(ink), sheet);
 
-        let margin = (MARGIN * self.scale).round() as i32;
-        let (left, top) = self.corner(content);
         let place = (left - margin, top - margin, self.alpha());
         if touched.is_some() || place != self.shown {
             present(self.window, &picture, place.0, place.1, place.2, touched);
@@ -730,39 +888,29 @@ impl Panel {
         self.scene(content, |s| s.hit(x as f64 / self.scale, y as f64 / self.scale))
     }
 
-    pub fn glass_top(&self) -> i32 {
-        let mut frame = RECT::default();
-        unsafe { GetWindowRect(self.window, &mut frame) };
-        frame.top + (MARGIN * self.scale).round() as i32
+    /// Which corner stays put depends on where the card is. Below, details open under the dials as long as there is room.
+    pub fn lean(&mut self, screen: &Screen, content: &Content) {
+        let glass = self.frame();
+        let from_right = glass.left + glass.right > screen.work.left + screen.work.right;
+        let grows_up = glass.top + self.pixels(content.deepest(content.layout().height())) > screen.work.bottom;
+        self.anchor = Anchor {
+            x: if from_right { glass.right } else { glass.left },
+            y: if grows_up { glass.bottom } else { glass.top },
+            from_right,
+            grows_up,
+        };
     }
 
-    pub fn glass_bottom(&self) -> i32 {
-        let mut frame = RECT::default();
-        unsafe { GetWindowRect(self.window, &mut frame) };
-        frame.bottom - (MARGIN * self.scale).round() as i32
-    }
-
-    /// A narrow panel grows away from the nearer side of the screen.
-    pub fn lean(&mut self, screen: &Screen) {
-        let middle = self.left + (self.size().0 * self.scale / 2.0) as i32;
-        self.from_right = middle > (screen.work.left + screen.work.right) / 2;
-    }
-
-    /// Keep a pinned panel on its screen, and pick the direction with room to grow.
-    pub fn fit_on(&mut self, screen: &Screen, content: &Content) {
-        if self.scale != screen.scale {
-            self.scale = screen.scale;
-            self.ink = None;
-            self.sheet = None;
-        }
-        let (width, height) = content.largest(screen.scale);
-        let pixels = |points: f64| (points * screen.scale).round() as i32;
+    /// Keep a pinned card on its screen, at the size that was chosen for it.
+    pub fn fit_on(&mut self, screen: &Screen, zoom: f64, content: &Content) {
+        self.dpi = screen.scale;
+        self.resize(content.zoom_on(screen, zoom));
+        let RECT { left, top, right, bottom } = self.frame();
         let work = screen.work;
-        let gap = pixels(width - self.size().0);
-        let seen = self.left + if self.from_right { gap } else { 0 };
-        self.lean(screen);
-        self.left = (seen - if self.from_right { gap } else { 0 }).min(work.right - pixels(width)).max(work.left);
-        self.edge = self.edge.min(work.bottom - pixels(height)).max(work.top);
+        self.stand_at((left.min(work.right - (right - left)).max(work.left), top.min(work.bottom - (bottom - top)).max(work.top)));
+        if !self.is_open {
+            self.lean(screen, content);
+        }
     }
 }
 

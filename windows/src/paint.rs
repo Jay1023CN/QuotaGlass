@@ -4,30 +4,34 @@
 use crate::festival::{Band, Festival, INNER, MARKS, OUTER};
 use crate::layout::{Layout, Place, LAYOUTS, ROW};
 use crate::motion::{Confetti, Glow};
-use crate::view::{percent, Dial, Line, Reading};
+use crate::view::{percent, Dial, Hand, Line, Reading};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
 /// Room around the glass for its soft shadow.
 pub const MARGIN: f64 = 16.0;
-const RADIUS: f64 = 34.0;
+const RADIUS: f64 = 24.0;
 /// How much further than a circle's a continuous corner reaches along the edges.
 const REACH: f64 = 1.528665;
-const LINE: f64 = 26.0;
-const HEADER: f64 = 30.0;
-const BOTTOM: f64 = 14.0;
-const SIDE: f64 = 24.0;
+const LINE: f64 = 23.0;
+const HEADER: f64 = 36.0;
+const BOTTOM: f64 = 13.0;
+const SIDE: f64 = 18.0;
+/// Text in the detail.
+const PLAIN: f64 = 13.5;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// What the glass itself is tinted with.
-const DEEP: [f64; 3] = [0.05, 0.09, 0.24];
+const DEEP: [f64; 3] = [0.05, 0.08, 0.17];
+/// Bright places behind it are dimmed with this.
+const SHADE: [f32; 3] = [0.07, 0.08, 0.12];
+/// How much of it goes over what shines through: from clear to solid.
+pub const TINTS: [f64; 3] = [0.22, 0.38, 0.58];
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
 
-/// On a narrow panel the two columns go one under the other.
-pub fn detail_height(r: &Reading, is_narrow: bool) -> f64 {
-    let (left, right) = (r.windows.len(), r.notes.len());
-    HEADER + if is_narrow { left + right } else { left.max(right) } as f64 * LINE + BOTTOM
+pub fn detail_height(r: &Reading) -> f64 {
+    HEADER + (r.windows.len() + r.notes.len()) as f64 * LINE + BOTTOM
 }
 
 /// Premultiplied BGRA, the layout Windows wants for a window with transparency.
@@ -55,6 +59,9 @@ pub enum Font {
 pub trait Type {
     /// White-on-nothing text of the given pixel height, trimmed to its advance width.
     fn draw(&mut self, text: &str, font: Font, pixels: f64) -> Mask;
+
+    /// Other sizes come next.
+    fn forget(&mut self) {}
 }
 
 /// Text or a mark, with the soft shadow it casts. The shadow reaches `room` pixels further on every side.
@@ -113,27 +120,33 @@ impl Ink {
         self.keep(id, None, size, |_, pixels| logo(id, pixels))
     }
 
-    /// As wide as `limit` allows, with an ellipsis where it was cut.
+    /// Everything drawn so far was for another size.
+    pub fn rescale(&mut self, scale: f64) {
+        self.scale = scale;
+        self.prints.clear();
+        self.fonts.forget();
+    }
+
+    /// Text wider than `limit` gets smaller. It is never cut.
     fn fitted(&mut self, text: &str, font: Font, size: f64, limit: f64) -> Rc<Print> {
-        let mut print = self.text(text, font, size);
-        let mut short: Vec<char> = text.chars().collect();
-        while print.ink.width as f64 > limit * self.scale && short.pop().is_some() {
-            let clipped: String = short.iter().collect::<String>().trim_end().to_owned() + "…";
-            print = self.text(&clipped, font, size);
-        }
-        print
+        let print = self.text(text, font, size);
+        let excess = print.ink.width as f64 / (limit.max(1.0) * self.scale);
+        if excess > 1.0 { self.text(text, font, size / excess * 0.99) } else { print }
     }
 }
 
 /// The frosted picture of what lies behind the glass, one cell every `CELL` points.
 /// It covers the canvas and `BLEED` points around it, so the blur has something to work with at the edges.
-#[derive(PartialEq)]
 pub struct Backdrop {
     pub width: usize,
     pub height: usize,
     cells: Vec<[f32; 3]>,
-    /// How far into the picture the canvas starts, in points. What grows upward or to the left moves within it.
+    /// How far into the picture the canvas starts, in the picture's points. The card moves within it.
     pub offset: (f64, f64),
+    /// How many of the picture's points one of the canvas is, while the card is being made larger.
+    pub zoom: f64,
+    /// How much of the glass' own color covers it.
+    pub tint: f64,
 }
 
 pub const CELL: f64 = 4.0;
@@ -155,10 +168,17 @@ impl Backdrop {
                 let c = [red[i], green[i], blue[i]].map(|v| v as f32 / 255.0);
                 // Blurring greys colors; frosted glass on the Mac brings them back.
                 let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-                c.map(|v| (grey + (v - grey) * 1.35).clamp(0.0, 1.0))
+                // White text must stay easy to read on a white desktop, so bright places are dimmed most.
+                let dim = 0.55 * grey;
+                [0, 1, 2].map(|i| (grey + (c[i] - grey) * 1.35).clamp(0.0, 1.0) * (1.0 - dim) + SHADE[i] * dim)
             })
             .collect();
-        Self { width, height, cells, offset: (0.0, 0.0) }
+        Self { width, height, cells, offset: (0.0, 0.0), zoom: 1.0, tint: TINTS[1] }
+    }
+
+    /// Shows the same, wherever the card is.
+    pub fn is_like(&self, other: &Backdrop) -> bool {
+        (self.width, &self.cells) == (other.width, &other.cells)
     }
 
     /// The color at a point of the canvas, in points.
@@ -175,11 +195,11 @@ impl Backdrop {
 
     /// The two cells a point lies between, and how close it is to the second.
     fn column(&self, x: f64) -> (usize, usize, f64) {
-        between(x + self.offset.0, self.width)
+        between(x * self.zoom + self.offset.0, self.width)
     }
 
     fn line(&self, y: f64) -> (usize, usize, f64) {
-        between(y + self.offset.1, self.height)
+        between(y * self.zoom + self.offset.1, self.height)
     }
 }
 
@@ -378,7 +398,10 @@ fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), r
             lay([0.0; 3], 0.22 * below * (1.0 - away).powi(2) * (1.0 - cover));
         }
         if cover > 0.0 {
-            lay(mix(behind, DEEP, if backdrop.is_some() { 0.24 } else { 1.0 }), if backdrop.is_some() { cover } else { 0.62 * cover });
+            match backdrop {
+                Some(b) => lay(mix(behind, DEEP, b.tint), cover),
+                None => lay(DEEP, 0.72 * cover),
+            }
             // Light from the upper left, answered at the lower right.
             let facing = nx * -0.55 + ny * -0.84;
             let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
@@ -445,27 +468,53 @@ pub struct Pose {
 }
 
 /// How wide a dial's small text is.
-pub fn rows_width(dial: &Dial, ink: &mut Ink) -> f64 {
-    let [title, value, caption] = row_columns(dial, ink);
-    KEY + title + GAP + value + if caption > 0.0 { GAP + caption } else { 0.0 }
+pub fn rows_width(dial: &Dial, is_alone: bool, ink: &mut Ink) -> f64 {
+    let lines: Vec<_> = dial.hands.iter().map(|h| words(h, is_alone)).collect();
+    Columns::new(&lines, is_alone, ink).width()
 }
 
 /// Room for the bar in the ring's color.
-const KEY: f64 = 9.0;
-const GAP: f64 = 9.0;
-const SMALL: f64 = 12.5;
+const KEY: f64 = 8.0;
+const GAP: f64 = 6.0;
 
-fn row_columns(dial: &Dial, ink: &mut Ink) -> [f64; 3] {
-    let mut widest = [0.0; 3];
-    for hand in &dial.hands {
-        for (w, (text, font)) in widest.iter_mut().zip([(&hand.title, Font::Text), (&hand.value, Font::Strong), (&hand.caption, Font::Text)]) {
+/// Title, share and countdown. Dials side by side only have room for the short ones.
+fn words(hand: &Hand, is_alone: bool) -> [String; 3] {
+    let (title, caption) = if is_alone { (&hand.title, &hand.caption) } else { (&hand.short_title, &hand.short_caption) };
+    [title.clone(), if hand.remaining.is_some() { hand.value.clone() } else { String::new() }, caption.clone()]
+}
+
+/// The small text under a dial lines up in columns.
+#[derive(Clone, Copy, PartialEq)]
+struct Columns {
+    widths: [f64; 3],
+    size: f64,
+}
+
+impl Columns {
+    /// A long row takes slightly smaller letters. It is never cut.
+    fn new(lines: &[[String; 3]], is_alone: bool, ink: &mut Ink) -> Self {
+        let limit = if is_alone { 146.0 } else { 104.0 };
+        let full = Self::measured(lines, 13.5, ink);
+        if full.width() > limit { Self::measured(lines, (13.5 * limit / full.width()).max(11.5), ink) } else { full }
+    }
+
+    fn measured(lines: &[[String; 3]], size: f64, ink: &mut Ink) -> Self {
+        let mut widths = [0.0; 3];
+        for (text, (width, font)) in lines.iter().flat_map(|l| l.iter().zip([0, 1, 2])).map(|(t, i)| (t, (i, FONTS[i]))) {
             if !text.is_empty() {
-                *w = f64::max(*w, ink.text(text, font, SMALL).ink.width as f64 / ink.scale);
+                widths[width] = f64::max(widths[width], ink.text(text, font, size).ink.width as f64 / ink.scale);
             }
         }
+        Self { widths, size }
     }
-    widest
+
+    fn width(&self) -> f64 {
+        let [title, value, caption] = self.widths;
+        KEY + title + if value > 0.0 { GAP + value } else { 0.0 } + if caption > 0.0 { GAP + caption } else { 0.0 }
+    }
 }
+
+const FONTS: [Font; 3] = [Font::Text, Font::Strong, Font::Text];
 
 impl Pose {
     pub fn resting(dial: &Dial, place: Place) -> Self {
@@ -596,9 +645,9 @@ impl<'a> Pen<'a> {
 /// A part of the panel that is drawn on its own, and only again when it looks different.
 #[derive(Clone, PartialEq)]
 enum Part {
-    Face { provider: String, rings: Vec<Look>, festival: Festival, place: Place, zoom: f64, number: String, alpha: f64, empty: bool },
-    Rows { provider: String, lines: Vec<[String; 3]>, columns: [f64; 3], corner: (f64, f64), alpha: f64, focus: bool },
-    Dots { chosen: Layout, count: usize, y: f64 },
+    Face { provider: String, rings: Vec<Look>, festival: Festival, place: Place, zoom: f64, number: String, fit: f64, alpha: f64, empty: bool },
+    Rows { provider: String, lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), alpha: f64, focus: bool },
+    Dots { chosen: Layout, count: usize, x: f64, y: f64 },
     Detail { reading: Reading, updated: String, alpha: f64, bottom: f64 },
     Failure(String),
     Handle(f64),
@@ -669,14 +718,17 @@ pub struct Scene<'a> {
     /// How far down the dials' part reaches, and the layout it is in or on the way to.
     pub stage: f64,
     pub layout: Layout,
+    /// Where the dials' part starts. A single dial stays in its corner when the card widens to the left.
+    pub left: f64,
     /// The dials are not where they will rest.
     pub is_loose: bool,
     /// The dial in your hand, drawn over the others.
     pub held: Option<usize>,
     /// How clearly the handle on the free edge shows.
     pub handle: f64,
-    /// The free edge is the upper one.
+    /// The free edge is the upper one, and the free side the left one.
     pub grows_up: bool,
+    pub from_right: bool,
     /// The provider whose detail shows as far as the height allows, and how clearly.
     pub detail: Option<usize>,
     pub clarity: f64,
@@ -691,9 +743,9 @@ pub struct Scene<'a> {
     pub confetti: Option<Confetti>,
 }
 
-pub const FAILURE: f64 = 34.0;
+pub const FAILURE: f64 = 28.0;
 /// From one dot to the next.
-const DOTS: f64 = 22.0;
+const DOTS: f64 = 16.0;
 
 /// Points that come out as whole pixels.
 pub fn whole(points: f64, scale: f64) -> f64 {
@@ -712,6 +764,7 @@ impl Scene<'_> {
             bottom: pixels(bottom, height),
         };
         let mut parts = Vec::new();
+        let is_alone = self.dials.len() == 1;
         let mut dials: Vec<usize> = (0..self.dials.len()).collect();
         dials.sort_by_key(|i| self.held == Some(*i));
         for index in dials {
@@ -719,7 +772,7 @@ impl Scene<'_> {
             let place = pose.place;
             let alpha = if dial.is_stale { 0.6 } else { 1.0 } * pose.presence;
             let outer = dial.hands.len() - 1;
-            let (mut rings, mut lines) = (Vec::new(), Vec::new());
+            let (mut rings, mut lines, mut number) = (Vec::new(), Vec::new(), String::new());
             for (i, (hand, level)) in dial.hands.iter().zip(&pose.levels).enumerate() {
                 let target = hand.remaining.unwrap_or(0.0);
                 // Whole marks at rest, parts of one on the way there.
@@ -731,8 +784,14 @@ impl Scene<'_> {
                     glow: pose.glows[i],
                 });
                 let is_still = self.is_clock || hand.remaining.is_none() || *level == target;
-                let value = if is_still { hand.value.clone() } else { percent(*level) };
-                lines.push([hand.title.clone(), value, hand.caption.clone()]);
+                let mut line = words(hand, is_alone);
+                if !is_still {
+                    line[1] = percent(*level);
+                }
+                if i == dial.tightest() {
+                    number = if is_still { hand.value.clone() } else { line[1].clone() };
+                }
+                lines.push(line);
             }
             let zoom = place.scale * (1.0 + LIFT * pose.lift);
             let face = Part::Face {
@@ -741,15 +800,17 @@ impl Scene<'_> {
                 festival: self.festival.filter(|_| !self.is_clock).unwrap_or_default(),
                 place,
                 zoom,
-                number: lines[dial.tightest()][1].clone(),
+                number,
+                // Three digits need a little less room inside two rings.
+                fit: if outer > 0 && dial.hands[dial.tightest()].remaining.is_some_and(|r| r >= 99.5) { 0.78 } else { 1.0 },
                 alpha,
                 empty: dial.hands[0].remaining.is_none(),
             };
             let (left, top) = (place.x + place.rows_x, place.y + place.rows_y);
-            let columns = row_columns(dial, ink);
-            let across = KEY + columns.iter().sum::<f64>() + 2.0 * GAP;
+            let columns = Columns::new(&lines, is_alone, ink);
+            let across = columns.width();
             // The small text is either below the dial or beside it.
-            let reach = 62.0 * zoom;
+            let reach = 60.0 * zoom;
             let is_below = place.rows_x < 0.0;
             let bottom = if is_below && !self.is_loose { (place.y + reach).min(top - 1.0) } else { place.y + reach };
             parts.push((area(place.x - reach, place.y - reach, place.x + reach, bottom), face));
@@ -758,14 +819,14 @@ impl Scene<'_> {
             parts.push((rows, Part::Rows { provider: dial.provider.clone(), lines, columns, corner: (left, top), alpha: alpha * pose.rows, focus }));
         }
 
+        let (x, y) = self.dots();
+        let count = if is_alone { 2 } else { 3 };
+        parts.push((area(x - 24.0, y - 4.0, x + 24.0, y + 4.0), Part::Dots { chosen: self.layout, count, x, y }));
         let middle = width / 2.0;
-        let y = self.stage - 11.0;
-        let count = if self.dials.len() > 1 { 3 } else { 2 };
-        parts.push((area(middle - 34.0, y - 5.0, middle + 34.0, y + 5.0), Part::Dots { chosen: self.layout, count, y }));
 
         let bottom = height - if self.failure.is_some() { FAILURE } else { 0.0 };
         if let Some(reading) = self.detail.map(|i| &self.readings[i]).filter(|_| bottom > self.stage + 1.0) {
-            let full = detail_height(reading, self.is_narrow());
+            let full = detail_height(reading);
             let open = ((bottom - self.stage) / full).min(1.0);
             let detail = Part::Detail {
                 reading: reading.clone(),
@@ -773,24 +834,25 @@ impl Scene<'_> {
                 alpha: open * self.clarity,
                 bottom: self.stage + full * open,
             };
-            parts.push((area(12.0, self.stage, width - 12.0, bottom), detail));
+            parts.push((area(8.0, self.stage, width - 8.0, bottom), detail));
         }
         if let Some(message) = self.failure {
-            parts.push((area(12.0, height - FAILURE, width - 12.0, height - 8.0), Part::Failure(message.to_owned())));
+            parts.push((area(8.0, height - FAILURE, width - 8.0, height - 6.0), Part::Failure(message.to_owned())));
         }
         if self.handle > 0.0 {
             let y = self.handle_at();
-            parts.push((area(middle - 46.0, y - 2.5, middle + 46.0, y + 2.5), Part::Handle(self.handle)));
+            parts.push((area(middle - 34.0, y - 2.5, middle + 34.0, y + 2.5), Part::Handle(self.handle)));
         }
         parts
     }
 
-    fn is_narrow(&self) -> bool {
-        self.dials.len() < 3 && self.layout != Layout::Hero
+    /// The middle of the dots.
+    fn dots(&self) -> (f64, f64) {
+        (self.left + self.layout.width(self.dials.len()) / 2.0, self.stage - 10.0)
     }
 
     fn handle_at(&self) -> f64 {
-        if self.grows_up { 2.5 } else { self.size.1 - 2.5 }
+        if self.grows_up { 3.5 } else { self.size.1 - 3.5 }
     }
 
     /// Bring `picture` up to date, drawing only what changed since last time. Returns the area touched.
@@ -876,47 +938,48 @@ impl Scene<'_> {
         // Points from the glass' corner to pixels in the piece.
         let at = |x: f64, y: f64| ((MARGIN + x) * scale - corner.0 as f64, (MARGIN + y) * scale - corner.1 as f64);
         match part {
-            Part::Face { provider, rings, festival, place, zoom, number, alpha, empty } => {
+            Part::Face { provider, rings, festival, place, zoom, number, fit, alpha, empty } => {
                 for look in rings {
                     ring(piece, provider, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha);
                 }
                 let (x, y) = (MARGIN + place.x, MARGIN + place.y);
-                pen.logo(provider, x, y + place.logo_y * zoom, 24.0 * place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
+                pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
                 if place.number_alpha > 0.004 {
-                    pen.figure(number, place.number_size * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0));
+                    pen.figure(number, place.number_size * fit * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0));
                 }
             }
-            Part::Rows { provider, lines, columns: [title_width, value_width, _], corner: (left, top), alpha, focus } => {
+            Part::Rows { provider, lines, columns, corner: (left, top), alpha, focus } => {
+                let Columns { widths: [title_width, value_width, _], size } = columns;
                 for (i, [title, value, caption]) in lines.iter().enumerate() {
                     let y = top + ROW * (i as f64 + 0.5);
                     // A short bar in the ring's color says which ring this is.
-                    piece.stroke(at(left + 1.5, y - 3.5), at(left + 1.5, y + 3.5), 3.0 * scale, tint(provider, i + 1 < lines.len(), 0.0), 0.88 * alpha);
+                    piece.stroke(at(left + 1.5, y - 3.5), at(left + 1.5, y + 3.5), 3.0 * scale, tint(provider, i + 1 < lines.len(), 0.0), *alpha);
                     let (left, y) = (MARGIN + left + KEY, MARGIN + y);
-                    let right = left + title_width + GAP + value_width;
-                    pen.text(title, Font::Text, SMALL, left, y, 0.0, 0.88 * alpha, f64::MAX);
-                    pen.text(value, Font::Strong, SMALL, right, y, 1.0, *alpha, f64::MAX);
-                    pen.text(caption, Font::Text, SMALL, right + GAP, y, 0.0, 0.7 * alpha, f64::MAX);
+                    let right = left + title_width + if *value_width > 0.0 { GAP + value_width } else { 0.0 };
+                    pen.text(title, Font::Text, *size, left, y, 0.0, 0.92 * alpha, f64::MAX);
+                    pen.text(value, Font::Strong, *size, right, y, 1.0, *alpha, f64::MAX);
+                    pen.text(caption, Font::Text, *size, right + GAP, y, 0.0, 0.92 * alpha, f64::MAX);
                 }
                 if *focus {
-                    let (y, x) = (top + ROW * lines.len() as f64 + 3.0, left + (KEY + title_width + GAP + value_width) / 2.0);
+                    let (y, x) = (top + ROW * lines.len() as f64 + 2.0, left + columns.width() / 2.0);
                     piece.stroke(at(x - 9.0, y), at(x + 9.0, y), 2.0 * scale, WHITE, 0.9);
                 }
             }
-            Part::Dots { chosen, count, y } => {
+            Part::Dots { chosen, count, x, y } => {
                 for (i, (layout, _)) in LAYOUTS.iter().take(*count).enumerate() {
-                    let dot = at(self.size.0 / 2.0 + (i as f64 - (*count as f64 - 1.0) / 2.0) * DOTS, *y);
-                    let (size, alpha) = if layout == chosen { (6.9, 0.95) } else { (6.0, 0.35) };
+                    let dot = at(x + (i as f64 - (*count as f64 - 1.0) / 2.0) * DOTS, *y);
+                    let (size, alpha) = if layout == chosen { (5.8, 0.95) } else { (5.0, 0.35) };
                     piece.stroke(dot, dot, size * scale, WHITE, alpha);
                 }
             }
             Part::Handle(alpha) => {
-                let (x, y, half) = (self.size.0 / 2.0, self.handle_at(), 30.0 + 10.0 * alpha);
-                piece.stroke(at(x - half, y), at(x + half, y), 3.0 * scale, WHITE, 0.75 * alpha);
+                let (x, y, half) = (self.size.0 / 2.0, self.handle_at(), 23.0 + 8.0 * alpha);
+                piece.stroke(at(x - half, y), at(x + half, y), 3.0 * scale, WHITE, 0.8 * alpha);
             }
             Part::Detail { reading, updated, alpha, bottom } => self.detail(&mut pen, piece, corner, reading, updated, *alpha, *bottom),
             Part::Failure(message) => {
                 let (x, y) = (MARGIN + self.size.0 / 2.0, MARGIN + self.size.1 - FAILURE + 10.0);
-                pen.text(message, Font::Text, 11.5, x, y, 0.5, 1.0, self.size.0 - 2.0 * SIDE);
+                pen.text(message, Font::Text, 12.5, x, y, 0.5, 1.0, self.size.0 - 2.0 * SIDE);
             }
         }
         pen.print(piece, corner);
@@ -928,35 +991,30 @@ impl Scene<'_> {
         let (left, right) = (MARGIN + SIDE, MARGIN + width - SIDE);
         // Rows appear as the glass reaches them.
         let alpha = |y: f64| alpha * ((MARGIN + bottom - y - 8.0) / 10.0).clamp(0.0, 1.0);
-        let y = MARGIN + self.stage + HEADER / 2.0;
-        pen.text(reading.name, Font::Strong, 14.0, left, y, 0.0, alpha(y), 200.0);
-        pen.text(updated, Font::Text, 11.5, right - 28.0, y, 1.0, alpha(y), 160.0);
+        let scale = pen.ink.scale;
+        let at = |x: f64, y: f64| (x * scale - corner.0 as f64, y * scale - corner.1 as f64);
+        let top = MARGIN + self.stage + 0.5;
+        piece.stroke(at(left, top), at(right, top), 1.0, WHITE, 0.18 * alpha(top));
+        let y = MARGIN + self.stage + 1.0 + HEADER / 2.0;
+        pen.text(reading.name, Font::Strong, 15.0, left, y, 0.0, alpha(y), 170.0);
+        pen.text(updated, Font::Text, 12.0, right - 26.0, y, 1.0, 0.76 * alpha(y), 120.0);
         for i in 0..3 {
-            let scale = pen.ink.scale;
-            let dot = ((right - 12.5 + i as f64 * 5.0) * scale - corner.0 as f64, y * scale - corner.1 as f64);
+            let dot = at(right - 12.5 + i as f64 * 5.5, y);
             piece.stroke(dot, dot, 3.0 * scale, WHITE, alpha(y));
         }
-        let split = left + ((width - 2.0 * SIDE) * 0.42).round();
-        let first = y + (HEADER + LINE) / 2.0;
-        let columns = if self.is_narrow() {
-            [(&reading.windows, left, right, first), (&reading.notes, left, right, first + LINE * reading.windows.len() as f64)]
-        } else {
-            [(&reading.windows, left, split, first), (&reading.notes, split + 24.0, right, first)]
-        };
-        for (lines, left, right, first) in columns {
-            let mut y = first;
-            for line in lines {
-                match line {
-                    Line::Group(name) => {
-                        pen.text(name, Font::Strong, 11.5, left, y, 0.0, alpha(y), right - left);
-                    }
-                    Line::Pair(title, value) => {
-                        let used = pen.text(value, Font::Text, 11.5, right, y, 1.0, alpha(y), right - left);
-                        pen.text(title, Font::Text, 11.5, left, y, 0.0, alpha(y), right - left - used - 6.0);
-                    }
+        let mut y = MARGIN + self.stage + HEADER + LINE / 2.0;
+        for line in reading.windows.iter().chain(&reading.notes) {
+            match line {
+                Line::Group(name) => {
+                    pen.text(name, Font::Strong, PLAIN, left, y, 0.0, alpha(y), right - left);
                 }
-                y += LINE;
+                Line::Pair(title, value) => {
+                    let used = if value.is_empty() { 0.0 } else { 8.0 + pen.text(value, Font::Strong, PLAIN, right, y, 1.0, alpha(y), (right - left) * 0.7) };
+                    let clear = if value.is_empty() { 1.0 } else { 0.86 };
+                    pen.text(title, Font::Text, PLAIN, left, y, 0.0, clear * alpha(y), right - left - used);
+                }
             }
+            y += LINE;
         }
     }
 
@@ -964,7 +1022,13 @@ impl Scene<'_> {
     pub fn hit(&self, x: f64, y: f64) -> Hit {
         let (x, y) = (x - MARGIN, y - MARGIN);
         let (width, height) = self.size;
-        let on_edge = if self.grows_up { (-6.0..9.0).contains(&y) } else { (height - 9.0..height + 6.0).contains(&y) };
+        // The corner that is free to move makes the whole card larger.
+        let across = if self.from_right { x } else { width - x };
+        let down = if self.grows_up { y } else { height - y };
+        if (-5.0..18.0).contains(&across) && (-5.0..18.0).contains(&down) {
+            return Hit::Corner;
+        }
+        let on_edge = (-5.0..8.0).contains(&down);
         if on_edge && self.layout != Layout::Hero && (RADIUS..width - RADIUS).contains(&x) {
             return Hit::Edge;
         }
@@ -972,17 +1036,17 @@ impl Scene<'_> {
             return Hit::Outside;
         }
         let count = if self.dials.len() > 1 { 3 } else { 2 };
-        let dot = ((x - width / 2.0) / DOTS + count as f64 / 2.0).floor();
-        if (self.stage - 20.0..self.stage).contains(&y) && (0.0..count as f64).contains(&dot) {
+        let dot = ((x - self.dots().0) / DOTS + count as f64 / 2.0).floor();
+        if (self.stage - 19.0..self.stage - 1.0).contains(&y) && (0.0..count as f64).contains(&dot) {
             return Hit::Dot(LAYOUTS[dot as usize].0);
         }
-        let on_dial = |p: Place| {
+        let on_dial = |p: Place, rows: usize| {
             let (left, top) = (p.x + p.rows_x, p.y + p.rows_y);
-            (x - p.x).hypot(y - p.y) < 56.0 * p.scale || ((left..left + 170.0).contains(&x) && (top..top + 2.0 * ROW).contains(&y))
+            (x - p.x).hypot(y - p.y) < 56.0 * p.scale || ((left..left + if self.dials.len() > 1 { 108.0 } else { 146.0 }).contains(&x) && (top..top + ROW * rows as f64).contains(&y))
         };
-        if let Some(i) = self.poses.iter().position(|p| on_dial(p.place)) {
+        if let Some(i) = self.poses.iter().position(|p| on_dial(p.place, p.levels.len())) {
             Hit::Dial(i)
-        } else if self.is_open && (self.stage..self.stage + HEADER).contains(&y) && x > width - SIDE - 20.0 {
+        } else if self.is_open && (self.stage..self.stage + HEADER).contains(&y) && x > width - SIDE - 22.0 {
             Hit::More
         } else {
             Hit::Glass
@@ -1000,6 +1064,8 @@ pub enum Hit {
     Dot(Layout),
     /// The edge that can be pulled.
     Edge,
+    /// The corner that makes everything larger.
+    Corner,
     More,
 }
 
@@ -1066,6 +1132,131 @@ fn marks(canvas: &mut Canvas, (x, y): (f64, f64), size: f64, count: usize, lowes
         let width = size * if count == 12 { 0.095 } else { 0.067 };
         canvas.stroke(at(0.27), at(0.45), width, if on { color } else { ink }, if on { 1.0 } else { 0.35 });
     }
+}
+
+// ---- What is new ----
+
+/// How wide the sheet with a version's notes is, and how far its text stays from the edge.
+pub const LETTER: f64 = 480.0;
+const INSET: f64 = 30.0;
+const BUTTON: f64 = 34.0;
+
+/// A title, what changed, and buttons. Everything has its place before anything is drawn.
+pub struct Letter {
+    pub height: f64,
+    /// Text, font, size, height of its middle and how clear it is.
+    lines: Vec<(String, Font, f64, f64, f64)>,
+    /// Name, left edge and width.
+    buttons: Vec<(String, f64, f64)>,
+}
+
+impl Letter {
+    /// Items that would make it higher than `limit` are left out; the button for all notes has them.
+    pub fn new(title: &str, subtitle: &str, items: &[(String, String)], names: Vec<String>, limit: f64, ink: &mut Ink) -> Self {
+        let mut lines = vec![(title.to_owned(), Font::Strong, 20.0, INSET + 11.0, 1.0), (subtitle.to_owned(), Font::Text, 13.5, INSET + 38.0, 0.72)];
+        let mut y = INSET + 58.0;
+        for (head, body) in items {
+            let mut item = Vec::new();
+            let mut end = y + 12.0;
+            for (text, font, size, alpha) in [(head, Font::Strong, 15.0, 1.0), (body, Font::Text, 14.0, 0.85)] {
+                for line in wrapped(text, font, size, LETTER - 2.0 * INSET, ink) {
+                    item.push((line, font, size, end + 12.0, alpha));
+                    end += 24.0;
+                }
+            }
+            if end + 32.0 + BUTTON + INSET > limit {
+                break;
+            }
+            lines.extend(item);
+            y = end;
+        }
+        let height = y + 26.0 + BUTTON + 24.0;
+        // The last button is the one most people want. The first stands apart on the left.
+        let mut right = LETTER - INSET + 4.0;
+        let count = names.len();
+        let mut buttons: Vec<_> = names
+            .into_iter()
+            .enumerate()
+            .rev()
+            .map(|(i, name)| {
+                let width = ink.text(&name, Font::Strong, 14.0).ink.width as f64 / ink.scale + 34.0;
+                let left = if i == 0 && count > 1 { INSET - 4.0 } else { right - width };
+                right = left - 10.0;
+                (name, left, width)
+            })
+            .collect();
+        buttons.reverse();
+        Self { height, lines, buttons }
+    }
+
+    fn button_y(&self) -> f64 {
+        self.height - 24.0 - BUTTON / 2.0
+    }
+
+    /// The button at a point given in points from the canvas corner.
+    pub fn hit(&self, x: f64, y: f64) -> Option<usize> {
+        let (x, y) = (x - MARGIN, y - MARGIN);
+        let is_row = (y - self.button_y()).abs() <= BUTTON / 2.0;
+        self.buttons.iter().position(|(_, left, width)| is_row && (*left..left + width).contains(&x))
+    }
+
+    pub fn draw(&self, hovered: Option<usize>, ink: &mut Ink, backdrop: Option<&Backdrop>) -> Canvas {
+        let scale = ink.scale;
+        let size = (whole(LETTER, scale), whole(self.height, scale));
+        let (w, h) = pixel_size(size, scale);
+        let mut canvas = Canvas::new(w, h);
+        glass(&mut canvas, 0..h, size, RADIUS, scale, backdrop);
+        let y = MARGIN + self.button_y();
+        for (i, (_, left, width)) in self.buttons.iter().enumerate() {
+            let at = |x: f64| ((MARGIN + x) * scale, y * scale);
+            let is_main = i + 1 == self.buttons.len();
+            let (color, alpha) = if is_main { ([0.18, 0.50, 1.0], 0.92) } else { (WHITE, 0.13) };
+            let color = if hovered == Some(i) { mix(color, WHITE, 0.16) } else { color };
+            let alpha = if hovered == Some(i) && !is_main { 0.22 } else { alpha };
+            canvas.stroke(at(left + BUTTON / 2.0), at(left + width - BUTTON / 2.0), BUTTON * scale, color, alpha);
+        }
+        let mut pen = Pen::new(ink);
+        for (text, font, size, middle, alpha) in &self.lines {
+            pen.text(text, *font, *size, MARGIN + INSET, MARGIN + middle, 0.0, *alpha, LETTER - 2.0 * INSET);
+        }
+        for (name, left, width) in &self.buttons {
+            pen.text(name, Font::Strong, 14.0, MARGIN + left + width / 2.0, y, 0.5, 1.0, f64::MAX);
+        }
+        pen.print(&mut canvas, (0, 0));
+        canvas
+    }
+}
+
+/// Break text into lines. Chinese breaks anywhere except before a closing mark, other words stay whole.
+fn wrapped(text: &str, font: Font, size: f64, limit: f64, ink: &mut Ink) -> Vec<String> {
+    let mut pieces: Vec<String> = Vec::new();
+    for c in text.chars() {
+        let sticks = match pieces.last().and_then(|p| p.chars().last()) {
+            Some(last) => "，。、；：！？）」”%".contains(c) || "（「“".contains(last) || (c.is_ascii_graphic() && last.is_ascii_graphic()),
+            None => false,
+        };
+        match pieces.last_mut() {
+            Some(piece) if sticks => piece.push(c),
+            _ => pieces.push(c.into()),
+        }
+    }
+    let mut width = |text: &str| ink.fonts.draw(text, font, size * ink.scale).width as f64 / ink.scale;
+    let (mut lines, mut line, mut used) = (Vec::new(), String::new(), 0.0);
+    for piece in pieces {
+        let wide = width(&piece);
+        if used + wide > limit && !line.is_empty() {
+            lines.push(std::mem::take(&mut line).trim_end().to_owned());
+            used = 0.0;
+        }
+        if !(line.is_empty() && piece == " ") {
+            line.push_str(&piece);
+            used += wide;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 // ---- Provider marks ----
@@ -1247,7 +1438,7 @@ mod tests {
 
     #[test]
     fn corners_are_continuous() {
-        let panel = Outline::new((552.0, 222.0), RADIUS);
+        let panel = Outline::new((344.0, 162.0), RADIUS);
         // The same corner cut as a circle, but the edge starts to bend earlier.
         let cut = RADIUS * (1.0 - 0.5f64.sqrt());
         assert!(panel.at(cut, cut).0.abs() < 1e-6);

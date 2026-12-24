@@ -1,21 +1,27 @@
-//! Read the public GitHub release, verify its asset, and replace the app after it exits.
+//! New versions from the public GitHub releases: finding one, fetching it, and swapping the program.
+//! Each step is a short run of this same program, so the one in the tray loads nothing for it.
 
-use crate::sources::data_dir;
-use crate::system::{fetch, fetch_release_asset, wide};
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, WAIT_OBJECT_0};
-use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
-use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, PostMessageW, IDYES, MB_OK, MB_YESNO, WM_CLOSE};
+use serde::{Deserialize, Serialize};
 
-pub const NOTES: &str = "https://github.com/Jay1023CN/QuotaGlass/releases/latest";
+pub const REPOSITORY: &str = "Jay1023CN/QuotaGlass";
+/// The Mac version looks for its own file in the same release.
 const ASSET: &str = "QuotaGlass-Windows-x64.exe";
-const REPOSITORY: &str = "Jay1023CN/QuotaGlass";
-static CHECKING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Update {
+    pub version: String,
+    pub notes: String,
+    tag: String,
+    /// SHA-256 of the file, as GitHub worked it out.
+    digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Answer {
+    Found(Update),
+    Current,
+    Failed,
+}
 
 #[derive(Deserialize)]
 struct Release {
@@ -32,98 +38,237 @@ struct Asset {
     digest: Option<String>,
 }
 
-fn version(value: &str) -> Option<[u32; 3]> {
-    let value = value.strip_prefix("windows-").unwrap_or(value);
-    let mut parts = value.strip_prefix('v').unwrap_or(value).split('.');
-    let numbers = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
+fn numbers(version: &str) -> Option<[u32; 3]> {
+    let mut parts = version.split('.').map(|p| p.parse().ok());
+    let numbers = [parts.next()??, parts.next()??, parts.next()??];
     parts.next().is_none().then_some(numbers)
 }
 
-fn dialog(owner: HWND, title: &str, body: &str, kind: u32) -> i32 {
-    unsafe { MessageBoxW(owner, wide(body).as_ptr(), wide(title).as_ptr(), kind) }
-}
-
-fn staged() -> PathBuf {
-    data_dir().join("updates").join("QuotaGlass.exe")
-}
-
-pub fn check(owner: HWND, manual: bool, automatic: bool) {
-    if CHECKING.swap(true, Ordering::Relaxed) { return; }
-    let owner = owner as usize;
-    std::thread::spawn(move || {
-        let owner = owner as HWND;
-        let result = run(owner, manual, automatic);
-        CHECKING.store(false, Ordering::Relaxed);
-        if let Err(problem) = result {
-            if manual || automatic { dialog(owner, "QuotaGlass 更新", problem, MB_OK); }
-        }
+/// The newest release that has a file for Windows, if it is newer than what is installed.
+pub fn newest(releases: &[u8], installed: &str) -> Answer {
+    let Ok(releases) = serde_json::from_slice::<Vec<Release>>(releases) else { return Answer::Failed };
+    let found = releases.into_iter().filter(|r| !r.draft && !r.prerelease).filter_map(|r| {
+        let version = r.tag_name.strip_prefix('v')?.to_owned();
+        let digest = r.assets.into_iter().find(|a| a.name == ASSET)?.digest?.strip_prefix("sha256:")?.to_lowercase();
+        Some((numbers(&version)?, Update { version, notes: r.body.unwrap_or_default(), tag: r.tag_name, digest }))
     });
+    match found.max_by_key(|(version, _)| *version) {
+        Some((version, update)) if Some(version) > numbers(installed) => Answer::Found(update),
+        _ => Answer::Current,
+    }
 }
 
-fn run(owner: HWND, manual: bool, automatic: bool) -> Result<(), &'static str> {
-    let data = fetch("api.github.com", &format!("/repos/{REPOSITORY}/releases?per_page=12"))
-        .ok_or("无法读取 GitHub Releases，请检查网络连接。")?;
-    let releases: Vec<Release> = serde_json::from_slice(&data).map_err(|_| "无法读取更新日志。")?;
-    let latest = releases.into_iter().filter(|release| !release.prerelease && !release.draft
-        && release.assets.iter().any(|asset| asset.name == ASSET && asset.digest.is_some()))
-        .filter_map(|release| Some((version(&release.tag_name)?, release)))
-        .max_by_key(|(version, _)| *version);
-    let Some((_, release)) = latest.filter(|(latest, _)| *latest > version(env!("CARGO_PKG_VERSION")).unwrap()) else {
-        if manual { dialog(owner, "QuotaGlass 更新", "没有可用的更新。", MB_OK); }
-        return Ok(());
-    };
-    if !automatic {
-        let notes: String = release.body.as_deref().unwrap_or("").chars().take(380).collect();
-        let question = format!("QuotaGlass {} 可以更新。下载并安装吗？\n\n{notes}", release.tag_name);
-        if dialog(owner, "QuotaGlass 更新", &question, MB_YESNO) != IDYES { return Ok(()); }
+/// What changed, as a heading and a text each, leaving out what is only about the Mac.
+pub fn items(notes: &str) -> Vec<(String, String)> {
+    let mut items: Vec<(String, String)> = Vec::new();
+    for line in notes.lines().filter_map(|l| l.trim().strip_prefix("- ")) {
+        let (head, body) = line.strip_prefix("**").and_then(|l| l.split_once("**")).unwrap_or(("", line));
+        if !head.starts_with("Mac") && !head.starts_with("macOS") {
+            let body = body.trim_start_matches(['：', ':', ' ']).replace("**", "").replace('`', "");
+            items.push((head.to_owned(), body));
+        }
     }
-    let digest = release.assets.iter().find(|asset| asset.name == ASSET).and_then(|asset| asset.digest.as_deref())
-        .ok_or("这次发布没有可校验的 Windows 安装包。")?;
-    let data = fetch_release_asset("github.com", &format!("/{REPOSITORY}/releases/download/{}/{ASSET}", release.tag_name))
-        .ok_or("无法下载 Windows 更新。")?;
-    if digest.to_ascii_lowercase() != format!("sha256:{:x}", Sha256::digest(&data)) {
-        return Err("安装包的 SHA-256 和 GitHub Release 不一致。");
-    }
-    let file = staged();
-    fs::create_dir_all(file.parent().unwrap()).map_err(|_| "无法建立更新目录。")?;
-    fs::write(&file, data).map_err(|_| "无法保存 Windows 更新。")?;
-    let installed = std::env::current_exe().map_err(|_| "无法找到现有的 QuotaGlass。")?;
-    Command::new(file).arg("--apply-update").arg(std::process::id().to_string()).arg(installed)
-        .spawn().map_err(|_| "无法启动更新程序。")?;
-    unsafe { PostMessageW(owner, WM_CLOSE, 0, 0); }
-    Ok(())
+    items
 }
 
-pub fn install(pid: u32, destination: &Path) -> std::io::Result<()> {
-    let file = std::env::current_exe()?;
-    if fs::canonicalize(&file)? != fs::canonicalize(staged())? {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Unknown update file"));
-    }
-    // SYNCHRONIZE grants waiting for the running app to exit.
-    let process = unsafe { OpenProcess(0x0010_0000, 0, pid) };
-    if !process.is_null() {
-        let result = unsafe { WaitForSingleObject(process, 15_000) };
-        unsafe { CloseHandle(process); }
-        if result != WAIT_OBJECT_0 { return Err(std::io::Error::other("QuotaGlass did not exit")); }
-    }
-    let next = destination.with_extension("update.exe");
-    let previous = destination.with_extension("previous.exe");
-    fs::copy(&file, &next)?;
-    if previous.exists() { fs::remove_file(&previous)?; }
-    fs::rename(destination, &previous)?;
-    if let Err(error) = fs::rename(&next, destination) {
-        let _ = fs::rename(&previous, destination);
-        return Err(error);
-    }
-    if let Err(error) = Command::new(destination).spawn() {
-        let _ = fs::remove_file(destination);
-        let _ = fs::rename(&previous, destination);
-        return Err(error);
-    }
-    let _ = fs::remove_file(previous);
-    Ok(())
+/// The notes of this very version, which it carries along.
+pub fn own_notes() -> &'static str {
+    let all = include_str!("../../CHANGELOG.md");
+    let start = all.find(concat!("## ", env!("CARGO_PKG_VERSION"))).unwrap_or(0);
+    let rest = &all[start..];
+    &rest[..rest[1..].find("\n## ").map_or(rest.len(), |end| end + 1)]
 }
 
-pub fn show_install_error(error: &std::io::Error) {
-    dialog(std::ptr::null_mut(), "QuotaGlass 安装更新失败", &error.to_string(), MB_OK);
+#[cfg(windows)]
+pub use swap::*;
+
+#[cfg(windows)]
+mod swap {
+    use super::*;
+    use crate::sources::{data_dir, read_json, write_json};
+    use crate::system::{end_children_with_me, fetch, fetch_release_asset, sha256, wide};
+    use std::fs;
+    use std::io::{Error, Result};
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+
+    /// The version running, or the one a test pretends to be.
+    pub fn installed() -> String {
+        std::env::var("QUOTAGLASS_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into())
+    }
+
+    fn folder() -> PathBuf {
+        data_dir().join("updates")
+    }
+
+    /// Version 0.5.0 starts the new program from this very place, with `--apply-update`.
+    fn staged() -> PathBuf {
+        folder().join("QuotaGlass.exe")
+    }
+
+    /// There until the new version has shown itself in the tray.
+    fn unproven() -> PathBuf {
+        folder().join("unproven")
+    }
+
+    pub fn answer() -> Answer {
+        read_json(&folder().join("answer.json")).unwrap_or(Answer::Failed)
+    }
+
+    fn start(what: &str) -> Result<Child> {
+        use std::os::windows::process::CommandExt;
+        Command::new(std::env::current_exe()?).arg(what).creation_flags(0x0800_0000).spawn()
+    }
+
+    pub fn start_check() -> Result<Child> {
+        start("--check-update")
+    }
+
+    pub fn start_download() -> Result<Child> {
+        start("--download-update")
+    }
+
+    pub fn check() -> Result<()> {
+        end_children_with_me();
+        fs::create_dir_all(folder())?;
+        // Left from the last update.
+        let _ = fs::remove_file(staged());
+        let releases = fetch("api.github.com", &format!("/repos/{REPOSITORY}/releases?per_page=20"));
+        write_json(&folder().join("answer.json"), &releases.map_or(Answer::Failed, |r| newest(&r, &installed())))
+    }
+
+    pub fn download() -> Result<()> {
+        end_children_with_me();
+        let Answer::Found(update) = answer() else { return Err(Error::other("nothing to fetch")) };
+        let file = fetch_release_asset("github.com", &format!("/{REPOSITORY}/releases/download/{}/{ASSET}", update.tag))
+            .ok_or_else(|| Error::other("not reachable"))?;
+        if sha256(&file).as_deref() != Some(update.digest.as_str()) {
+            return Err(Error::other("not the file that was released"));
+        }
+        fs::write(staged(), file)
+    }
+
+    /// Hand over to the new program, which waits for this one to leave.
+    pub fn start_install() -> Result<()> {
+        let me = std::env::current_exe()?;
+        // Better to find out now, while there is still a panel to say so on.
+        let trial = me.with_extension("trial");
+        fs::write(&trial, b"")?;
+        fs::remove_file(trial)?;
+        Command::new(staged()).arg("--apply-update").arg(std::process::id().to_string()).arg(me).spawn().map(drop)
+    }
+
+    /// The new version is up and in the tray.
+    pub fn proven() {
+        let _ = fs::remove_file(unproven());
+    }
+
+    fn patiently<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+        // A virus scanner may hold a fresh file for a moment.
+        for _ in 0..20 {
+            if let Ok(done) = attempt() {
+                return Ok(done);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        attempt()
+    }
+
+    fn wait_for(process: u32) -> bool {
+        unsafe {
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, process);
+            if handle.is_null() {
+                return true;
+            }
+            let ended = WaitForSingleObject(handle, 20_000) == WAIT_OBJECT_0;
+            CloseHandle(handle);
+            ended
+        }
+    }
+
+    fn works(mut child: Child) -> bool {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(20) {
+            if child.try_wait().is_ok_and(|ended| ended.is_some()) {
+                return false;
+            }
+            if !unproven().exists() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        false
+    }
+
+    /// Runs as the new program: take the place of the old one, and give it back if this one does not start.
+    pub fn apply(process: u32, target: &Path) -> Result<()> {
+        let me = std::env::current_exe()?;
+        if fs::canonicalize(&me)? != fs::canonicalize(staged())? {
+            return Err(Error::other("not a fetched update"));
+        }
+        if !wait_for(process) {
+            return Err(Error::other("still running"));
+        }
+        let previous = target.with_extension("previous.exe");
+        let _ = fs::remove_file(&previous);
+        patiently(|| fs::rename(target, &previous))?;
+        fs::write(unproven(), b"")?;
+        let begun = patiently(|| fs::copy(&me, target)).and_then(|_| Command::new(target).arg("--updated").spawn());
+        if begun.is_ok_and(works) {
+            let _ = fs::remove_file(previous);
+            return Ok(());
+        }
+        let _ = fs::remove_file(target);
+        patiently(|| fs::rename(&previous, target))?;
+        Err(Error::other("did not start"))
+    }
+
+    /// The old version stays or is back. Say so, and start it.
+    pub fn failed(target: &Path) {
+        let _ = Command::new(target).spawn();
+        let text = wide("新版本没有装上，已经换回原来的版本。可以稍后再试，或到 GitHub 下载。");
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("QuotaGlass").as_ptr(), MB_OK | MB_ICONWARNING) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(tag: &str, asset: &str, more: &str) -> String {
+        format!(r#"{{"tag_name":"{tag}","body":"- **更新**：说明","draft":false,"prerelease":false,"assets":[{{"name":"{asset}","digest":"sha256:AB"}}]{more}}}"#)
+    }
+
+    #[test]
+    fn finds_the_newest_release_for_windows() {
+        let all = [
+            release("v0.9.0", ASSET, ""),
+            release("v0.10.0", ASSET, ""),
+            release("v0.11.0", "QuotaGlass-macOS-arm64.zip", ""),
+            release("windows-v0.12.0", ASSET, ""),
+            release("v0.13.0", ASSET, "").replace("\"draft\":false", "\"draft\":true"),
+            release("v0.14.0", ASSET, "").replace("\"prerelease\":false", "\"prerelease\":true"),
+            release("v0.15.0", ASSET, "").replace("\"sha256:AB\"", "null"),
+        ];
+        let all = format!("[{}]", all.join(","));
+        let Answer::Found(update) = newest(all.as_bytes(), "0.6.0") else { panic!("nothing found") };
+        assert_eq!((update.version.as_str(), update.digest.as_str()), ("0.10.0", "ab"));
+        assert_eq!(newest(all.as_bytes(), "0.10.0"), Answer::Current);
+        assert_eq!(newest(b"[]", "0.6.0"), Answer::Current);
+        assert_eq!(newest(b"{\"message\":\"Not Found\"}", "0.6.0"), Answer::Failed);
+    }
+
+    #[test]
+    fn notes_leave_out_the_mac() {
+        let notes = "## 1.0.0\n\n- **Mac 面板**：甲\n- **两端更新**：乙 `x`\n- 丙\n\n其他说明";
+        assert_eq!(items(notes), [("两端更新".into(), "乙 x".into()), (String::new(), "丙".to_owned())]);
+        assert!(own_notes().contains(env!("CARGO_PKG_VERSION")));
+        assert!(!items(own_notes()).is_empty());
+    }
 }

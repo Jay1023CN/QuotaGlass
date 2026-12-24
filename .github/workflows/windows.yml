@@ -10,7 +10,10 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    env:
+      # One file that needs nothing installed, and no folder names of the machine it was built on.
+      RUSTFLAGS: -C target-feature=+crt-static --remap-path-prefix=C:\Users\runneradmin\.cargo=cargo --remap-path-prefix=D:\a\QuotaGlass\QuotaGlass=QuotaGlass
     defaults:
       run:
         working-directory: windows
@@ -18,8 +21,17 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --release --lib
       - run: cargo build --release --bins --examples
+      - name: Look for folder names in the program
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Resolve-Path target/release/QuotaGlass.exe)))
+          $found = [regex]::Matches($text, '(?i)([a-z]:\\(users|a)\\|/users/|/home/)[\w.\\/-]*') | ForEach-Object Value | Select-Object -Unique
+          if ($found) { $found; throw 'The program names folders of the machine it was built on' }
       - name: Draw every situation
-        run: cargo run --release --example gallery -- tests/situations ../out/gallery 2
+        run: |
+          cargo run --release --example gallery -- tests/situations ../out/gallery 2
+          cargo run --release --example gallery -- tests/situations ../out/gallery-white 2 white
+          cargo run --release --example gallery -- tests/situations ../out/gallery-dark 2 dark
       - name: Run it on a desktop
         shell: pwsh
         run: ./tests/look.ps1 -Program (Resolve-Path target/release/QuotaGlass.exe) -Scenarios (Resolve-Path tests/situations) -Out ../out/desktop

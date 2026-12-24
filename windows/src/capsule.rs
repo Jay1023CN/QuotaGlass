@@ -11,9 +11,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 const GROW: f64 = 0.5;
 
+/// What a capsule tells of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Provider(String),
+    /// A version that can be installed.
+    Update,
+    /// What the version now running brought.
+    Notes,
+    /// The card itself; there is nothing more to open.
+    Card,
+}
+
 pub struct Capsule {
     pub window: HWND,
-    pub provider: String,
+    /// What a click on it opens.
+    pub about: About,
     text: String,
     lowest: Option<f64>,
     /// The tray icon is at the right end, and the capsule grows to the left.
@@ -31,7 +44,7 @@ pub struct Capsule {
 
 impl Capsule {
     /// `left` and `top` say where the small ring goes, in screen pixels.
-    pub fn new(window: HWND, (provider, text): (String, String), lowest: Option<f64>, (left, top): (i32, i32), screen: &Screen) -> Self {
+    pub fn new(window: HWND, (about, text): (About, String), lowest: Option<f64>, (left, top): (i32, i32), screen: &Screen) -> Self {
         let scale = screen.scale;
         let pixels = |points: f64| (points * scale).round() as i32;
         let mut ink = Ink::new(Fonts::default(), scale);
@@ -39,9 +52,9 @@ impl Capsule {
         let grows_left = left + pixels(width) > screen.work.right - pixels(12.0);
         let left = if grows_left { left + pixels(CAPSULE) - pixels(width) } else { left };
         let corner = (left - pixels(MARGIN), top - pixels(MARGIN));
-        let backdrop = backdrop(corner.0, corner.1, (width, CAPSULE), scale);
+        let backdrop = backdrop(corner, (width, CAPSULE), scale);
         let mut new = Self {
-            window, provider, text, lowest, grows_left, width, corner, scale, ink, backdrop,
+            window, about, text, lowest, grows_left, width, corner, scale, ink, backdrop,
             picture: None, born: Instant::now(), leaving: None, is_moving: true,
         };
         new.step();

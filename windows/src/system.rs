@@ -11,6 +11,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Networking::WinHttp::*;
+use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -125,6 +126,15 @@ pub fn end_children_with_me() {
     }
 }
 
+/// SHA-256 as Windows works it out, in lower-case hexadecimal.
+pub fn sha256(data: &[u8]) -> Option<String> {
+    let mut hash = [0u8; 32];
+    let status = unsafe {
+        BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null(), 0, data.as_ptr(), data.len() as u32, hash.as_mut_ptr(), hash.len() as u32)
+    };
+    (status == 0).then(|| hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 // ---- Registry ----
 
 const RUN: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -177,6 +187,13 @@ pub fn light_taskbar() -> bool {
 }
 
 // ---- Session ----
+
+/// Whether this window is the desktop itself or a part of it.
+pub fn is_desktop(window: HWND) -> bool {
+    let mut name = [0u16; 32];
+    let length = unsafe { GetClassNameW(GetAncestor(window, GA_ROOT), name.as_mut_ptr(), name.len() as i32) };
+    ["Progman", "WorkerW"].contains(&String::from_utf16_lossy(&name[..length.max(0) as usize]).as_str())
+}
 
 pub fn idle_minutes() -> u32 {
     let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
@@ -233,7 +250,7 @@ pub fn screen_at(point: POINT) -> Screen {
 }
 
 /// A shrunken picture of the screen where a canvas will be, frosted. `left` and `top` are the canvas corner.
-pub fn backdrop(left: i32, top: i32, size: (f64, f64), scale: f64) -> Option<Backdrop> {
+pub fn backdrop((left, top): (i32, i32), size: (f64, f64), scale: f64) -> Option<Backdrop> {
     let (width, rows) = Backdrop::size(size.0, size.1);
     let picture = Picture::new(width, rows)?;
     let pixels = |points: f64| (points * scale).round() as i32;
@@ -257,7 +274,7 @@ pub fn backdrop(left: i32, top: i32, size: (f64, f64), scale: f64) -> Option<Bac
 
 /// The same for a panel that is already on screen, leaving the panel itself out of the picture.
 /// `None` when something covers it, or on versions of Windows that cannot leave a window out.
-pub fn backdrop_behind(window: HWND, left: i32, top: i32, size: (f64, f64), scale: f64) -> Option<Backdrop> {
+pub fn backdrop_behind(window: HWND, corner: (i32, i32), size: (f64, f64), scale: f64) -> Option<Backdrop> {
     let mut frame = RECT::default();
     unsafe {
         GetWindowRect(window, &mut frame);
@@ -273,7 +290,7 @@ pub fn backdrop_behind(window: HWND, left: i32, top: i32, size: (f64, f64), scal
             return None;
         }
         DwmFlush();
-        let picture = backdrop(left, top, size, scale);
+        let picture = backdrop(corner, size, scale);
         SetWindowDisplayAffinity(window, WDA_NONE);
         picture
     }

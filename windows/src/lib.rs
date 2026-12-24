@@ -11,13 +11,13 @@ pub mod capsule;
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
+pub mod letter;
+#[cfg(windows)]
 pub mod panel;
 #[cfg(windows)]
 pub mod system;
 #[cfg(windows)]
 pub mod text;
+pub mod updates;
 pub mod view;
 pub mod when;
-
-#[cfg(windows)]
-pub mod updates;

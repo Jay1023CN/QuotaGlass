@@ -19,10 +19,6 @@ impl Local {
         (self.day + 4).rem_euclid(7) as usize
     }
 
-    fn week(self) -> i64 {
-        (self.day + 3).div_euclid(7)
-    }
-
     pub fn month_day(self) -> (u32, u32) {
         let (_, month, day) = civil(self.day);
         (month, day)
@@ -129,32 +125,40 @@ pub fn now() -> f64 {
         .map_or(0.0, |d| d.as_millis() as f64)
 }
 
-pub fn clock(ms: f64, now: f64) -> String {
-    let (date, today) = (local(ms), local(now));
-    let time = format!("{:02}:{:02}", date.hour, date.minute);
-    match date.day - today.day {
-        0 => format!("今天 {time}"),
-        1 => format!("明天 {time}"),
-        2..=7 => {
-            let name = ["日", "一", "二", "三", "四", "五", "六"][date.weekday()];
-            format!("{}{name} {time}", if date.week() == today.week() { "周" } else { "下周" })
-        }
-        _ => {
-            let (month, day) = date.month_day();
-            format!("{month}月{day}日")
-        }
+/// How long until `ms`, the way a countdown reads.
+pub fn countdown(ms: f64, now: f64) -> String {
+    span(ms - now) + "后"
+}
+
+/// The same to the nearest day, hour or minute, for the narrow rows under a dial.
+pub fn roughly(ms: f64, now: f64) -> String {
+    let minutes = ((ms - now) / MINUTE).ceil().max(1.0);
+    let hours = (minutes / 60.0).round();
+    match minutes {
+        ..60.0 => format!("{minutes}分后"),
+        _ if hours < 24.0 => format!("{hours}小时后"),
+        _ => format!("{}天后", (minutes / 1440.0).round()),
     }
 }
 
-/// How long until `ms`, the way a countdown reads.
-pub fn countdown(ms: f64, now: f64) -> String {
-    let minutes = ((ms - now) / MINUTE).ceil().max(1.0) as i64;
+/// How long ago something was.
+pub fn ago(ms: f64, now: f64) -> String {
+    match ((now - ms) / MINUTE) as i64 {
+        ..1 => "刚刚".into(),
+        m @ 1..60 => format!("{m} 分钟前"),
+        m @ 60..1440 => format!("{} 小时前", m / 60),
+        m => format!("{} 天前", m / 1440),
+    }
+}
+
+fn span(ms: f64) -> String {
+    let minutes = (ms / MINUTE).ceil().max(1.0) as i64;
     match (minutes / 1440, minutes % 1440 / 60, minutes % 60) {
-        (0, 0, m) => format!("{m} 分后"),
-        (0, h, 0) => format!("{h} 时后"),
-        (0, h, m) => format!("{h} 时 {m} 分后"),
-        (d, 0, _) => format!("{d} 天后"),
-        (d, h, _) => format!("{d} 天 {h} 时后"),
+        (0, 0, m) => format!("{m} 分钟"),
+        (0, h, 0) => format!("{h} 小时"),
+        (0, h, m) => format!("{h} 小时 {m} 分钟"),
+        (d, 0, _) => format!("{d} 天"),
+        (d, h, _) => format!("{d} 天 {h} 小时"),
     }
 }
 
@@ -163,6 +167,15 @@ pub fn duration_name(minutes: i64) -> String {
         m if m % 1440 == 0 => format!("{} 天", m / 1440),
         m if m % 60 == 0 => format!("{} 小时", m / 60),
         m => format!("{m} 分钟"),
+    }
+}
+
+/// As short as it gets, the way the services write it themselves.
+pub fn duration_mark(minutes: i64) -> String {
+    match minutes {
+        m if m % 1440 == 0 => format!("{}d", m / 1440),
+        m if m % 60 == 0 => format!("{}h", m / 60),
+        m => format!("{m}m"),
     }
 }
 
