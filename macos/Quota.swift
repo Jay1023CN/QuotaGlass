@@ -69,7 +69,7 @@ struct QuotaEvent: Decodable, Identifiable {
         case "natural": return "\(name) 到点重置了"
         case "announced": return provider == "codex" ? "Tibo 重置了 Codex 额度" : "官方重置了 \(name) 额度"
         case "card": return "已用重置券，\(name) 额度恢复"
-        case "card-likely": return "\(name) 额度恢复，应该是用了重置券"
+        case "card-likely": return "\(name) 应该是用了重置券"
         case "card-added": return "\(name) 多了一张重置券"
         case "card-announced": return "\(name) 发了重置券"
         case "announcement": return provider == "codex" ? "Tibo 宣布重置 Codex 额度" : "官方宣布重置 \(name) 额度"
@@ -340,7 +340,7 @@ enum Metrics {
 
     /// Room for five rings, more when a sixth shows up.
     static func width(_ readings: [Reading]) -> Double {
-        24 + gap * 2 + Double(max(5, readings.reduce(0) { $0 + $1.dials.count })) * 96
+        24 + gap * 2 + Double(max(5, readings.reduce(0) { $0 + $1.dials.count })) * 100
     }
 
     static func panel(_ readings: [Reading], expanded: String?, failed: Bool) -> Double {
@@ -348,11 +348,27 @@ enum Metrics {
     }
 }
 
-/// A small surprise the first time the panel opens on a day worth marking.
+/// How the rings dress up on a day worth marking. The share that is lit never changes.
 struct Festival {
+    enum Shape {
+        case ring, heart, crescent, wave
+        /// Every nth mark is longer.
+        case rays(Int)
+        /// Each mark is as long as its digit.
+        case digits(String)
+    }
+    enum Motion { case still, twinkle, chase, breathe }
+
     let name: String
-    let greeting: String
-    let symbol: String
+    /// Colors taken in turn, `run` marks at a time. Empty keeps each provider's own.
+    var palette: [Int] = []
+    var run = 1
+    var shape = Shape.ring
+    var motion = Motion.still
+    var reversed = false
+
+    /// The movement plays for this long when the panel opens, then the rings rest.
+    static let playTime = 6.0
 
     static func on(_ date: Date, allFull: Bool) -> Festival? {
         let day = Calendar(identifier: .gregorian).dateComponents([.month, .day, .hour], from: date)
@@ -360,35 +376,107 @@ struct Festival {
         let moon = lunar.dateComponents([.month, .day], from: date)
         let tomorrow = lunar.dateComponents([.month, .day], from: date.addingTimeInterval(86400))
 
-        if tomorrow.month == 1, tomorrow.day == 1 { return Festival(name: "除夕快乐", greeting: "辛苦一年，额度明年再用", symbol: "fireworks") }
+        if tomorrow.month == 1, tomorrow.day == 1 { return newYearsEve }
         if moon.isLeapMonth != true {
             switch (moon.month, moon.day) {
-            case (1, 1): return Festival(name: "新年好", greeting: "祝你今年额度常满", symbol: "fireworks")
-            case (1, 15): return Festival(name: "元宵快乐", greeting: "圆环也是圆的", symbol: "circle.fill")
-            case (5, 5): return Festival(name: "端午安康", greeting: "吃个粽子再写", symbol: "leaf.fill")
-            case (7, 7): return Festival(name: "七夕快乐", greeting: "今天可以少写一点代码", symbol: "heart.fill")
-            case (8, 15): return Festival(name: "中秋快乐", greeting: "月亮满格，额度也是", symbol: "moon.fill")
-            case (9, 9): return Festival(name: "重阳快乐", greeting: "登高望远，歇歇眼睛", symbol: "leaf.fill")
+            case (1, 1): return springFestival
+            case (1, 15): return Festival(name: "元宵", palette: [0xFFD27A, 0xFFF0C8], run: 3, motion: .breathe)
+            case (5, 5): return Festival(name: "端午", palette: [0x3FCF7F, 0x8BE8A8], run: 2, shape: .wave)
+            case (7, 7): return Festival(name: "七夕", palette: [0xFF7AB8, 0xC89BFF], run: 4, shape: .heart, motion: .breathe)
+            case (8, 15): return Festival(name: "中秋", palette: [0xFFE08A, 0xFFF1C2], run: 6, shape: .crescent, motion: .breathe)
+            case (9, 9): return Festival(name: "重阳", palette: [0xFFB52E, 0xFFDD66], shape: .rays(2))
             default: break
             }
         }
         switch (day.month, day.day) {
-        case (1, 1): return Festival(name: "元旦快乐", greeting: "新的一年，从满格开始", symbol: "sparkles")
-        case (2, 14): return Festival(name: "情人节快乐", greeting: "代码可以等，人不能等", symbol: "heart.fill")
-        case (3, 14): return Festival(name: "π 日快乐", greeting: "今天的圆环多转了 0.14 圈", symbol: "circle")
-        case (4, 1): return Festival(name: "愚人节快乐", greeting: "圆环倒着转，数字是真的", symbol: "theatermasks.fill")
-        case (5, 1): return Festival(name: "劳动节快乐", greeting: "让 AI 劳动，你休息", symbol: "sun.max.fill")
-        case (6, 1): return Festival(name: "儿童节快乐", greeting: "今天的 bug 可以明天修", symbol: "balloon.fill")
-        case (10, 1): return Festival(name: "国庆快乐", greeting: "放假也有额度", symbol: "star.fill")
-        case (10, 24): return Festival(name: "程序员节快乐", greeting: "1024，一切正常", symbol: "chevron.left.forwardslash.chevron.right")
-        case (10, 31): return Festival(name: "万圣节快乐", greeting: "不给额度就捣蛋", symbol: "moon.stars.fill")
-        case (12, 24): return Festival(name: "平安夜快乐", greeting: "今晚早点休息", symbol: "snowflake")
-        case (12, 25): return Festival(name: "圣诞快乐", greeting: "愿你收到一张重置券", symbol: "snowflake")
-        case (12, 31): return Festival(name: "今年最后一天", greeting: "一起倒数", symbol: "sparkles")
+        case (1, 1): return Festival(name: "元旦", palette: [0xFFD96B, 0xFFFFFF], run: 6, shape: .rays(6), motion: .chase)
+        case (2, 14): return Festival(name: "情人节", palette: [0xFF4D7D, 0xFF9DB8], run: 3, shape: .heart, motion: .breathe)
+        case (3, 14): return Festival(name: "π 日", shape: .digits(pi), motion: .chase)
+        case (4, 1): return Festival(name: "愚人节", reversed: true)
+        case (5, 1): return Festival(name: "劳动节", palette: [0xFFC02E, 0xFFE27A], run: 3, shape: .rays(6), motion: .chase)
+        case (6, 1):
+            return Festival(name: "儿童节", palette: [0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], run: 4, shape: .wave)
+        case (10, 1): return Festival(name: "国庆", palette: [0xFFD84A] + Array(repeating: 0xFF3B30, count: 8), shape: .rays(9), motion: .twinkle)
+        case (10, 24): return Festival(name: "10 月 24 日", palette: [0x3BE37E], shape: .digits(bits), motion: .chase)
+        case (10, 31): return Festival(name: "万圣节", palette: [0xFF8A1F, 0xA45BFF], run: 6, motion: .twinkle)
+        case (12, 24), (12, 25):
+            return Festival(name: "圣诞", palette: [0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], run: 3, motion: .twinkle)
+        case (12, 31): return Festival(name: "12 月 31 日", palette: [0xFFE3A0], motion: .chase)
         default: break
         }
-        if allFull { return Festival(name: "三家都满格", greeting: "难得一见，放手去用", symbol: "sparkles") }
-        if (2..<5).contains(day.hour ?? 12) { return Festival(name: "夜深了", greeting: "额度会恢复，你也需要", symbol: "moon.zzz.fill") }
+        if allFull {
+            return Festival(
+                name: "三家都满格", palette: [0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], run: 12, motion: .chase
+            )
+        }
+        if (2..<5).contains(day.hour ?? 12) { return Festival(name: "深夜", palette: [0x8FA0FF, 0xC4CCFF], run: 6, motion: .breathe) }
         return nil
+    }
+
+    static let newYearsEve = Festival(name: "除夕", palette: [0xFFD24D, 0xFF5B4A, 0xFF8FC0], shape: .rays(3), motion: .twinkle)
+    static let springFestival = Festival(name: "春节", palette: [0xFFD24D, 0xFF3B30, 0xFF3B30, 0xFF3B30], shape: .rays(4), motion: .chase)
+    private static let pi = "314159265358979323846264338327950288419716939937510582097494459230781640"
+    /// "1024" in ASCII, where a one is a long mark.
+    private static let bits = "00110001001100000011001000110100".map { $0 == "1" ? "8" : "1" }.joined()
+
+    /// Seventy-two evenly spaced points around a heart, clockwise from its notch.
+    private static let heart: [CGPoint] = {
+        let outline = (0...720).map { step -> CGPoint in
+            let turn = Double(step) / 720 * 2 * .pi
+            let x: Double = 16 * pow(sin(turn), 3)
+            var y: Double = 13 * cos(turn) + 2.5
+            y -= 5 * cos(2 * turn)
+            y -= 2 * cos(3 * turn)
+            y -= cos(4 * turn)
+            return CGPoint(x: x * 2.7, y: y * -2.7)
+        }
+        var lengths = [0.0]
+        for (a, b) in zip(outline, outline.dropFirst()) { lengths.append(lengths.last! + Double(hypot(b.x - a.x, b.y - a.y))) }
+        return (0..<72).map { index in
+            let goal = lengths.last! * Double(index) / 72
+            return outline[lengths.firstIndex { $0 >= goal } ?? 0]
+        }
+    }()
+
+    func color(_ index: Int) -> Int? { palette.isEmpty ? nil : palette[index / run % palette.count] }
+
+    /// How much brighter (up to 1) or fainter (down to -1) a mark is, `time` seconds after opening.
+    func glow(_ index: Int, time: Double) -> Double {
+        // The last second eases the movement out.
+        let strength = min(1, max(0, Self.playTime - time))
+        switch motion {
+        case .still: return 0
+        case .twinkle: return strength * 0.7 * sin(time * 5 + Double(index / run % 4) * 1.9 + Double(index / run) * 0.7)
+        case .breathe: return strength * 0.55 * sin(time * 2.6)
+        case .chase:
+            let behind = (time * 40 - Double(index)).truncatingRemainder(dividingBy: 72)
+            let distance = behind < 0 ? behind + 72 : behind
+            return strength * max(0, 1 - distance / 16)
+        }
+    }
+
+    /// Both ends of a mark, from the ring's center with y pointing down.
+    func mark(_ index: Int, isLeading: Bool, time: Double) -> (inner: CGPoint, outer: CGPoint) {
+        let turn = Double(index) / 72 * 2 * .pi * (reversed ? -1 : 1)
+        var outer = 42.0, length = isLeading ? 11.0 : 8.5
+        switch shape {
+        case .ring: break
+        case .heart:
+            let point = Self.heart[index]
+            let scale = 1 - (isLeading ? 9.5 : 7) / Double(hypot(point.x, point.y))
+            return (CGPoint(x: point.x * scale, y: point.y * scale), point)
+        case .crescent: length = 4 + 9 * (1 + cos(turn - 1.25 * .pi)) / 2 + (isLeading ? 2.5 : 0)
+        case .wave:
+            let swing = 1 + 1.2 * min(1, max(0, Self.playTime - time))
+            outer += swing * sin(turn * 6 - min(time, Self.playTime) * 5)
+        case .rays(let every):
+            if index % every == 0 { outer += 3; length += 3 }
+        case .digits(let digits):
+            let digit = digits.utf8.dropFirst(index % digits.utf8.count).first ?? 48
+            outer += 1
+            length = 4 + Double(digit - 48) + (isLeading ? 1.5 : 0)
+        }
+        let inner = outer - length
+        return (CGPoint(x: inner * sin(turn), y: -inner * cos(turn)), CGPoint(x: outer * sin(turn), y: -outer * cos(turn)))
     }
 }

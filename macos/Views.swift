@@ -109,18 +109,31 @@ private func stroke(from start: NSPoint, to end: NSPoint, width: Double, color: 
     path.stroke()
 }
 
-private func drawDial(center: NSPoint, remaining: Double, tint: Tint, backwards: Bool) {
-    let count = 72, outer = 42.0, lit = litMarks(remaining, of: count)
+private func drawDial(center: NSPoint, remaining: Double, tint: Tint, isLow: Bool, festival: Festival?, time: Double) {
+    let count = 72, lit = litMarks(remaining, of: count)
+    let look = festival ?? Festival(name: "")
     for index in 0..<count {
-        let angle = Double(index) / Double(count) * 2 * .pi * (backwards ? -1 : 1)
         let isLit = index < lit
-        // The leading mark reaches a little further in.
-        let inner = outer - (index == lit - 1 ? 11 : 8.5)
+        let mark = look.mark(index, isLeading: index == lit - 1, time: time)
+        var color = NSColor.white.withAlphaComponent(0.34)
+        if isLit {
+            color = isLow ? tint.color(0) : look.color(index).map(NSColor.init(hex:))
+                ?? tint.color(Double(index) / Double(max(1, lit - 1)))
+            let glow = look.glow(index, time: time)
+            color = glow > 0 ? color.blended(withFraction: glow * 0.7, of: .white) ?? color : color.withAlphaComponent(1 + glow * 0.75)
+        }
         stroke(
-            from: NSPoint(x: center.x + inner * sin(angle), y: center.y - inner * cos(angle)),
-            to: NSPoint(x: center.x + outer * sin(angle), y: center.y - outer * cos(angle)),
-            width: isLit ? 1.9 : 1.5,
-            color: isLit ? tint.color(Double(index) / Double(max(1, lit - 1))) : NSColor.white.withAlphaComponent(0.34)
+            from: NSPoint(x: center.x + mark.inner.x, y: center.y + mark.inner.y),
+            to: NSPoint(x: center.x + mark.outer.x, y: center.y + mark.outer.y),
+            width: isLit ? 1.9 : 1.5, color: color
+        )
+    }
+}
+
+private extension NSColor {
+    convenience init(hex: Int) {
+        self.init(
+            srgbRed: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, alpha: 1
         )
     }
 }
@@ -137,8 +150,8 @@ final class PanelView: NSView {
     private var readings: [Reading] = []
     private var levels: [String: Double] = [:]
     private var isClock = false
-    private var backwards = false
-    private var falling: (symbol: NSImage, start: Date)?
+    private var festival: Festival?
+    private var opened = Date.distantPast
     /// Runs only while something moves; otherwise the view wakes twice a minute to keep its times right.
     private var animation: Timer?
     private var idle: Timer?
@@ -163,12 +176,15 @@ final class PanelView: NSView {
             animation?.invalidate()
             return
         }
+        opened = Date()
         idle = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.reload() }
         animate()
     }
 
     func reload() {
         readings = model.readings(now: Date().timeIntervalSince1970 * 1000)
+        let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
+        festival = Festival.on(model.pretendDate ?? Date(), allFull: full)
         needsDisplay = true
         if window != nil { animate() }
     }
@@ -182,15 +198,6 @@ final class PanelView: NSView {
     /// Skips the opening sweep, for still pictures.
     func settle() {
         for dial in dials { levels[dial.id] = dial.remaining ?? 0 }
-    }
-
-    func celebrate(_ festival: Festival, reversed: Bool) {
-        backwards = reversed
-        let symbol = NSImage(systemSymbolName: festival.symbol, accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
-        guard let symbol, !reduceMotion else { return }
-        falling = (white(symbol), Date())
-        animate()
     }
 
     /// Option-click a ring and three of them tell the time for a moment.
@@ -209,6 +216,8 @@ final class PanelView: NSView {
     // MARK: Motion
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Seconds into the festival movement; past its end when motion is reduced.
+    private var playTime: Double { reduceMotion ? Festival.playTime : Date().timeIntervalSince(opened) }
     private var dials: [Dial] { isClock ? Dial.clock(Date()) : readings.flatMap(\.dials) }
 
     private func animate() {
@@ -232,10 +241,7 @@ final class PanelView: NSView {
             if next != level { moving = true }
             levels[dial.id] = next
         }
-        if let start = falling?.start {
-            if Date().timeIntervalSince(start) > 5 { falling = nil }
-            moving = true
-        }
+        if festival != nil, playTime < Festival.playTime { moving = true }
         if moving { needsDisplay = true }
         return moving
     }
@@ -262,8 +268,7 @@ final class PanelView: NSView {
         let failure = model.failure == nil ? 0 : Metrics.failure
         let reveal = detail.map { min(1, max(0, (bounds.height - Metrics.rings - failure) / Metrics.detail($0))) } ?? 0
 
-        // Behind the figures, so they stay readable.
-        drawFalling()
+        let time = min(playTime, Festival.playTime)
         for (index, dial) in dials.enumerated() {
             let area = areas[index]
             let center = NSPoint(x: area.midX, y: 64)
@@ -284,11 +289,15 @@ final class PanelView: NSView {
             let isLow = !isClock && (dial.remaining ?? 0) <= 10
             drawDial(
                 center: center, remaining: levels[dial.id] ?? 0,
-                tint: isLow ? .red : .of(dial.provider), backwards: backwards
+                tint: isLow ? .red : .of(dial.provider), isLow: isLow,
+                festival: isClock ? nil : festival, time: time
             )
+            var logo = 27.0, drop = 0.0
+            // A heart leaves less room, and more of it below the notch.
+            if case .heart? = festival?.shape, !isClock { (logo, drop) = (21, 3) }
             withShadow {
                 marks[dial.provider]?.draw(
-                    in: NSRect(x: center.x - 13.5, y: center.y - 13.5, width: 27, height: 27),
+                    in: NSRect(x: center.x - logo / 2, y: center.y - logo / 2 + drop, width: logo, height: logo),
                     from: .zero, operation: .sourceOver, fraction: dial.remaining == nil ? 0.55 : 1,
                     respectFlipped: true, hints: nil
                 )
@@ -355,24 +364,6 @@ final class PanelView: NSView {
             case .note(let title, let value): pair(title, value, in: row)
             }
             row.origin.y += Metrics.line
-        }
-    }
-
-    private func drawFalling() {
-        guard let falling else { return }
-        let time = Date().timeIntervalSince(falling.start)
-        for index in 0..<16 {
-            // Scattered, but the same way every time.
-            let seed = Double(index)
-            let x = (seed * 0.618).truncatingRemainder(dividingBy: 1) * bounds.width
-            let speed = 46 + (seed * 0.377).truncatingRemainder(dividingBy: 1) * 40
-            let y = time * speed - 20 - seed * 7
-            let size = 13 + (seed * 0.271).truncatingRemainder(dividingBy: 1) * 9
-            falling.symbol.draw(
-                in: NSRect(x: x + sin(time * 1.4 + seed) * 7, y: y, width: size, height: size),
-                from: .zero, operation: .sourceOver, fraction: min(1, max(0, 5 - time)) * 0.8,
-                respectFlipped: true, hints: nil
-            )
         }
     }
 
@@ -452,25 +443,16 @@ private final class RingElement: NSAccessibilityElement {
     }
 }
 
-/// What the small bubble says: why an allowance changed, or a greeting.
+/// What the small bubble says: why an allowance changed.
 struct Bubble {
     let title: String
     let lines: [String]
-    let provider: String?
-    let symbol: String?
+    let provider: String
 
     init(_ event: QuotaEvent, now: Double) {
         title = event.title(now: now)
         lines = event.body(now: now)
         provider = event.provider
-        symbol = nil
-    }
-
-    init(_ festival: Festival) {
-        title = festival.name
-        lines = [festival.greeting]
-        provider = nil
-        symbol = festival.symbol
     }
 }
 
@@ -494,10 +476,8 @@ final class BubbleView: NSView {
     override func mouseDown(with event: NSEvent) { action() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let icon = bubble.provider.flatMap { marks[$0] }
-            ?? bubble.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }.map(white)
         withShadow {
-            icon?.draw(
+            marks[bubble.provider]?.draw(
                 in: NSRect(x: 22, y: bounds.midY - 13, width: 26, height: 26),
                 from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
             )

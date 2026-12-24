@@ -99,18 +99,18 @@ extension Model {
     }
 }
 
-/// Twelve marks that follow whichever provider has the least left.
+/// Twenty marks that follow whichever provider has the least left.
 func statusImage(_ readings: [Reading]) -> NSImage {
     let lowest = readings.compactMap { $0.headline?.remaining }.min()
-    let count = 12
+    let count = 20
     let lit = lowest.map { $0 > 0 ? max(1, Int(($0 / 100 * Double(count)).rounded())) : 0 } ?? 0
     let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
         for index in 0..<count {
             let angle = Double(index) / Double(count) * 2 * .pi
             let path = NSBezierPath()
-            path.move(to: NSPoint(x: rect.midX + 4.4 * sin(angle), y: rect.midY + 4.4 * cos(angle)))
-            path.line(to: NSPoint(x: rect.midX + 7.6 * sin(angle), y: rect.midY + 7.6 * cos(angle)))
-            path.lineWidth = 1.7
+            path.move(to: NSPoint(x: rect.midX + 4.9 * sin(angle), y: rect.midY + 4.9 * cos(angle)))
+            path.line(to: NSPoint(x: rect.midX + 8.2 * sin(angle), y: rect.midY + 8.2 * cos(angle)))
+            path.lineWidth = 1.2
             path.lineCapStyle = .round
             NSColor.black.withAlphaComponent(index < lit ? 1 : 0.3).setStroke()
             path.stroke()
@@ -194,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let content = waiting.removeFirst()
         let view = BubbleView(content) { [weak self] in
             self?.closeBubble()
-            if let provider = content.provider { self?.openPopup(showing: provider) }
+            self?.openPopup(showing: content.provider)
         }
         let panel = NSPanel(
             contentRect: view.frame,
@@ -205,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.contentView = glass(around: view, radius: Metrics.bubbleRadius)
         let top = (popup?.frame.minY).map { $0 - 8 } ?? anchor.minY - 6
-        panel.setFrameTopLeftPoint(NSPoint(x: popup?.frame.minX ?? panelX(under: anchor, width: Metrics.bubbleWidth), y: top))
+        panel.setFrameTopLeftPoint(NSPoint(x: popup.map { Double($0.frame.minX) } ?? panelX(under: anchor, width: Metrics.bubbleWidth), y: top))
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         panel.fade(to: 1, duration: 0.25)
@@ -280,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor, width: panel.frame.width), y: anchor.minY - 6))
         panel.makeKeyAndOrderFront(nil)
         popup = panel
-        greet(on: panel)
+        countDownYear(on: panel)
         DispatchQueue.main.async { [weak self] in self?.item.button?.highlight(true) }
 
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -299,20 +299,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.fade(to: 0, duration: 0.12) { panel.orderOut(nil) }
     }
 
-    /// Festivals show once a day, the first time the panel opens.
-    private func greet(on panel: GlassPanel) {
-        let date = model.pretendDate ?? Date()
-        let readings = model.readings(now: Date().timeIntervalSince1970 * 1000)
-        let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
-        guard let festival = Festival.on(date, allFull: full) else { return }
-        let day = Calendar.current.dateComponents([.year, .month, .day, .hour], from: date)
-        let key = "\(day.year ?? 0)-\(day.month ?? 0)-\(day.day ?? 0) \(festival.name)"
-        guard model.pretendDate != nil || defaults.string(forKey: "greeted") != key else { return }
-        if model.pretendDate == nil { defaults.set(key, forKey: "greeted") }
-        panel.view.celebrate(festival, reversed: day.month == 4 && day.day == 1)
-        if day.month == 12, day.day == 31, day.hour == 23 { panel.view.showClock(for: 60) }
-        waiting.append(Bubble(festival))
-        showNextBubble()
+    /// In the year's last hour, the first opening counts the seconds for a minute.
+    private func countDownYear(on panel: GlassPanel) {
+        let day = Calendar.current.dateComponents([.year, .month, .day, .hour], from: Date())
+        guard day.month == 12, day.day == 31, day.hour == 23, let year = day.year,
+              defaults.integer(forKey: "countedDown") != year else { return }
+        defaults.set(year, forKey: "countedDown")
+        panel.view.showClock(for: 60)
     }
 
     // MARK: Desktop panel

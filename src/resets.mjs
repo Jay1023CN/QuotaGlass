@@ -26,10 +26,10 @@ export function parseAnnouncements(body, now = Date.now()) {
   return out;
 }
 
-/** The feed changes rarely, so one copy serves for half an hour. */
+/** The feed changes rarely, so one copy serves for ten minutes. */
 export async function readAnnouncements(cached, now = Date.now()) {
   if (process.env.QUOTAGLASS_DISABLE_RESET_FEED === '1') return null;
-  if (cached && now - cached.checkedAt < HOUR / 2) return cached;
+  if (cached && now - cached.checkedAt < HOUR / 6) return cached;
   try {
     const response = await fetch(FEED, { signal: AbortSignal.timeout(5000), redirect: 'error' });
     if (!response.ok) throw Error();
