@@ -30,10 +30,15 @@ at click 156 196; sleep 1
 at hold 287 55 190 70; shot dragging; at drag 190 70 20 60; sleep 1; shot dragged
 at click 156 196; sleep 1
 at drag 172 160 172 130; sleep 1; shot pulled
-at drag 338 130 480 230; sleep 1; shot enlarged
-at drag 10 90 60 140; sleep 1; shot moved
+at drag 333 126 480 230; sleep 1; shot enlarged
+at drag 172 190 230 240; sleep 1; shot moved
 ps -o rss=,%cpu= -p $pid > "$out/usage.txt"; footprint $pid 2>/dev/null | head -5 >> "$out/usage.txt"
 stop
+place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
+for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 430 260; screencapture -x -R1100,0,820,40 "$out/bar$frame.png"; done
+stop
+defaults read com.apple.universalaccess > "$out/access.txt" 2>&1
+system_profiler SPDisplaysDataType >> "$out/access.txt"
 else
 for name in "$out"/states/*.json; do
   name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 430 420; stop

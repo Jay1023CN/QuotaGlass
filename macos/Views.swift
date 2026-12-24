@@ -26,7 +26,7 @@ private func text(
 
 /// A name on the left and its value on the right; a long name gives way.
 private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium) {
-    let used = value.isEmpty ? 0 : text(value, in: rect, size: 13.5, weight: .semibold, side: .right) + 8
+    let used = value.isEmpty ? 0 : text(value, in: rect, size: 13.5, weight: .bold, side: .right) + 8
     text(
         name, in: NSRect(x: rect.minX, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: weight,
         opacity: value.isEmpty ? 1 : 0.86
@@ -499,6 +499,10 @@ final class PanelView: NSView {
             moving = true
             setNeedsDisplay(NSRect(x: 0, y: size.height - 12, width: size.width, height: 12))
         }
+        if ease("corner", from: 0, to: stretch != nil ? 1 : isAtCorner ? 0.7 : 0, speed: 16, seconds) {
+            moving = true
+            setNeedsDisplay(NSRect(x: size.width - 24, y: size.height - 24, width: 24, height: 24))
+        }
         if let cheer {
             moving = true
             confetti?.time = now - cheer.start
@@ -572,7 +576,7 @@ final class PanelView: NSView {
             )
         }
         let key = rows.map { "\($0.title) \($0.value) \($0.caption)" }.joined(separator: "/")
-        if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: readings.count > 1 ? 108 : 146) }
+        if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: readings.count > 1 ? 102 : 146) }
     }
 
     override var needsDisplay: Bool { didSet { if needsDisplay { outdated = .infinite } } }
@@ -644,6 +648,18 @@ final class PanelView: NSView {
         if let message = model.failure {
             let row = NSRect(x: 12, y: size.height - Metrics.failure, width: size.width - 24, height: 20)
             text(message, in: row, size: 12.5, side: .center)
+        }
+        let corner = springs["corner"]?.value ?? 0
+        if corner > 0.01 {
+            let path = NSBezierPath()
+            path.appendArc(
+                withCenter: NSPoint(x: size.width - Metrics.radius, y: size.height - Metrics.radius), radius: Metrics.radius - 6,
+                startAngle: 15, endAngle: 75
+            )
+            path.lineWidth = 3
+            path.lineCapStyle = .round
+            NSColor.white.withAlphaComponent(0.8 * corner).setStroke()
+            path.stroke()
         }
         let edge = springs["edge"]?.value ?? 0
         if edge > 0.01 {
@@ -757,7 +773,12 @@ final class PanelView: NSView {
         for line in lines {
             switch line {
             case .window(let quota):
-                pair(quota.name + "  " + percent(quota.remaining), countdown(quota.resetAt, now: now) + "重置", in: row)
+                let name = text(quota.name, in: row, size: 13.5, opacity: 0.86) + 8
+                text(
+                    percent(quota.remaining), in: NSRect(x: row.minX + name, y: row.minY, width: row.width - name, height: row.height),
+                    size: 13.5, weight: .bold
+                )
+                text(countdown(quota.resetAt, now: now) + "重置", in: row, size: 13.5, side: .right)
             case .group(let name): pair(name, "", in: row, weight: .semibold)
             case .note(let title, let value): pair(title, value, in: row)
             }
@@ -785,9 +806,11 @@ final class PanelView: NSView {
     private func dial(at point: NSPoint) -> String? {
         readings.first { reading in
             guard let spot = spot(reading.id) else { return false }
-            return hypot(point.x - spot.x, point.y - spot.y) < 56 * spot.scale || wordsArea(reading.id).contains(point)
+            return hypot(point.x - spot.x, point.y - spot.y) < 56 * spot.scale
         }?.id
     }
+
+    private func words(at point: NSPoint) -> String? { readings.first { wordsArea($0.id).contains(point) }?.id }
 
     private func isEdge(_ point: NSPoint) -> Bool {
         arrangement != .spotlight && !isClock && point.y > size.height - 8 && point.y < size.height + 4
@@ -797,11 +820,11 @@ final class PanelView: NSView {
     /// The lower right corner makes the whole card larger.
     private func isCorner(_ point: NSPoint) -> Bool {
         let x = size.width - point.x, y = size.height - point.y
-        return x > -4 && y > -4 && x < 18 && y < 18
+        return x > -4 && y > -4 && x < 22 && y < 22
     }
 
     private func hover(at point: NSPoint?) {
-        let id = point.flatMap(dial(at:)), edge = point.map(isEdge) ?? false, corner = point.map(isCorner) ?? false
+        let id = point.flatMap { dial(at: $0) ?? words(at: $0) }, edge = point.map(isEdge) ?? false, corner = point.map(isCorner) ?? false
         guard hovered != id || isAtEdge != edge || isAtCorner != corner else { return }
         if isAtEdge != edge || isAtCorner != corner { (corner ? Self.cornerCursor : edge ? .resizeUpDown : .arrow).set() }
         hovered = id
@@ -841,6 +864,8 @@ final class PanelView: NSView {
         } else if window?.isMovableByWindowBackground == true {
             window?.makeKey()
             carry = window.map(Carry.init)
+        } else if let id = words(at: point) {
+            toggle(id)
         }
     }
 
@@ -904,8 +929,11 @@ final class PanelView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         let speed = speed(at: event.timestamp)
-        carry = nil
-        if stretch != nil {
+        // The words open their dial's detail, and carry the card when dragged.
+        if let carry {
+            self.carry = nil
+            if !carry.hasMoved, !isClock, let id = words(at: pointerNow) { toggle(id) }
+        } else if stretch != nil {
             stretch = nil
             model.keepZoom()
             sharpen()

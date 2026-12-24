@@ -391,6 +391,8 @@ struct Festival {
     /// Colors taken in turn, `run` marks at a time. Empty keeps each provider's own.
     var palette: [Int] = []
     var run = 1
+    /// Only every nth mark takes the color, like bulbs on a string; the others keep their provider's.
+    var every = 1
     var shape = Shape.ring
     var motion = Motion.still
     var reversed = false
@@ -428,7 +430,7 @@ struct Festival {
         case (10, 24): return Festival(name: "10 月 24 日", palette: [0x3BE37E], shape: .digits(bits), motion: .chase)
         case (10, 31): return Festival(name: "万圣节", palette: [0xFF8A1F, 0xA45BFF], run: 6, motion: .twinkle)
         case (12, 24), (12, 25):
-            return Festival(name: "圣诞", palette: [0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], run: 3, motion: .twinkle)
+            return Festival(name: "圣诞", palette: [0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], every: 6, motion: .twinkle)
         case (12, 31): return Festival(name: "12 月 31 日", palette: [0xFFE3A0], motion: .chase)
         default: break
         }
@@ -468,12 +470,15 @@ struct Festival {
         }
     }()
 
-    func color(_ index: Int) -> Int? { palette.isEmpty ? nil : palette[index / run % palette.count] }
+    func color(_ index: Int) -> Int? {
+        palette.isEmpty || index % every != 0 ? nil : palette[index / every / run % palette.count]
+    }
 
     /// How much brighter (up to 1) or fainter (down to -1) a mark is. `strength` fades the movement in and out,
     /// and `phase` slows down with it, so everything comes to rest gently.
     func glow(_ index: Int, phase: Double, strength: Double) -> Double {
-        guard strength > 0 else { return 0 }
+        guard strength > 0, index % every == 0 else { return 0 }
+        let index = index / every
         switch motion {
         case .still: return 0
         case .twinkle: return strength * 0.7 * sin(phase * 5 + Double(index / run % 4) * 1.9 + Double(index / run) * 0.7)

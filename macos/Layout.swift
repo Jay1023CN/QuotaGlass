@@ -15,7 +15,7 @@ enum Arrangement: String, Codable, CaseIterable {
     /// In the points of a medium system widget, which the card is as large as. `Model.zoom` enlarges all of it.
     var height: Double {
         switch self {
-        case .rings: return 162
+        case .rings: return 164
         case .gauges: return 136
         case .spotlight: return 206
         }
@@ -24,7 +24,7 @@ enum Arrangement: String, Codable, CaseIterable {
     static let fullWidth = 344.0
 
     /// One provider alone is a small widget.
-    func width(_ count: Int) -> Double { count > 1 ? Self.fullWidth : 162 }
+    func width(_ count: Int) -> Double { count > 1 ? Self.fullWidth : 164 }
 }
 
 /// Where one provider's dial, figure, logo and words go. Changing the layout is sliding from one of these to another.
@@ -58,15 +58,15 @@ struct Spot {
             switch arrangement {
             case .spotlight:
                 (x, y, scale, bottom) = (81, 82, 1.34, 159)
-                (logoY, logoSize, figureY, figureSize) = (-16, 14, 7, 28)
+                (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             case .gauges:
                 (y, scale, bottom) = (57, 0.9, 81)
-                (opening, logoY, logoSize, figureY, figureSize) = (1, -19, 14, 4, 28)
+                (opening, logoY, logoSize, figureY, figureSize) = (1, -19.5, 17, 5, 28)
             case .rings:
-                (y, scale, bottom) = (55, 0.87, 105)
-                (logoY, logoSize, figureY, figureSize) = (-16, 14, 7, 28)
+                (y, scale, bottom) = (56, 0.87, 106)
+                (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             }
-            if arrangement != .spotlight { x = arrangement.width(count) * (Double(index) + 0.5) / Double(count) }
+            if arrangement != .spotlight { x = Self.column(index, of: count, width: arrangement.width(count)) }
             wordsX = -wordsWidth / 2
             wordsY = bottom - y
         }
@@ -79,6 +79,12 @@ struct Spot {
             (logoY, logoSize, figureY) = (isLarge ? 15 : 2, isLarge ? 10 : 19, -1)
             if isLarge { figureSize = 23 }
         }
+    }
+
+    /// Three columns stand a little apart from the edges, two and one in the middle of their share.
+    private static func column(_ index: Int, of count: Int, width: Double) -> Double {
+        let inset = count > 2 ? 4.0 : 0
+        return inset + (width - inset * 2) * (Double(index) + 0.5) / Double(count)
     }
 
     static func between(_ a: Spot, _ b: Spot, _ share: Double) -> Spot {

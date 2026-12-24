@@ -5,6 +5,9 @@ enum Widgets {
     /// The space the system leaves between two widgets.
     static let gap = 16.0
 
+    /// Each has a window of its own, a little larger than what shows of it.
+    private static let inset = 8.0
+
     /// Their frames on screen. Reading them needs no permission.
     static func frames() -> [NSRect] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]],
@@ -14,7 +17,7 @@ enum Widgets {
                   NSRunningApplication(processIdentifier: owner)?.bundleIdentifier == "com.apple.notificationcenterui",
                   let bounds = window[kCGWindowBounds] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds),
                   (100...800).contains(rect.width), (100...800).contains(rect.height) else { return nil }
-            return NSRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
+            return NSRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height).insetBy(dx: inset, dy: inset)
         }
     }
 
@@ -41,6 +44,7 @@ enum Widgets {
 final class Carry {
     private let window: NSWindow, start: NSRect, card: NSRect, grip: NSPoint, widgets: [NSRect]
     private static let reach = 8.0
+    private(set) var hasMoved = false
 
     init(_ window: NSWindow) {
         self.window = window
@@ -52,6 +56,8 @@ final class Carry {
 
     func follow() {
         let mouse = NSEvent.mouseLocation, gap = Widgets.gap
+        guard hasMoved || hypot(mouse.x - grip.x, mouse.y - grip.y) >= 3 else { return }
+        hasMoved = true
         var place = card.offsetBy(dx: mouse.x - grip.x, dy: mouse.y - grip.y)
         let near = widgets.filter { $0.insetBy(dx: -gap * 2, dy: -gap * 2).intersects(place) }
         func nearest(_ offsets: [Double]) -> Double { offsets.min { abs($0) < abs($1) }.map { abs($0) <= Self.reach ? $0 : 0 } ?? 0 }
