@@ -10,3 +10,5 @@ dist/
 .env*
 *.local.json
 *.log
+windows/target/
+windows/out/

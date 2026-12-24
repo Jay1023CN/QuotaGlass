@@ -4,9 +4,9 @@ Private, local-first personal tool. A single clean desktop widget for Codex, Cla
 
 ## Use on your own devices
 
-- **macOS:** run `./macos/build.sh`, then double-click `build/QuotaGlass.app`. The panel uses the desktop window level by default, so normal app windows cover it; use the menu-bar icon for show/hide, refresh, opt-in floating mode and quit. It is not a registered WidgetKit widget. A native WidgetKit extension requires full Xcode and separate registration; the current app is a buildable desktop-level equivalent.
-- **Windows:** with Node.js 20+ installed, double-click `windows/Open-Light-Tray.cmd` for the minimal native .NET tray mode (no persistent PowerShell, WPF, Electron or webview). The tray refreshes with the same core; its menu can switch to the original desktop widget. For the original WPF desktop widget directly, use `windows/Open-QuotaGlass.cmd`. Right-click to quit. The Google CLI is an external official binary, not bundled in the project.
-- Both refresh every five minutes; no persistent Node, Python or browser process. Windows checks the refresh process only while it is running. Recent Codex telemetry reads at most 12 recent files, at most 512 KiB each; the old archive is not walked. The `--demo` flag is visibly separate from live usage.
+- **macOS 14+:** run `./macos/build.sh`, move `build/QuotaGlass.app` to Applications and open it. Right-click the desktop, choose **Edit Widgets**, and add **QuotaGlass → 额度计划**. Medium shows three quota dials with separate countdowns for each window. Small stacks the dials, and large also shows today's suggestions and reset reminders. Keep the menu bar app running to fetch fresh data. Click the widget to refresh. WidgetKit controls when the desktop display updates.
+- **Windows 10/11 (x64):** run `QuotaGlass.exe`. Click the notification area icon to open the quota dials. Right-click to refresh, pin the panel to the desktop, or change layouts. The standalone app needs neither Node.js nor .NET. To build it on Windows with Rust and the MSVC tools, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
+- Both companion apps fetch quota every five minutes; no persistent Node, Python or browser process. Windows checks the refresh process only while it is running. Recent Codex telemetry reads at most 12 recent files, at most 512 KiB each; the old archive is not walked. Demo data is stored separately from live usage.
 
 ## Data sources
 
@@ -19,6 +19,8 @@ Private, local-first personal tool. A single clean desktop widget for Codex, Cla
 
 Node 20+ (`npm test`). No dependencies installed by the app. Data lives in OS local app data, never the repo. Public reset feed receives no account information. Use `QUOTAGLASS_DISABLE_RESET_FEED=1` to disable it, or `QUOTAGLASS_DATA_DIR` for isolated tests. `npm run demo` writes a separate synthetic state. The app does not collect telemetry, cost, or upload conversation material.
 
+The Windows app uses native Rust data sources and the Windows notification area, with its own local state. The macOS widget reads the companion app's snapshot.
+
 ### Implementation references
 
 - [Codex app-server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
@@ -27,4 +29,4 @@ Node 20+ (`npm test`). No dependencies installed by the app. Data lives in OS lo
 - [usage CLI JSON contract](https://github.com/aqua5230/usage/blob/main/docs/DEVELOPMENT.md#quota-status-for-other-tools-usage-status) (separate AGPL tool)
 - [usage-planner](https://github.com/ItsOdeLeo/usage-planner), [RunoutBar](https://github.com/RobinVivant/RunoutBar), [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) (prior art; no source transplanted)
 
-MIT for the original QuotaGlass code. Third-party tools retain their separate licenses. This repository is private for personal use.
+MIT for the original QuotaGlass code. Provider logos belong to their owners. The SVG files come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Third-party tools retain their separate licenses. This repository is private for personal use.
