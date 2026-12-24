@@ -223,13 +223,13 @@ pub fn open_link(url: &str) {
     unsafe { ShellExecuteW(null_mut(), w!("open"), wide(url).as_ptr(), null(), null(), SW_SHOWNORMAL) };
 }
 
-/// Let menus follow the dark theme. There is no documented call for plain menus.
+/// Dark menus, like the card they open on. There is no documented call for plain menus.
 pub fn allow_dark_menus() {
     unsafe {
         let library = LoadLibraryW(w!("uxtheme.dll"));
         if let Some(set_mode) = GetProcAddress(library, 135 as *const u8) {
             let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_mode);
-            set_mode(1);
+            set_mode(2); // always dark
         }
     }
 }
