@@ -45,9 +45,10 @@ private struct DialLegend: View {
                 HStack(spacing: 3) {
                     Capsule().fill(Color(nsColor: color)).frame(width: 2, height: 9)
                     Text(hand.title.replacingOccurrences(of: " 小时", with: "时").replacingOccurrences(of: " ", with: ""))
-                    if hand.remaining != nil { Text(hand.value).fontWeight(.semibold) }
+                    if hand.remaining != nil { Text(hand.value).fontWeight(.semibold).contentTransition(.numericText()) }
                     Text(dial.isStale ? "待刷新" : shortCountdown(hand.caption))
                         .foregroundStyle(.white.opacity(0.92))
+                        .contentTransition(.numericText(countsDown: true))
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.94)
@@ -61,12 +62,15 @@ private struct DialLegend: View {
 private struct QuotaWidgetView: View {
     let entry: QuotaEntry
     let size: WidgetSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var page: WidgetPage { entry.pages[size] ?? WidgetPage() }
     private var now: Double { entry.date.timeIntervalSince1970 * 1000 }
     private var readings: [Reading] {
         var readings = (entry.snapshot?.providers ?? placeholderProviders).map { provider in
             Reading(provider, event: entry.snapshot?.events?.last { $0.provider == provider.id }, now: now)
         }
+        let connected = readings.filter(\.isConnected)
+        if !connected.isEmpty { readings = connected }
         if page.layout == .spotlight, let index = readings.firstIndex(where: { $0.id == page.featured }) {
             let featured = readings.remove(at: index)
             readings.insert(featured, at: 0)
@@ -98,11 +102,17 @@ private struct QuotaWidgetView: View {
                 dials
                 if size != .small, expanded == nil || size == .large { layoutDots }
             }
-            if let expanded { details(expanded) }
+            if let expanded {
+                details(expanded)
+                    .id(expanded.id)
+                    .transition(reduceMotion ? .identity : .offset(y: 4).combined(with: .opacity))
+            }
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .containerBackground(.black.opacity(0.14), for: .widget)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.27), value: page.provider)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.30), value: page.layout)
     }
 
     private var dials: some View {
@@ -110,7 +120,7 @@ private struct QuotaWidgetView: View {
         return HStack(alignment: .top, spacing: 3) {
             ForEach(readings) { reading in
                 let main = reading.id == readings.first?.id
-                let width = page.layout == .spotlight && !main ? height * 0.74 : height
+                let width = page.layout == .spotlight && readings.count > 1 && !main ? height * 0.74 : height
                 Link(destination: action("details/\(reading.id)")) {
                     VStack(spacing: 3) {
                         artwork(reading.dial, width: width, gauge: page.layout == .gauges)
@@ -129,7 +139,7 @@ private struct QuotaWidgetView: View {
 
     private var layoutDots: some View {
         HStack(spacing: 4) {
-            ForEach(Arrangement.allCases, id: \.rawValue) { layout in
+            ForEach(Arrangement.allCases.filter { $0 != .spotlight || readings.count > 1 }, id: \.rawValue) { layout in
                 Link(destination: action("layout/\(layout.rawValue)")) {
                     Circle().fill(.white.opacity(page.layout == layout ? 1 : 0.48))
                         .frame(width: 5, height: 5).frame(width: 25, height: 13)
@@ -190,9 +200,10 @@ private struct QuotaWidgetView: View {
             ForEach(reading.dial.hands, id: \.id) { hand in
                 HStack(spacing: 4) {
                     Text(hand.title)
-                    if hand.remaining != nil { Text(hand.value).fontWeight(.semibold) }
+                    if hand.remaining != nil { Text(hand.value).fontWeight(.semibold).contentTransition(.numericText()) }
                     Spacer(minLength: 1)
                     Text(reading.isStale ? "待刷新" : hand.caption).foregroundStyle(.white.opacity(0.9))
+                        .contentTransition(.numericText(countsDown: true))
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.92)
@@ -210,6 +221,7 @@ private struct QuotaWidgetView: View {
             }
         }
         .scaledToFit().frame(width: width)
+        .contentTransition(.opacity)
         .accessibilityHidden(true)
     }
 }
