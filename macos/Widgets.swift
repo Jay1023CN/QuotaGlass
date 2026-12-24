@@ -46,6 +46,7 @@ final class Carry {
     private static let reach = 8.0
     private(set) var hasMoved = false
     private var sense: ShakeSense
+    private var last = NSPoint(x: CGFloat.infinity, y: 0)
     var onShake: () -> Void = {}
 
     init(_ window: NSWindow) {
@@ -57,11 +58,12 @@ final class Carry {
         widgets = Widgets.frames()
     }
 
-    func follow() {
+    func follow(_ event: NSEvent) {
         let mouse = NSEvent.mouseLocation, gap = Widgets.gap
         guard hasMoved || hypot(mouse.x - grip.x, mouse.y - grip.y) >= 3 else { return }
         hasMoved = true
-        if sense.moved(to: mouse.x, at: CACurrentMediaTime()) { onShake() }
+        // The event knows where the hand was, even if it comes late.
+        if sense.moved(to: event.cgEvent.map { Double($0.location.x) } ?? mouse.x, at: event.timestamp) { onShake() }
         var place = card.offsetBy(dx: mouse.x - grip.x, dy: mouse.y - grip.y)
         let near = widgets.filter { $0.insetBy(dx: -gap * 2, dy: -gap * 2).intersects(place) }
         func nearest(_ offsets: [Double]) -> Double { offsets.min { abs($0) < abs($1) }.map { abs($0) <= Self.reach ? $0 : 0 } ?? 0 }
@@ -82,6 +84,8 @@ final class Carry {
         }
         place.origin.x += nearest(across)
         place.origin.y += nearest(along)
+        guard place.origin != last else { return }
+        last = place.origin
         (window as? GlassPanel)?.place(at: NSPoint(x: place.minX, y: place.maxY))
     }
 
