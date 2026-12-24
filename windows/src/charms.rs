@@ -51,7 +51,8 @@ fn around(turn: f64, reach: f64) -> Point {
 
 /// `age` is the time since the festival began to dress the rings: the light goes round and leaves things hanging
 /// behind it. All of it keeps its place when the ring unrolls into a gauge.
-pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, gauge: f64, age: f64, alpha: f64) {
+/// `room` is how much of it fits under the ring.
+pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, (gauge, room): (f64, f64), age: f64, alpha: f64) {
     let radius = OUTER.0;
     let put = |path: Vec<Point>| -> Vec<Point> { path.into_iter().map(|p| (x + p.0 * zoom, y + p.1 * zoom)).collect() };
     if look.has_snow {
@@ -75,6 +76,7 @@ pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, gau
             // The open bottom of a gauge has nothing to hang on.
             let below = step.abs_diff(4);
             let left = if below < 2 { 1.0 - (gauge * 3.0).min(1.0) } else { 1.0 };
+            let left = if below == 0 { left * room } else { left };
             if size > 0.0 && left > 0.0 {
                 let (px, py) = around(share * TAU, radius + if look.has_snow && below == 3 { 7.5 } else { 5.5 });
                 draw(canvas, charm, (x + px * zoom, y + py * zoom), SIZE * size * zoom, 0.0, color(step), left * alpha, step, None);
@@ -158,12 +160,15 @@ fn draw(canvas: &mut Canvas, charm: Charm, at: Point, size: f64, turn: f64, colo
 
 /// The card after a shake: a globe full of whatever suits the day. The canvas is the glass alone.
 pub fn stir(canvas: &mut Canvas, look: &Festival, providers: &[String], time: f64, zoom: f64, ink: &mut Ink) {
-    let colors: Vec<[f64; 3]> = if look.shaken == Charm::Snow {
-        vec![WHITE]
-    } else if look.palette.is_empty() {
+    let palette: &[u32] = match look.shaken {
+        Charm::Snow => &[0xFFFFFF],
+        Charm::Coin => &[0xFFC23D, 0xFFE08A],
+        _ => look.palette,
+    };
+    let colors: Vec<[f64; 3]> = if palette.is_empty() {
         providers.iter().flat_map(|id| crate::paint::tints(id)).chain([WHITE]).collect()
     } else {
-        look.palette.iter().copied().map(rgb).collect()
+        palette.iter().copied().map(rgb).collect()
     };
     let (width, height) = (canvas.width as f64, canvas.height as f64);
     for i in 0..Flake::COUNT {

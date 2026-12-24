@@ -506,7 +506,7 @@ impl Panel {
         }
         if let Some(c) = self.carry.as_mut().filter(|c| c.words.is_none() || is_far(c.start, at, self.scale)) {
             c.words = None;
-            let is_shaken = c.sense.moved(at.x as f64 / self.dpi, self.shown_at.elapsed().as_secs_f64());
+            let is_shaken = c.sense.moved(at.x as f64 / self.dpi, unsafe { GetMessageTime() } as f64 / 1000.0);
             let (x, y) = (c.from.0 + at.x - c.start.x, c.from.1 + at.y - c.start.y);
             self.stand_at(self.caught(x, y, screen));
             if is_shaken {

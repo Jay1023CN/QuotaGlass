@@ -1138,7 +1138,9 @@ impl Scene<'_> {
                 for look in rings {
                     ring(piece, provider, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha);
                 }
-                dress(piece, festival, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *age, *alpha);
+                // Of two small dials, the upper one leaves its lowest place to the lower one's star.
+                let room = ((place.scale - 0.75) * 4.0).clamp(0.0, 1.0);
+                dress(piece, festival, at(place.x, place.y), zoom * scale, (place.gauge.clamp(0.0, 1.0), room), *age, *alpha);
                 let (x, y) = (MARGIN + place.x, MARGIN + place.y);
                 pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
                 if place.number_alpha > 0.004 {
