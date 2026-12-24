@@ -376,8 +376,14 @@ enum Metrics {
     static func isWide(_ width: Double) -> Bool { width > 500 }
 }
 
-/// How the rings dress up on a day worth marking. The share that is lit never changes.
+/// How the rings dress up on a day worth marking. The lit share and its color are always the quota's; what a day adds hangs
+/// around the ring or bends its marks.
 struct Festival {
+    /// What hangs around the ring, and flies about when the card is shaken.
+    enum Charm { case bulb, lantern, glint, heart, coin, snow, mark, glyphs(String)
+        var isSnow: Bool { if case .snow = self { true } else { false } }
+    }
+    enum Crown { case star, ears, moon }
     enum Shape {
         case ring, heart, crescent, wave
         /// Every nth mark is longer.
@@ -387,14 +393,17 @@ struct Festival {
     }
 
     let name: String
-    /// A few marks take these in turn, like bulbs on a string. The others keep their provider's color, which comes first.
     var palette: [Int] = []
+    /// Eight of these around the ring, in the palette's colors.
+    var hangs: Charm?
+    var crown: Crown?
+    var hasSnow = false
     var shape = Shape.ring
     var reversed = false
+    /// What a shaken card is full of. An ordinary day has the marks of its own dials.
+    var shaken = Charm.mark
 
-    private static let every = 9
-
-    /// One light goes round softly when the panel opens, then the rings rest.
+    /// Everything is in place this long after opening, and then rests.
     static let playTime = 2.4
 
     static func on(_ date: Date, allFull: Bool) -> Festival? {
@@ -407,43 +416,49 @@ struct Festival {
         if moon.isLeapMonth != true {
             switch (moon.month, moon.day) {
             case (1, 1): return springFestival
-            case (1, 15): return Festival(name: "元宵", palette: [0xFFD27A, 0xFFF0C8])
-            case (5, 5): return Festival(name: "端午", palette: [0x3FCF7F, 0x8BE8A8], shape: .wave)
-            case (7, 7): return Festival(name: "七夕", palette: [0xFF7AB8, 0xC89BFF], shape: .heart)
-            case (8, 15): return Festival(name: "中秋", palette: [0xFFE08A, 0xFFF1C2], shape: .crescent)
-            case (9, 9): return Festival(name: "重阳", palette: [0xFFB52E, 0xFFDD66], shape: .rays(2))
+            case (1, 15): return Festival(name: "元宵", palette: [0xFFB347, 0xFF6B4A], hangs: .lantern, shaken: .lantern)
+            case (5, 5): return Festival(
+                name: "端午", palette: [0x4FD08A, 0xFF6B5E, 0xFFFFFF, 0x5AA9FF, 0xFFD24D], hangs: .bulb, shape: .wave
+            )
+            case (7, 7): return Festival(name: "七夕", palette: [0xFF7AB8, 0xC89BFF], shape: .heart, shaken: .heart)
+            case (8, 15): return Festival(name: "中秋", palette: [0xFFE08A, 0xFFF1C2], crown: .moon, shape: .crescent, shaken: .glint)
+            case (9, 9): return Festival(name: "重阳", palette: [0xFFB52E, 0xFFDD66], shape: .rays(2), shaken: .coin)
             default: break
             }
         }
         switch (day.month, day.day) {
-        case (1, 1): return Festival(name: "元旦", palette: [0xFFD96B, 0xFFFFFF], shape: .rays(6))
-        case (2, 14): return Festival(name: "情人节", palette: [0xFF4D7D, 0xFF9DB8], shape: .heart)
-        case (3, 14): return Festival(name: "π 日", shape: .digits(pi))
-        case (4, 1): return Festival(name: "愚人节", reversed: true)
-        case (5, 1): return Festival(name: "劳动节", palette: [0xFFC02E, 0xFFE27A], shape: .rays(6))
+        case (1, 1): return Festival(name: "元旦", palette: [0xFFD96B, 0xFFFFFF], hangs: .glint, shaken: .glint)
+        case (2, 14): return Festival(name: "情人节", palette: [0xFF4D7D, 0xFF9DB8], shape: .heart, shaken: .heart)
+        case (3, 14): return Festival(name: "π 日", palette: [0xFFFFFF, 0x9FD8FF], shape: .digits(pi), shaken: .glyphs(pi))
+        case (4, 1): return Festival(name: "愚人节", palette: [0xFFFFFF, 0xFFD24D], reversed: true, shaken: .glyphs("??!"))
+        case (5, 1): return Festival(name: "劳动节", palette: [0xFFC02E, 0xFFE27A], shape: .rays(6), shaken: .coin)
         case (6, 1):
-            return Festival(name: "儿童节", palette: [0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], shape: .wave)
-        case (10, 1): return Festival(name: "国庆", palette: [0xFFD84A, 0xFF3B30], shape: .rays(9))
-        case (10, 24): return Festival(name: "10 月 24 日", palette: [0x3BE37E], shape: .digits(bits))
-        case (10, 31): return Festival(name: "万圣节", palette: [0xFF8A1F, 0xA45BFF])
+            return Festival(
+                name: "儿童节", palette: [0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], hangs: .bulb, shape: .wave, shaken: .bulb
+            )
+        case (10, 1): return Festival(name: "国庆", palette: [0xFFD84A, 0xFF5548], hangs: .glint, shaken: .glint)
+        case (10, 24): return Festival(name: "10 月 24 日", palette: [0x3BE37E], shape: .digits(bits), shaken: .glyphs("01"))
+        case (10, 31): return Festival(name: "万圣节", palette: [0xFF8A1F, 0xA45BFF], crown: .ears, shaken: .bulb)
         case (12, 24), (12, 25):
-            return Festival(name: "圣诞", palette: [0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF])
-        case (12, 31): return Festival(name: "12 月 31 日", palette: [0xFFE3A0])
+            return Festival(
+                name: "圣诞", palette: [0xFFD24D, 0xFF5A52, 0x3DDC7C, 0x5AA9FF], hangs: .bulb, crown: .star, hasSnow: true, shaken: .snow
+            )
+        case (12, 31): return Festival(name: "12 月 31 日", palette: [0xFFE3A0, 0xFFFFFF], hangs: .glint, shaken: .glint)
         default: break
         }
         if allFull {
             return Festival(
-                name: "三家都满格", palette: [0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF]
+                name: "三家都满格", palette: [0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], hangs: .bulb, shaken: .bulb
             )
         }
-        if (2..<5).contains(day.hour ?? 12) { return Festival(name: "深夜", palette: [0x8FA0FF, 0xC4CCFF]) }
+        if (2..<5).contains(day.hour ?? 12) { return Festival(name: "深夜", palette: [0xC4CCFF, 0xFFFFFF], crown: .moon, shaken: .glint) }
         return nil
     }
 
     /// An ordinary day.
     static let none = Festival(name: "")
-    static let newYearsEve = Festival(name: "除夕", palette: [0xFFD24D, 0xFF5B4A, 0xFF8FC0], shape: .rays(3))
-    static let springFestival = Festival(name: "春节", palette: [0xFFD24D, 0xFF3B30, 0xFF3B30, 0xFF3B30], shape: .rays(4))
+    static let newYearsEve = Festival(name: "除夕", palette: [0xFF4B3E, 0xFFC23D], hangs: .lantern, shaken: .coin)
+    static let springFestival = Festival(name: "春节", palette: [0xFF4B3E, 0xFFC23D], hangs: .lantern, shaken: .coin)
     private static let pi = "314159265358979323846264338327950288419716939937510582097494459230781640"
     /// "1024" in ASCII, where a one is a long mark.
     private static let bits = "00110001001100000011001000110100".map { $0 == "1" ? "8" : "1" }.joined()
@@ -466,10 +481,6 @@ struct Festival {
             return outline[lengths.firstIndex { $0 >= goal } ?? 0]
         }
     }()
-
-    func color(_ index: Int) -> Int? {
-        palette.isEmpty || index % Self.every != Self.every / 2 ? nil : palette[index / Self.every % palette.count]
-    }
 
     /// How much brighter a mark is while the light passes it. `strength` fades it in and out.
     func glow(_ index: Int, phase: Double, strength: Double) -> Double {

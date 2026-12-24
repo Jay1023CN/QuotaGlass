@@ -123,7 +123,7 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
         var color = pale
         var opacity = clear + (1 - clear) * share
         if share > 0 {
-            color = isLow ? tint.color(0) : look.color(index).map(NSColor.init(hex:)) ?? tint.color(min(1, Double(index) / max(1, lit - 1)) * 0.75)
+            color = tint.color(isLow ? 0 : min(1, Double(index) / max(1, lit - 1)) * 0.75)
             let party = look.glow(index, phase: glow.partyPhase, strength: glow.party)
             let bright = max(party, light, isLow ? glow.warning : 0, glow.flash) * 0.7
             if bright > 0 { color = color.blended(withFraction: bright, of: .white) ?? color }
@@ -142,49 +142,227 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
     unlit.stroke()
 }
 
-/// A little of each provider's light on the glass behind its dial, and a fine bright rim.
-/// The system's glass alone turns flat gray over a gray window.
+/// What a festival adds around the outer ring. `age` is the time since it began to dress up: the light goes round and
+/// leaves things hanging behind it. All of it keeps its place when the ring unrolls into a gauge.
+func drawFestival(_ look: Festival, opening: Double, age: Double) {
+    let radius = Ring.outer.radius
+    func place(_ turn: Double, _ reach: Double) -> NSPoint { NSPoint(x: reach * sin(turn), y: -reach * cos(turn)) }
+    if look.hasSnow {
+        // One drift on the upper half, deepest at the top, with a soft uneven edge.
+        let grown = min(1, max(0, (age - 0.3) / 1.5)), end = 1.12, steps = 80
+        let turns = (0...steps).map { (Double($0) / Double(steps) * 2 - 1) * end }
+        let drift = NSBezierPath()
+        drift.move(to: place(-end, radius - 0.6))
+        for turn in turns {
+            let swell = 1 + 0.1 * sin(turn * 7 + 1) + 0.08 * sin(turn * 15)
+            drift.line(to: place(turn, radius - 0.6 + 6.6 * pow(max(0, cos(turn / end * .pi / 2)), 0.85) * swell * grown))
+        }
+        for turn in turns.reversed() {
+            let drip = max(0, sin(turn * 23)) * 1.6 * max(0, cos(turn / end * .pi / 2))
+            drift.line(to: place(turn, radius - 0.6 - drip * grown))
+        }
+        drift.close()
+        drift.lineJoinStyle = .round
+        drift.lineWidth = 1.2
+        NSColor.white.withAlphaComponent(min(1, grown * 3)).set()
+        drift.fill()
+        drift.stroke()
+    }
+    if let charm = look.hangs, !look.palette.isEmpty {
+        for step in 0..<8 where step > 0 || look.crown == nil {
+            let share = Double(step) / 8, size = min(1, max(0, (age * 40 - share * 72) / 8))
+            // The open bottom of a gauge has nothing to hang on.
+            let opacity = abs(step - 4) < 2 ? 1 - min(1, opening * 3) : 1
+            guard size > 0, opacity > 0 else { continue }
+            drawCharm(
+                charm, at: place(share * 2 * .pi, radius + (look.hasSnow && abs(step - 4) == 3 ? 7.5 : 5.5)), size: 2.9 * size, turn: 0,
+                color: NSColor(hex: look.palette[step % look.palette.count]), opacity: opacity, seed: step
+            )
+        }
+    }
+    let shown = min(1, max(0, (age - 0.2) * 3))
+    guard let crown = look.crown, shown > 0, let first = look.palette.first else { return }
+    NSColor(hex: first).setFill()
+    switch crown {
+    case .star:
+        star(at: place(0, radius + (look.hasSnow ? 8.5 : 6)), points: 5, outer: 6.6 * shown, inner: 2.9 * shown).fill()
+    case .ears:
+        for side in [-1.0, 1] {
+            // They stand up straight, like a cat's.
+            let ear = NSBezierPath(), inside = place(side * 0.32, radius + 0.5), outside = place(side * 0.92, radius + 0.5)
+            let tip = NSPoint(x: side * 36, y: inside.y - 15 * shown)
+            ear.move(to: inside)
+            ear.curve(to: tip, controlPoint1: NSPoint(x: side * 23, y: inside.y - 3 * shown), controlPoint2: NSPoint(x: side * 31, y: tip.y + 5))
+            ear.curve(to: outside, controlPoint1: NSPoint(x: side * 40, y: tip.y + 7), controlPoint2: NSPoint(x: side * 42.5, y: outside.y - 9))
+            ear.appendArc(
+                withCenter: .zero, radius: radius + 0.5, startAngle: side * 0.92 * 180 / .pi - 90, endAngle: side * 0.32 * 180 / .pi - 90,
+                clockwise: side > 0
+            )
+            ear.close()
+            ear.fill()
+        }
+    case .moon:
+        let radius = 5.8 * shown, moon = NSBezierPath(), center = place(.pi / 4, Ring.outer.radius + 6.5)
+        moon.appendArc(withCenter: .zero, radius: radius, startAngle: 50, endAngle: 310, clockwise: false)
+        moon.appendArc(
+            withCenter: NSPoint(x: radius * 0.8, y: 0), radius: radius * 0.78, startAngle: 259, endAngle: 101, clockwise: true
+        )
+        moon.close()
+        var tilt = AffineTransform(translationByX: center.x, byY: center.y)
+        tilt.rotate(byDegrees: -28)
+        moon.transform(using: tilt)
+        moon.fill()
+    }
+}
+
+private func star(at center: NSPoint, points: Int, outer: Double, inner: Double, turn: Double = 0) -> NSBezierPath {
+    let path = NSBezierPath()
+    for corner in 0..<points * 2 {
+        let angle = turn + Double(corner) * .pi / Double(points), reach = corner % 2 == 0 ? outer : inner
+        let point = NSPoint(x: center.x + reach * sin(angle), y: center.y - reach * cos(angle))
+        if corner == 0 { path.move(to: point) } else { path.line(to: point) }
+    }
+    path.close()
+    path.lineJoinStyle = .round
+    return path
+}
+
+/// `size` is about half its height, with y pointing down.
+func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: Double, color: NSColor, opacity: Double, seed: Int) {
+    color.withAlphaComponent(opacity).setFill()
+    func oval(_ width: Double, _ height: Double) -> NSBezierPath {
+        NSBezierPath(ovalIn: NSRect(x: center.x - width, y: center.y - height, width: width * 2, height: height * 2))
+    }
+    switch charm {
+    case .snow:
+        oval(size, size).fill()
+    case .bulb:
+        color.withAlphaComponent(opacity * 0.28).setFill()
+        oval(size * 1.75, size * 1.75).fill()
+        color.withAlphaComponent(opacity).setFill()
+        oval(size, size).fill()
+        NSColor.white.withAlphaComponent(opacity * 0.75).setFill()
+        NSBezierPath(ovalIn: NSRect(x: center.x - size * 0.55, y: center.y - size * 0.6, width: size * 0.65, height: size * 0.65)).fill()
+    case .lantern:
+        oval(size * 1.5, size * 1.25).fill()
+        NSColor(hex: 0xFFE08A).withAlphaComponent(opacity).setFill()
+        for y in [-size * 1.5, size * 1.1] {
+            NSBezierPath(rect: NSRect(x: center.x - size * 0.6, y: center.y + y, width: size * 1.2, height: size * 0.4)).fill()
+        }
+        NSBezierPath(rect: NSRect(x: center.x - size * 0.12, y: center.y + size * 1.5, width: size * 0.24, height: size * 0.9)).fill()
+    case .glint:
+        star(at: center, points: 4, outer: size * 1.8, inner: size * 0.5, turn: turn).fill()
+    case .heart:
+        let path = NSBezierPath(), x = center.x, y = center.y, s = size * 1.25
+        path.move(to: NSPoint(x: x, y: y + s))
+        path.curve(to: NSPoint(x: x, y: y - s * 0.45), controlPoint1: NSPoint(x: x - s * 1.7, y: y - s * 0.1), controlPoint2: NSPoint(x: x - s * 0.8, y: y - s * 1.35))
+        path.curve(to: NSPoint(x: x, y: y + s), controlPoint1: NSPoint(x: x + s * 0.8, y: y - s * 1.35), controlPoint2: NSPoint(x: x + s * 1.7, y: y - s * 0.1))
+        path.fill()
+    case .coin:
+        // Turning over, it shows its edge.
+        oval(size * 1.3 * max(0.18, abs(cos(turn))), size * 1.3).fill()
+    case .mark:
+        let path = NSBezierPath(), dx = sin(turn) * size * 1.6, dy = -cos(turn) * size * 1.6
+        path.move(to: NSPoint(x: center.x - dx, y: center.y - dy))
+        path.line(to: NSPoint(x: center.x + dx, y: center.y + dy))
+        path.lineWidth = size * 0.9
+        path.lineCapStyle = .round
+        color.withAlphaComponent(opacity).setStroke()
+        path.stroke()
+    case .glyphs(let text):
+        let letter = String(Array(text)[seed % text.count]) as NSString
+        let look: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: size * 4.2, weight: .bold), .foregroundColor: color.withAlphaComponent(opacity),
+        ]
+        let bounds = letter.size(withAttributes: look)
+        letter.draw(at: NSPoint(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2), withAttributes: look)
+    }
+}
+
+/// What makes the glass look lit rather than gray: each provider's light behind its dial, a deep blue where none of them
+/// reaches, a sheen from above, and a rim that catches it. An open detail lies in the light of its own provider.
 final class LightView: NSView {
     private var lights: [String: CAGradientLayer] = [:]
+    private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
+    private let pool = CAGradientLayer()
+    private var poolColor = ""
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.masksToBounds = true
-        layer?.cornerCurve = .continuous
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
-        layer?.backgroundColor = NSColor(srgbRed: 0.16, green: 0.24, blue: 0.6, alpha: 0.13).cgColor
+        guard let layer else { return }
+        layer.masksToBounds = true
+        layer.cornerCurve = .continuous
+        func fill(_ gradient: CAGradientLayer, _ colors: [(NSColor, Double)], at places: [NSNumber]) {
+            gradient.colors = colors.map { $0.0.withAlphaComponent($0.1).cgColor }
+            gradient.locations = places
+            // From the top left corner down.
+            gradient.startPoint = CGPoint(x: 0.3, y: 1)
+            gradient.endPoint = CGPoint(x: 0.7, y: 0)
+        }
+        fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
+        fill(sheen, [(.white, 0.1), (.white, 0.03), (.white, 0)], at: [0, 0.3, 0.55])
+        fill(rim, [(.white, 0.6), (.white, 0.16), (.white, 0.1), (.white, 0.3)], at: [0, 0.35, 0.7, 1])
+        edge.cornerCurve = .continuous
+        edge.borderColor = NSColor.black.cgColor
+        rim.mask = edge
+        Self.shine(pool, .white)
+        for (part, order) in [(depth, -2.0), (pool, -1), (sheen, 1), (rim, 2)] {
+            part.zPosition = order
+            layer.addSublayer(part)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ dials: [(spot: Spot, provider: String, strength: Double)], size: NSSize, zoom: Double) {
+    /// `spread` is how far the detail of `open` has come out.
+    func show(
+        _ dials: [(spot: Spot, provider: String, strength: Double)], open: String?, spread: Double, size: NSSize, zoom: Double
+    ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let card = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
+        for part in [depth, sheen, rim, edge] where part.frame != card { part.frame = card }
         layer?.cornerRadius = Metrics.radius * zoom
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+        edge.cornerRadius = Metrics.radius * zoom
+        edge.borderWidth = 1
         for (id, light) in lights where !dials.contains(where: { $0.provider == id }) {
             light.removeFromSuperlayer()
             lights[id] = nil
         }
         for dial in dials {
-            let light = lights[dial.provider] ?? add(dial.provider), reach = (70 + 60 * dial.spot.scale) * zoom
+            let light = lights[dial.provider] ?? add(dial.provider), reach = (80 + 75 * dial.spot.scale) * zoom
             light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
+        pool.opacity = Float(spread)
+        depth.opacity = Float(1 - 0.7 * spread)
+        if let open, spread > 0, let dial = dials.first(where: { $0.provider == open }) {
+            if poolColor != open {
+                poolColor = open
+                Self.shine(pool, Tint.of(open).color(0), strength: 0.62)
+            }
+            // Wide and low, brightest under its dial.
+            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: 330 * zoom)
+            pool.position = CGPoint(x: (dial.spot.x * 0.5 + size.width * 0.25) * zoom, y: 10 * zoom)
+        }
         CATransaction.commit()
     }
 
-    private func add(_ provider: String) -> CAGradientLayer {
-        let light = CAGradientLayer(), color = Tint.of(provider).color(0.15)
+    private static func shine(_ light: CAGradientLayer, _ color: NSColor, strength: Double = 0.46) {
         light.type = .radial
-        light.colors = [0.3, 0.16, 0].map { color.withAlphaComponent($0).cgColor }
-        light.locations = [0, 0.5, 1]
+        light.colors = [1, 0.65, 0.22, 0].map { color.withAlphaComponent($0 * strength).cgColor }
+        light.locations = [0, 0.4, 0.75, 1]
         light.startPoint = CGPoint(x: 0.5, y: 0.5)
         light.endPoint = CGPoint(x: 1, y: 1)
+    }
+
+    private func add(_ provider: String) -> CAGradientLayer {
+        let light = CAGradientLayer()
+        Self.shine(light, Tint.of(provider).color(0))
         layer?.addSublayer(light)
         lights[provider] = light
         return light

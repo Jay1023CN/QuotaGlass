@@ -8,7 +8,7 @@ node tests/scenarios.mjs "$out/states" >/dev/null
 swiftc -O macos/tests/mouse.swift -o "$out/mouse"
 left=120 top=130
 height=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).frame.size.height')
-place() { defaults write com.quotaglass.desktop cardLeft -float $left; defaults write com.quotaglass.desktop cardTop -float $((height - top)); }
+place() { defaults write com.quotaglass.desktop cardX -float $left; defaults write com.quotaglass.desktop cardY -float $top; }
 wallpaper() { osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(\$.NSURL.fileURLWithPath('$1'), \$.NSScreen.mainScreen, \$(), null)" >/dev/null; sleep 2; }
 start() { place; "$app" --state "$out/states/$1.json" "${@:2}" & pid=$!; sleep 2.5; }
 stop() { kill $pid; wait $pid 2>/dev/null; }
@@ -48,7 +48,7 @@ for shade in 24 128 248; do
 c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
 sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',64,64,8,2,0,0,0))+c(b'IDAT',zlib.compress((b'\0'+bytes([$shade]*192))*64))+c(b'IEND',b''))" > "$out/plain$shade.png"
   wallpaper "$PWD/$out/plain$shade.png"
-  start 平时; at click 262 80; sleep 1; shot "w-$shade" 684 460; stop
+  start 平时; shot "c-$shade" 684 374; at click 262 80; sleep 1; shot "w-$shade" 684 460; stop
 done
 for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name "$name.heic")"
@@ -57,10 +57,21 @@ done
 start 平时; at right 180 170; sleep 1.5; screencapture -x "$out/menu.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
 mouse click $((left + 262)) $((height - dock - 175)); sleep 1; screencapture -x "$out/low-closed.png"; stop
+# The card has to stay in sight when the screen changes its size, near whichever edges it was.
+mouse screen 1 0
+for spot in "120 130" "-700 -330"; do
+  read -r left top <<< "$spot"; start 平时; screencapture -x "$out/screen${left}-large.png"
+  mouse screen 0 0; sleep 3; screencapture -x "$out/screen${left}-small.png"
+  mouse screen 1 0; sleep 3; screencapture -x "$out/screen${left}-back.png"; stop
+done
 else
 for name in "$out"/states/*.json; do
   name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 684 420; stop
 done
-for day in 2026-12-25 2027-02-14 2027-02-06; do start 平时 --date $day; shot "d-$day" 684 374; stop; done
+for day in 2026-12-25 2026-12-31 2027-01-01 2027-02-05 2027-02-06 2027-02-20 2027-02-14 2027-03-14 2027-04-01 2027-05-01 2027-06-01 2027-06-09 2027-08-08 2027-09-15 2027-10-01 2027-10-08 2027-10-24 2027-10-31; do
+  start 平时 --date $day; shot "d-$day" 684 374
+  at shake 70 195; shot "e-$day" 684 374; stop
+done
+start 平时 --date 2027-03-02; at shake 70 195; shot "e-ordinary" 684 374; sleep 1; shot "e-ordinary-2" 684 374; stop
 fi
 exit 0
