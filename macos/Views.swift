@@ -232,10 +232,7 @@ final class PanelView: NSView {
     /// The corner under the pointer's button: where it was taken, and the size before.
     private var stretch: (from: Double, zoom: Double)?
     /// The card under the pointer's button, on its way across the desktop.
-    private var carry: Carry? {
-        // Every step of the hand counts for a shake, also when the screen is behind.
-        didSet { NSEvent.isMouseCoalescingEnabled = carry == nil }
-    }
+    private var carry: Carry?
     private static let cornerCursor: NSCursor = {
         if #available(macOS 15.0, *) { return .frameResize(position: .bottomRight, directions: .all) }
         return .crosshair

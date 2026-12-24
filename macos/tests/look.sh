@@ -43,6 +43,20 @@ place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
 for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 720 460; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
 stop
 elif [ "$2" = places ]; then
+# For the README, half as large again so it stays sharp: an ordinary day, a few festivals and a short film.
+wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
+mouse screen 1 0; height=1080 left=440 top=300
+big() { at glide $(($2 * 3 / 2)) $(($3 * 3 / 2)); at "$1" $(($2 * 3 / 2)) $(($3 * 3 / 2)); }
+film() { screencapture -x -V "$2" -R"$((left - 90)),$((top - 90)),966,700" "$out/$1.mov" & sleep 1.5; }
+start 平时 --zoom 1.5 --date 2027-03-02; shot "r-rings" 946 482; big click 262 80; sleep 1; shot "r-detail" 946 624
+big click 262 80; sleep 1; big click 262 203; sleep 1; shot "r-gauges" 946 428; big click 278 167; sleep 1; shot "r-spotlight" 946 518; big click 246 227; sleep 1
+mouse move 20 900; film "r-tour" 18; camera=$!
+big click 262 80; sleep 1.8; big click 431 80; sleep 1.6; big click 431 80; sleep 1.2
+big click 262 203; sleep 1.4; big click 278 167; sleep 1.6; big click 246 227; sleep 1; big shake 70 195
+wait $camera; stop
+for day in 2026-12-25 2027-02-06 2027-10-31 2027-02-14; do start 平时 --zoom 1.5 --date $day; mouse move 20 900; sleep 0.5; shot "r-$day" 946 482; stop; done
+start 平时 --zoom 1.5 --date 2026-12-25; mouse move 20 900; film "r-shake" 8; camera=$!; big shake 70 195; wait $camera; stop
+left=120 top=130
 for shade in 24 128 248; do
   python3 -c "import struct,sys,zlib
 c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))

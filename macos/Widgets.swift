@@ -46,7 +46,6 @@ final class Carry {
     private static let reach = 8.0
     private(set) var hasMoved = false
     private var sense: ShakeSense
-    private var last = NSPoint(x: CGFloat.infinity, y: 0)
     var onShake: () -> Void = {}
 
     init(_ window: NSWindow) {
@@ -84,8 +83,6 @@ final class Carry {
         }
         place.origin.x += nearest(across)
         place.origin.y += nearest(along)
-        guard place.origin != last else { return }
-        last = place.origin
         (window as? GlassPanel)?.place(at: NSPoint(x: place.minX, y: place.maxY))
     }
 

@@ -27,6 +27,15 @@ func post(_ type: CGEventType, _ point: CGPoint, _ flags: CGEventFlags = []) {
     usleep(9000)
 }
 
+if arguments[1] == "glide" {
+    let start = CGEvent(source: nil)!.location, began = CACurrentMediaTime()
+    while CACurrentMediaTime() - began < 0.45 {
+        let share = (CACurrentMediaTime() - began) / 0.45, eased = share * share * (3 - 2 * share)
+        post(.mouseMoved, CGPoint(x: start.x + (from.x - start.x) * eased, y: start.y + (from.y - start.y) * eased))
+    }
+    post(.mouseMoved, from)
+    exit(0)
+}
 post(.mouseMoved, from)
 usleep(80000)
 switch arguments[1] {
@@ -37,9 +46,11 @@ case "right":
     CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp, mouseCursorPosition: from, mouseButton: .right)!.post(tap: .cghidEventTap)
 case "shake":
     post(.leftMouseDown, from)
-    for step in 0...160 {
-        post(.leftMouseDragged, CGPoint(x: from.x + 60 * sin(Double(step) / 160 * 8 * .pi), y: from.y))
+    let start = CACurrentMediaTime()
+    while CACurrentMediaTime() - start < 1.5 {
+        post(.leftMouseDragged, CGPoint(x: from.x + 60 * sin((CACurrentMediaTime() - start) / 0.5 * 2 * .pi), y: from.y))
     }
+    post(.leftMouseDragged, from)
     post(.leftMouseUp, from)
 case "drag", "hold":
     let to = CGPoint(x: numbers[2], y: numbers[3])
