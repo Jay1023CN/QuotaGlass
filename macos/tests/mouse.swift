@@ -27,6 +27,15 @@ func post(_ type: CGEventType, _ point: CGPoint, _ flags: CGEventFlags = []) {
     usleep(9000)
 }
 
+if arguments[1] == "glide" {
+    let start = CGEvent(source: nil)!.location, began = CACurrentMediaTime()
+    while CACurrentMediaTime() - began < 0.45 {
+        let share = (CACurrentMediaTime() - began) / 0.45, eased = share * share * (3 - 2 * share)
+        post(.mouseMoved, CGPoint(x: start.x + (from.x - start.x) * eased, y: start.y + (from.y - start.y) * eased))
+    }
+    post(.mouseMoved, from)
+    exit(0)
+}
 post(.mouseMoved, from)
 usleep(80000)
 switch arguments[1] {
