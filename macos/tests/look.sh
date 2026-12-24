@@ -54,6 +54,7 @@ mouse move 20 900; film "r-tour" 18; camera=$!
 big click 262 80; sleep 1.8; big click 431 80; sleep 1.6; big click 431 80; sleep 1.2
 big click 262 203; sleep 1.4; big click 278 167; sleep 1.6; big click 246 227; sleep 1; big shake 70 195
 wait $camera; stop
+start 平时 --zoom 1.5 --date 2027-03-02 -backdrop deep; shot "r-deep-rings" 946 482; big click 262 80; sleep 1; shot "r-deep-detail" 946 624; at glide 676 336; sleep 1; shot "r-deep-button" 946 624; stop
 for day in 2026-12-25 2027-02-06 2027-10-31 2027-02-14; do start 平时 --zoom 1.5 --date $day; mouse move 20 900; sleep 0.5; shot "r-$day" 946 482; stop; done
 start 平时 --zoom 1.5 --date 2026-12-25; mouse move 20 900; film "r-shake" 8; camera=$!; big shake 70 195; wait $camera; stop
 left=120 top=130
@@ -63,10 +64,12 @@ c=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
 sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',64,64,8,2,0,0,0))+c(b'IDAT',zlib.compress((b'\0'+bytes([$shade]*192))*64))+c(b'IEND',b''))" > "$out/plain$shade.png"
   wallpaper "$PWD/$out/plain$shade.png"
   start 平时; shot "c-$shade" 684 374; at click 262 80; sleep 1; shot "w-$shade" 684 460; stop
+  start 平时 -backdrop deep; at click 262 80; sleep 1; shot "b-$shade" 684 460; stop
 done
 for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name "$name.heic")"
   start 平时; at click 262 80; sleep 1; shot "w-$name" 684 460; stop
+  start 平时 -backdrop deep; shot "bc-$name" 684 374; at click 262 80; sleep 1; shot "b-$name" 684 460; stop
 done
 start 平时; at right 180 170; sleep 1.5; screencapture -x "$out/menu.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')

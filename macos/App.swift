@@ -1,6 +1,13 @@
 import AppKit
 import ServiceManagement
 
+/// The light in the glass. Warm lets the three lights run into each other; deep keeps one blue with each light behind its dial.
+enum Backdrop: String, CaseIterable {
+    case warm, deep
+
+    var title: String { self == .warm ? "暖色" : "深蓝" }
+}
+
 enum GlassStyle: String, CaseIterable {
     case clear, regular, shaded
 
@@ -344,6 +351,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastEvent = 0.0
     private var screens = NSScreen.screens.map(\.frame)
     private var openingURL: URL?
+    private var backdrop: Backdrop { defaults.string(forKey: "backdrop").flatMap(Backdrop.init) ?? .warm }
+
     private var glassStyle: GlassStyle {
         defaults.string(forKey: "glassStyle").flatMap(GlassStyle.init) ?? .regular
     }
@@ -449,6 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closePopup()
         let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
         panel.applyGlass(glassStyle)
+        panel.view.light?.backdrop = backdrop
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -503,6 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showDesktop() {
         let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
         panel.applyGlass(glassStyle)
+        panel.view.light?.backdrop = backdrop
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
@@ -599,6 +610,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let glassItem = menu.addItem(withTitle: "玻璃", action: nil, keyEquivalent: "")
         glassItem.submenu = glassMenu
+        let backdropMenu = NSMenu()
+        for choice in Backdrop.allCases {
+            let entry = backdropMenu.addItem(withTitle: choice.title, action: #selector(changeBackdrop), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = choice.rawValue
+            entry.state = backdrop == choice ? .on : .off
+        }
+        menu.addItem(withTitle: "背景", action: nil, keyEquivalent: "").submenu = backdropMenu
         menu.addItem(.separator())
         add("放在桌面上", #selector(toggleDesktop), on: model.onDesktop)
         add("保持在其他窗口前面", #selector(toggleFloating), on: floating, enabled: model.onDesktop)
@@ -630,6 +649,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let arrangement = (entry.representedObject as? String).flatMap(Arrangement.init) else { return }
         model.look.choose(arrangement)
         model.keepLook()
+    }
+
+    @objc private func changeBackdrop(_ entry: NSMenuItem) {
+        guard let choice = (entry.representedObject as? String).flatMap(Backdrop.init) else { return }
+        defaults.set(choice.rawValue, forKey: "backdrop")
+        for panel in [popup, desktop] {
+            panel?.view.light?.backdrop = choice
+            panel?.view.needsDisplay = true
+        }
     }
 
     @objc private func changeSize(_ entry: NSMenuItem) {
