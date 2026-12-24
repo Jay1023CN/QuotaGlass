@@ -2,7 +2,6 @@ import Foundation
 
 struct Plan: Decodable {
     let state: String
-    let conditional: Bool?
     let eta: Double?
     let budgetToday: Double?
 }
@@ -41,6 +40,8 @@ struct Provider: Decodable, Identifiable {
     let windows: [Quota]
     let bankPlan: BankPlan?
     var publicCard: PublicCard?
+    /// When an official post says the next reset comes. Shown, never budgeted.
+    var scheduledReset: Double?
 }
 
 struct PublicCard: Decodable { let expiresAt: Double? }
@@ -73,9 +74,9 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added": return "\(name) 多了一张重置券"
         case "card-announced": return "\(name) 发了重置券"
         case "announcement": return provider == "codex" ? "Tibo 宣布重置 Codex 额度" : "官方宣布重置 \(name) 额度"
-        case "scheduled": return "Codex 预计\(clock(resetAt ?? now, now: now)) 重置"
+        case "scheduled": return "\(name) 预计\(clock(resetAt ?? now, now: now)) 重置"
         case "schedule-missed": return "预告的重置还没到账"
-        case "schedule-cancelled": return "Codex 的重置预告取消了"
+        case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "low": return "\(name) 只剩 \(percent(left ?? 0))"
         case "empty": return "\(name) \(durationMinutes.map(durationName) ?? "")额度用完了"
         case "card-expiring": return "\(name) 重置券快到期了"
@@ -114,15 +115,9 @@ struct QuotaEvent: Decodable, Identifiable {
     }
 }
 
-struct ResetSignal: Decodable {
-    struct Schedule: Decodable { let at: Double }
-    let scheduled: Schedule?
-}
-
 struct Snapshot: Decodable {
     let updatedAt: Double
     let providers: [Provider]
-    let resetSignal: ResetSignal?
     let events: [QuotaEvent]?
     /// Only in the state files used for looking at the app.
     var failure: String?
@@ -208,9 +203,8 @@ struct Reading: Identifiable {
     /// The windows on the left of the detail, everything else on the right.
     let windows: [Line]
     let notes: [Line]
-    let help: String
 
-    init(_ provider: Provider, scheduledReset: Double?, event: QuotaEvent?, now: Double) {
+    init(_ provider: Provider, event: QuotaEvent?, now: Double) {
         id = provider.id
         name = provider.id == "claude" ? "Claude" : provider.name
         isStale = provider.status == "stale"
@@ -270,18 +264,16 @@ struct Reading: Identifiable {
                 lines.append(.note("今天建议最多再用", percent(budget)))
             }
         }
-        if let scheduledReset, scheduledReset > now {
+        if let scheduledReset = provider.scheduledReset, scheduledReset > now {
             lines.append(.note("公告预计重置", clock(scheduledReset, now: now)))
         }
         if let bank = provider.bankPlan {
             let expiry = bank.expiresAt.map { clock($0, now: now) + " 到期" } ?? "到期时间未知"
             lines.append(.note("重置券 \(bank.count) 张", expiry))
-            if let planned = bank.plannedAt {
-                lines.append(.note("建议使用时间", clock(planned, now: now) + " 前"))
-            } else if bank.advice == "wait-for-public-reset" {
-                lines.append(.note("重置券先留着", "等官方重置"))
-            } else if bank.advice == "wait-for-natural-reset" {
+            if bank.advice == "wait-for-natural-reset" {
                 lines.append(.note("重置券先留着", "等到点重置"))
+            } else if let planned = bank.plannedAt {
+                lines.append(.note("建议使用时间", clock(planned, now: now) + " 前"))
             }
         }
         if let expiry = provider.publicCard?.expiresAt, expiry > now {
@@ -293,7 +285,6 @@ struct Reading: Identifiable {
         }
         self.windows = windows
         notes = lines
-        help = budgetWindow?.plan?.conditional == true ? "建议按预计的重置时间计算，账户还没有确认重置" : ""
     }
 
     private static let connectHint = [

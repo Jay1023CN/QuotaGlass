@@ -16,26 +16,24 @@ const codex = (remaining, hours = 59.5) => [win('c7', 10080, remaining, hours)];
 const pair = (five, week, fiveHours = 3.1, weekHours = 56) => [win('5h', 300, five, fiveHours), win('7d', 10080, week, weekHours)];
 const ordinary = { codex: { windows: codex(38) }, claude: { windows: pair(78, 49) }, antigravity: { windows: pair(82, 61, 4.4, 90) } };
 
-function providers(state, at, scheduled) {
+function providers(state, at, scheduled = {}) {
   return Object.keys(names).map(id => {
     const { windows, status = 'live', burn, cards, expires, card } = { ...ordinary[id], ...state?.[id] };
     const history = burn ? [4, 2, 1].map(h => ({ ...windows[0], used: windows[0].used - h * burn, observedAt: now - h * HOUR })) : [];
     const banked = cards == null ? undefined : { availableCount: cards, details: expires ? [{ expiresAt: expires }] : [] };
-    const bankPlan = banked ? bankedPlan(windows.find(w => w.durationMinutes === 10080), banked, history, at, scheduled) : null;
-    const deadline = (id === 'codex' ? scheduled : null) ?? bankPlan?.plannedAt ?? null;
-    return { id, name: names[id], status, banked, windows: providerPlan(windows, history, at, deadline), bankPlan, publicCard: card ? { expiresAt: card } : null };
+    const bankPlan = banked ? bankedPlan(windows.find(w => w.durationMinutes === 10080), banked, history, at) : null;
+    return { id, name: names[id], status, banked, windows: providerPlan(windows, history, at), bankPlan, publicCard: card ? { expiresAt: card } : null, scheduledReset: scheduled[id] ?? null };
   });
 }
 
 function scenario(name, provider, { before, after, scheduled, wasScheduled, seen, announcement, quiet, failure, age = 0 } = {}) {
-  const feed = post => (post ? { [provider]: { latest: post, card: null } } : {});
+  const feed = (post, at) => (provider ? { [provider]: { latest: post, card: null, scheduled: at ? { at } : null } } : {});
   const old = { id: 'old', type: 'regular', at: now - 200 * HOUR };
-  const first = detectEvents({ providers: providers(before, now), announcements: feed(seen ?? old), scheduled: wasScheduled, now: now - HOUR });
-  if (wasScheduled) first.baseline.codex.scheduled = wasScheduled.at;
-  const current = providers(after, now, scheduled ?? null);
-  const plan = scheduled ? { at: scheduled } : null;
-  const { events } = quiet ? { events: [] } : detectEvents({ providers: current, announcements: feed(announcement ?? old), scheduled: plan, baseline: first.baseline, now });
-  return { name, provider, failure, updatedAt: now - age, providers: current, resetSignal: plan && { scheduled: plan }, events };
+  const { baseline } = detectEvents({ providers: providers(before, now), announcements: feed(seen ?? old), now: now - HOUR });
+  if (wasScheduled) baseline[provider].scheduled = wasScheduled;
+  const current = providers(after, now, { [provider]: scheduled });
+  const { events } = quiet ? { events: [] } : detectEvents({ providers: current, announcements: feed(announcement ?? old, scheduled), baseline, now });
+  return { name, provider, failure, updatedAt: now - age, providers: current, events };
 }
 
 const posted = (type, extra) => ({ id: 'new', type, at: now - HOUR / 2, ...extra });
@@ -49,8 +47,10 @@ export const scenarios = [
   scenario('每周到点重置', 'claude', { before: { claude: { windows: pair(60, 12, 3, -0.1) } }, after: { claude: { windows: pair(99, 100, 5, 168) } } }),
   scenario('Tibo 突然全局重置', 'codex', { before: { codex: { windows: codex(22) } }, after: { codex: { windows: codex(100, 168) } }, announcement: posted('regular') }),
   scenario('Tibo 预告未来重置', 'codex', { scheduled: planned }),
-  scenario('预告取消了', 'codex', { wasScheduled: { at: planned } }),
-  scenario('预告到点没兑现', 'codex', { wasScheduled: { at: now - HOUR } }),
+  scenario('Claude 预告重置', 'claude', { scheduled: planned }),
+  scenario('Antigravity 预告重置', 'antigravity', { scheduled: now + 26 * HOUR }),
+  scenario('预告取消了', 'codex', { wasScheduled: planned }),
+  scenario('预告到点没兑现', 'codex', { wasScheduled: now - HOUR }),
   scenario('只有公告，账户没变', 'codex', { announcement: posted('regular') }),
   scenario('Codex 发来重置券', 'codex', { before: { codex: { cards: 0 } }, after: { codex: { cards: 1, expires } } }),
   scenario('有券，又有官方预告', 'codex', { after: { codex: { cards: 1, expires } }, scheduled: planned, quiet: true }),

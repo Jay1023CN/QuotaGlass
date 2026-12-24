@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HOUR } from '../src/core.mjs';
-import { parseAnnouncements, detectEvents } from '../src/resets.mjs';
+import { parseAnnouncement, detectEvents } from '../src/resets.mjs';
 
 const now = Date.parse('2026-12-24T09:00:00Z');
 const w = (id, minutes, remaining, resetIn, budgetToday = 1) => ({ id, durationMinutes: minutes, remaining, resetAt: now + resetIn * HOUR, plan: { budgetToday } });
@@ -54,20 +54,32 @@ test('running low, running out and an expiring credit are each said once', () =>
 
 test('a planned reset that is withdrawn or never lands is reported, an unreadable feed is not', () => {
   const p = provider('codex', [w('7d', 10080, 20, 50)]);
-  const planned = at => detectEvents({ providers: [p], announcements: {}, scheduled: { at }, ...start(p), now: now - HOUR });
-  const after = (at, scheduled) => detectEvents({ providers: [p], announcements: {}, scheduled, ...planned(at), now }).events.map(e => e.kind);
+  const planned = at => detectEvents({ providers: [p], announcements: { codex: { scheduled: { at } } }, ...start(p), now: now - HOUR });
+  const after = (at, scheduled) => detectEvents({ providers: [p], announcements: { codex: { scheduled } }, ...planned(at), now }).events.map(e => e.kind);
   assert.deepEqual(after(now + HOUR, null), ['scheduled', 'schedule-cancelled']);
   assert.deepEqual(after(now + HOUR, undefined), ['scheduled']);
   assert.deepEqual(after(now - 0.6 * HOUR, null), ['scheduled', 'schedule-missed']);
 });
 
-test('feed keeps the latest reset and an unexpired card, and drops partial ones', () => {
-  const event = (id, date, extra) => ({ id, date, kind: 'reset', url: 'https://x.com/a/status/' + id, ...extra });
-  const out = parseAnnouncements({ providers: { claude: { events: [
-    event('1', '2026-12-21T19:45:12Z', { resetType: 'banked', usableUntil: '2026-12-25T07:59:00Z' }),
-    event('2', '2026-12-23T00:00:00Z', { resetCoverage: 'fable' }),
-    event('3', '2026-12-22T00:00:00Z', {}),
-  ] } } }, now);
-  assert.equal(out.claude.latest.id, '3');
-  assert.equal(out.claude.card.id, '1');
+test('every status page gives its latest reset, usable credit and promised reset', () => {
+  const iso = hours => new Date(now + hours * HOUR).toISOString();
+  const claude = (latest, scheduled = null, previous = null) =>
+    parseAnnouncement('claude', { data: { latest_reset: latest, scheduled_reset: scheduled } }, previous, now);
+  const banked = { id: 'a', reset_type: 'banked', announced_at: iso(-50), usable_until: iso(20), source: { url: 'https://support.claude.com/en/articles/1' } };
+  const first = claude(banked);
+  assert.equal(first.card.id, 'a');
+  const later = claude({ id: 'b', reset_type: 'full', announced_at: iso(-1), source: { url: 'https://x.com/ClaudeDevs/status/2' } }, {
+    scheduled_for: iso(9), observed_at: iso(-1), reset_type: 'full', tweet_url: 'https://x.com/ClaudeDevs/status/3',
+  }, first);
+  assert.deepEqual([later.latest.id, later.latest.type, later.card.id, later.scheduled.at], ['b', 'regular', 'a', now + 9 * HOUR]);
+  assert.equal(claude({ ...banked, source: { url: 'https://example.com/a' } }).latest, null);
+
+  const post = { url: 'https://x.com/_mohansolo/status/4', announcedAt: iso(-1), expectedBy: iso(5) };
+  const antigravity = extra => parseAnnouncement('antigravity', {
+    latest: { id: 'x-4', timestamp: iso(-30), type: 'regular', url: post.url }, upcomingReset: { ...post, ...extra },
+  }, null, now);
+  assert.equal(antigravity().latest.id, 'x-4');
+  assert.equal(antigravity().scheduled.at, now + 5 * HOUR);
+  assert.equal(antigravity({ status: 'possible' }).scheduled, null);
+  assert.equal(antigravity({ type: 'banked' }).scheduled, null);
 });

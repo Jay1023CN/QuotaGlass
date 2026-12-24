@@ -41,7 +41,6 @@ final class Model {
         (snapshot?.providers ?? placeholderProviders).map { provider in
             Reading(
                 provider,
-                scheduledReset: provider.id == "codex" ? snapshot?.resetSignal?.scheduled?.at : nil,
                 event: snapshot?.events?.last { $0.provider == provider.id },
                 now: now
             )

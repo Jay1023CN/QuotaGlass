@@ -374,7 +374,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add("桌面面板保持在最前", #selector(toggleFloating), on: floating, enabled: model.onDesktop)
         menu.addItem(.separator())
         add("Codex 重置公告", #selector(openCodexNews))
-        add("Claude 和 Antigravity 重置公告", #selector(openClaudeNews))
+        add("Claude 重置公告", #selector(openClaudeNews))
+        add("Antigravity 重置公告", #selector(openAntigravityNews))
         menu.addItem(.separator())
         add("退出 QuotaGlass", #selector(quit))
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -382,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func refresh() { model.refresh() }
     @objc private func openCodexNews() { NSWorkspace.shared.open(URL(string: "https://codex-resets.com/zh-CN")!) }
-    @objc private func openClaudeNews() { NSWorkspace.shared.open(URL(string: "https://claude-resets.com/?lang=zh-Hans")!) }
+    @objc private func openClaudeNews() { NSWorkspace.shared.open(URL(string: "https://claude-reset.com/")!) }
+    @objc private func openAntigravityNews() { NSWorkspace.shared.open(URL(string: "https://antigravity-resets.com/")!) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
