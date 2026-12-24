@@ -181,11 +181,14 @@ struct Dial {
     let hands: [Hand]
     var isStale = false
 
-    /// Hours, minutes and seconds, for the hidden clock.
-    static func clock(_ date: Date) -> [Dial] {
-        zip(clockHands(date), [("codex", "时"), ("claude", "分"), ("antigravity", "秒")]).map { hand, place in
-            Dial(provider: place.0, hands: [Hand(
-                id: place.0 + "-clock", remaining: hand.share * 100, value: hand.text, title: place.1, caption: ""
+    /// What the figure in the middle shows: the window with the least left.
+    var tightest: Hand { hands.min { ($0.remaining ?? 101) < ($1.remaining ?? 101) }! }
+
+    /// Hours, minutes and seconds from left to right, for the hidden clock.
+    static func clock(_ date: Date, on providers: [String]) -> [Dial] {
+        zip(zip(clockHands(date), ["时", "分", "秒"]), providers).map { hand, provider in
+            Dial(provider: provider, hands: [Hand(
+                id: provider + "-clock", remaining: hand.0.share * 100, value: hand.0.text, title: hand.1, caption: ""
             )])
         }
     }
@@ -195,8 +198,11 @@ struct Dial {
 struct Ring {
     let radius: Double
     let scale: Double
-    static let outer = Ring(radius: 52, scale: 0.95)
-    static let inner = Ring(radius: 37, scale: 0.75)
+    /// As a gauge it has less room for marks, so one in every so many merges with its neighbor.
+    let gaugeRadius: Double
+    let merging: Int
+    static let outer = Ring(radius: 52, scale: 0.95, gaugeRadius: 52, merging: 3)
+    static let inner = Ring(radius: 37, scale: 0.75, gaugeRadius: 40.5, merging: 2)
 }
 
 /// What one provider's dial shows, and the lines under them once opened.
@@ -211,6 +217,8 @@ struct Reading: Identifiable {
     let name: String
     let headline: Quota?
     let isStale: Bool
+    /// Has been read at least once. Others stay out of the way.
+    let isConnected: Bool
     let dial: Dial
     /// The windows on the left of the detail, everything else on the right.
     let windows: [Line]
@@ -220,6 +228,7 @@ struct Reading: Identifiable {
         id = provider.id
         name = provider.id == "claude" ? "Claude" : provider.name
         isStale = provider.status == "stale"
+        isConnected = !provider.windows.isEmpty
 
         let live = provider.windows.filter { $0.resetAt > now }
             .sorted { ($0.durationMinutes ?? 0) < ($1.durationMinutes ?? 0) }
@@ -237,7 +246,7 @@ struct Reading: Identifiable {
             let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
             return Hand(
                 id: provider.id + length, remaining: min(max(window.remaining, 0), 100),
-                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now) + "重置"
+                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now)
             )
         }
         let shorter = hands.dropLast().min { $0.remaining! < $1.remaining! }
@@ -335,29 +344,18 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 
 /// Fixed metrics, so the panel and its contents can grow together.
 enum Metrics {
-    static let radius: Double = 38
-    static let rings: Double = 222
-    /// The middle of every dial, from the top.
-    static let dialCenter: Double = 76
-    static let hand: Double = 100
+    static let radius: Double = 34
     static let detailHeader: Double = 30
     static let line: Double = 26
     static let detailBottom: Double = 14
     static let failure: Double = 34
 
-    static func detail(_ reading: Reading) -> Double {
-        detailHeader + Double(max(reading.windows.count, reading.notes.count)) * line + detailBottom
-    }
+    /// A narrow panel puts the detail's two columns under each other.
+    static func isNarrow(_ width: Double) -> Bool { width < 500 }
 
-    /// A dial with one ring needs less room than one with two.
-    static func column(_ reading: Reading) -> Double { reading.dial.hands.count > 1 ? hand * 2 : 128 }
-
-    static func width(_ readings: [Reading]) -> Double {
-        max(552, 24 + readings.reduce(0) { $0 + column($1) })
-    }
-
-    static func panel(_ readings: [Reading], expanded: String?, failed: Bool) -> Double {
-        rings + (readings.first { $0.id == expanded }.map(detail) ?? 0) + (failed ? failure : 0)
+    static func detail(_ reading: Reading, width: Double) -> Double {
+        let lines = isNarrow(width) ? reading.windows.count + reading.notes.count : max(reading.windows.count, reading.notes.count)
+        return detailHeader + Double(lines) * line + detailBottom
     }
 }
 
@@ -470,17 +468,21 @@ struct Festival {
     }
 
     /// Both ends of a mark, from the ring's center with y pointing down. `lead` is 1 for the leading mark.
-    func mark(_ index: Int, on ring: Ring, lead: Double, phase: Double, strength: Double) -> (inner: CGPoint, outer: CGPoint) {
-        let turn = Double(index) / 72 * 2 * .pi * (reversed ? -1 : 1)
+    /// `opening` unrolls the ring into a gauge: some marks merge with a neighbor, and those passing the bottom fade.
+    func mark(
+        _ index: Int, on ring: Ring, opening: Double, lead: Double, phase: Double, strength: Double
+    ) -> (inner: CGPoint, outer: CGPoint, opacity: Double) {
+        var turn = Double(index) / 72 * 2 * .pi * (reversed ? -1 : 1)
         let size = ring.scale
         var outer = ring.radius, length = 8.5 + 2.5 * lead
+        var heart: (inner: CGPoint, outer: CGPoint)?
         switch shape {
         case .ring: break
         case .heart:
             let full = Self.heart[index]
             let point = CGPoint(x: full.x * ring.radius / 42, y: full.y * ring.radius / 42)
             let scale = 1 - (7 + 2.5 * lead) * size / Double(hypot(point.x, point.y))
-            return (CGPoint(x: point.x * scale, y: point.y * scale), point)
+            heart = (CGPoint(x: point.x * scale, y: point.y * scale), point)
         case .crescent: length = 4 + 9 * (1 + cos(turn - 1.25 * .pi)) / 2 + 2.5 * lead
         case .wave:
             outer += size * (1 + 1.2 * strength) * sin(turn * 6 - phase * 5)
@@ -491,7 +493,25 @@ struct Festival {
             outer += 1
             length = 4 + Double(digit - 48) + 1.5 * lead
         }
+
+        var opacity = 1.0
+        if opening > 0 {
+            let merges = index % ring.merging == ring.merging - 1
+            let place = index - index / ring.merging - (merges ? 1 : 0), count = 72 - 72 / ring.merging
+            let open = (-105 + 210 * Double(place) / Double(count - 1)) * .pi / 180
+            turn += (open - turn) * opening
+            outer += (ring.gaugeRadius - ring.radius) * opening
+            let degrees = (turn * 180 / .pi).truncatingRemainder(dividingBy: 360)
+            let around = degrees < 0 ? degrees + 360 : degrees
+            let low = max(0, min(1, (around - 104) / 18, (256 - around) / 18))
+            opacity = (merges ? 1 - opening : 1) * (1 - low * min(1, opening * 4))
+        }
         let inner = outer - length * size
-        return (CGPoint(x: inner * sin(turn), y: -inner * cos(turn)), CGPoint(x: outer * sin(turn), y: -outer * cos(turn)))
+        let from = CGPoint(x: inner * sin(turn), y: -inner * cos(turn)), to = CGPoint(x: outer * sin(turn), y: -outer * cos(turn))
+        guard let heart else { return (from, to, opacity) }
+        func between(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * opening, y: a.y + (b.y - a.y) * opening)
+        }
+        return (between(heart.inner, from), between(heart.outer, to), opacity)
     }
 }

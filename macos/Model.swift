@@ -10,6 +10,18 @@ final class Model {
     private(set) var asked = false
     /// What each ring showed last, so the next opening starts from there.
     var seen: [String: Double] = [:]
+    /// The layout and order someone chose. Every panel follows it.
+    var look = Look() {
+        didSet {
+            guard look != oldValue else { return }
+            onLook?()
+        }
+    }
+    var onLook: (() -> Void)?
+    /// Also shows providers that were never read.
+    var showsAll = UserDefaults.standard.bool(forKey: "showsAll") {
+        didSet { UserDefaults.standard.set(showsAll, forKey: "showsAll") }
+    }
     private var cheered: [String: Double] = [:]
     var onDesktop = UserDefaults.standard.bool(forKey: "onDesktop") {
         didSet { UserDefaults.standard.set(onDesktop, forKey: "onDesktop") }
@@ -24,7 +36,7 @@ final class Model {
     private var task: Process?
     private var timer: Timer?
 
-    /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>.
+    /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>.
     init(arguments: [String]) {
         func value(_ name: String) -> String? {
             arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
@@ -39,7 +51,13 @@ final class Model {
         source = file.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QuotaGlass")
             .appendingPathComponent(demo ? "demo.json" : "state.json")
-        if !demo { cheered = UserDefaults.standard.dictionary(forKey: "cheered") as? [String: Double] ?? [:] }
+        if !demo {
+            cheered = UserDefaults.standard.dictionary(forKey: "cheered") as? [String: Double] ?? [:]
+            if let data = UserDefaults.standard.data(forKey: "look"), let saved = try? JSONDecoder().decode(Look.self, from: data) {
+                look = saved
+            }
+        }
+        if let name = value("--arrange"), let arrangement = Arrangement(rawValue: name) { look.choose(arrangement) }
         load()
     }
 
@@ -53,6 +71,16 @@ final class Model {
         }
     }
 
+    /// The readings a panel has dials for, in their order. With nothing connected yet it shows them all.
+    func visible(_ readings: [Reading]) -> [Reading] {
+        let connected = showsAll ? readings : readings.filter(\.isConnected)
+        let shown = connected.isEmpty ? readings : connected
+        let order = look.sorted(shown.map(\.id)) { id in
+            shown.first { $0.id == id }?.dial.tightest.remaining ?? 101
+        }
+        return order.compactMap { id in shown.first { $0.id == id } }
+    }
+
     /// A reset that has not had its cheer yet. It waits until a panel is there to show it.
     func uncheered(_ provider: String) -> QuotaEvent? {
         snapshot?.events?.last { $0.provider == provider && $0.isReset && $0.at > cheered[provider] ?? 0 }
@@ -61,6 +89,10 @@ final class Model {
     func didCheer(_ event: QuotaEvent) {
         cheered[event.provider] = event.at
         if !demo { UserDefaults.standard.set(cheered, forKey: "cheered") }
+    }
+
+    func keepLook() {
+        if !demo { UserDefaults.standard.set(try? JSONEncoder().encode(look), forKey: "look") }
     }
 
     func start() {

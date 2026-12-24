@@ -5,7 +5,8 @@ import Foundation
 struct Spring {
     var value: Double
     var target: Double
-    private var velocity = 0.0
+    /// Set when something thrown is let go.
+    var velocity = 0.0
     /// Higher is quicker; the move takes about 6 / speed seconds.
     let speed: Double
 

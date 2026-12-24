@@ -45,57 +45,62 @@ private extension NSPanel {
     }
 }
 
+/// The window is as large as the panel can get and stays that way; only the glass inside it changes size.
+/// Resizing the window itself for every frame cost tens of megabytes.
 final class GlassPanel: NSPanel {
     let view: PanelView
     var onCancel: (() -> Void)?
-    private let model: Model
+    private let pane: NSView
 
     init(model: Model, showMenu: @escaping () -> Void) {
-        self.model = model
         view = PanelView(model: model, showMenu: showMenu)
+        let holder = PaneView(frame: NSRect(origin: .zero, size: view.size))
+        holder.addSubview(view)
+        pane = glass(around: holder, radius: Metrics.radius)
         super.init(
-            contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+            contentRect: NSRect(origin: .zero, size: view.room), styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false
         )
         title = "QuotaGlass"
         makeClear()
-        contentView = glass(around: view, radius: Metrics.radius)
-        view.onHeight = { [weak self] in self?.setHeight($0) }
-        view.onResize = { [weak self] in self?.fit(animated: true) }
-        fit(animated: false)
+        let root = PaneView(frame: NSRect(origin: .zero, size: view.room))
+        root.addSubview(pane)
+        contentView = root
+        view.onSize = { [weak self] in self?.fit() }
+        fit()
     }
 
     override var canBecomeKey: Bool { true }
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
-
-    /// Match the content height, keeping the top edge where it is.
-    func fit(animated: Bool) {
-        var target = frame
-        target.size = model.panelSize(expanded: view.expanded)
-        target.origin.y = frame.maxY - target.height
-        if animated, isVisible, target.width == frame.width {
-            // Asked even when the height is right already, in case it is on its way elsewhere.
-            view.glide(to: target.height)
-        } else if target != frame {
-            setFrame(target, display: true)
-        }
+    override func cancelOperation(_ sender: Any?) {
+        if !view.cancelDrag() { onCancel?() }
     }
 
-    private func setHeight(_ height: Double) {
-        var target = frame
-        target.size.height = height.rounded()
-        target.origin.y = frame.maxY - target.height
-        if target != frame { setFrame(target, display: true) }
+    /// What can be seen of the window.
+    var visibleFrame: NSRect {
+        NSRect(x: frame.minX, y: frame.maxY - view.size.height, width: view.size.width, height: view.size.height)
+    }
+
+    /// Gives the glass the view's size, keeping the top left corner where it is.
+    private func fit() {
+        let room = view.room
+        if room != frame.size {
+            setFrame(NSRect(x: frame.minX, y: frame.maxY - room.height, width: room.width, height: room.height), display: false)
+        }
+        let size = NSSize(width: view.size.width.rounded(), height: view.size.height.rounded())
+        if pane.frame.size != size { pane.frame = NSRect(origin: .zero, size: size) }
+        view.frame = NSRect(origin: .zero, size: room)
+        // A panel that grows at the right edge of the screen moves left instead of leaving it.
+        if isVisible, let edge = screen?.visibleFrame.maxX, frame.minX + size.width > edge - 8, !view.isPulling {
+            setFrameOrigin(NSPoint(x: max(screen?.visibleFrame.minX ?? 0, edge - 8 - size.width), y: frame.minY))
+        }
+        invalidateShadow()
     }
 }
 
-extension Model {
-    func panelSize(expanded: String?) -> NSSize {
-        let readings = self.readings(now: Date().timeIntervalSince1970 * 1000)
-        return NSSize(
-            width: Metrics.width(readings),
-            height: Metrics.panel(readings, expanded: expanded, failed: failure != nil)
-        )
-    }
+/// Holds its content from the top left corner.
+private final class PaneView: NSView {
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 }
 
 /// Twenty marks that follow whichever provider has the least left.
@@ -103,7 +108,7 @@ func statusImage(_ readings: [Reading]) -> NSImage {
     let lowest = readings.compactMap { $0.headline?.remaining }.min()
     let count = 20
     let lit = lowest.map { $0 > 0 ? max(1, Int(($0 / 100 * Double(count)).rounded())) : 0 } ?? 0
-    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+    let image = NSImage(size: NSSize(width: 22, height: 22), flipped: false) { rect in
         for index in 0..<count {
             let angle = Double(index) / Double(count) * 2 * .pi
             let path = NSBezierPath()
@@ -125,7 +130,11 @@ func statusImage(_ readings: [Reading]) -> NSImage {
 
 /// The menu bar icon. When something changed it opens into a capsule that says why, then closes again.
 final class StatusIcon: NSObject {
-    private struct Notice { let text: NSAttributedString, provider: String }
+    private struct Notice {
+        let text: NSAttributedString, provider: String
+        /// How much the item gains next to its icon.
+        var width: Double { (text.size().width + 12).rounded(.up) }
+    }
 
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var icon = NSImage()
@@ -134,9 +143,10 @@ final class StatusIcon: NSObject {
     private var opening = Spring(0, speed: 14)
     private var frames: CADisplayLink?
     private var lastFrame = 0.0
-    /// The item's own width, which the capsule starts from and returns to.
-    private var idleWidth = 0.0
-    private static let holdTime = 6.0
+    private var closing: Timer?
+    /// Something is being dragged, so the capsule waits its turn.
+    var isBusy: () -> Bool = { false }
+    private static let holdTime = 6.0, iconSize = 22.0
 
     /// The provider an open capsule is about.
     var provider: String? { showing?.provider }
@@ -145,9 +155,9 @@ final class StatusIcon: NSObject {
     var anchor: NSRect? {
         guard let button = item.button, let window = button.window else { return nil }
         var frame = window.convertToScreen(button.convert(button.bounds, to: nil))
-        if showing != nil, idleWidth > 0 {
-            frame.origin.x = frame.maxX - idleWidth
-            frame.size.width = idleWidth
+        if let showing {
+            frame.origin.x += showing.width
+            frame.size.width -= showing.width
         }
         return frame
     }
@@ -176,6 +186,10 @@ final class StatusIcon: NSObject {
 
     private func next(attempt: Int = 0) {
         guard showing == nil, let notice = waiting.first else { return }
+        guard !isBusy() else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.next() }
+            return
+        }
         guard let button = item.button, isInMenuBar else {
             // Right after launch the item is not in its place yet. If it never gets there, the detail still says why.
             if attempt >= 10 { waiting = [] } else {
@@ -184,13 +198,13 @@ final class StatusIcon: NSObject {
             return
         }
         waiting.removeFirst()
-        idleWidth = button.bounds.width
         showing = notice
         aim(at: 1)
         NSAccessibility.post(element: button, notification: .announcementRequested, userInfo: [
             .announcement: notice.text.string, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
         ])
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdTime) { [weak self] in self?.aim(at: 0) }
+        closing?.invalidate()
+        closing = Timer.scheduledTimer(withTimeInterval: Self.holdTime, repeats: false) { [weak self] _ in self?.aim(at: 0) }
     }
 
     private var isInMenuBar: Bool {
@@ -220,32 +234,31 @@ final class StatusIcon: NSObject {
         frames = nil
         if opening.value == 0 {
             showing = nil
-            item.length = NSStatusItem.variableLength
             item.button?.image = icon
             next()
         }
     }
 
+    /// The item takes its full width at once and the capsule grows inside it, out of the icon, which stays put.
     /// Drawn in black and used as a template, so the menu bar colors it like its other icons.
     private func render() {
         guard let showing else { return }
-        let open = opening.value, icon = self.icon, idle = idleWidth
-        let words = showing.text.size()
-        let width = (idle + (words.width + 10) * open).rounded()
-        let image = NSImage(size: NSSize(width: width, height: 22), flipped: false) { rect in
-            let capsule = NSBezierPath(roundedRect: rect, xRadius: 11, yRadius: 11)
+        let open = opening.value, icon = self.icon, side = Self.iconSize
+        let image = NSImage(size: NSSize(width: showing.width + side, height: side), flipped: false) { rect in
+            let left = showing.width * (1 - open)
+            let capsule = NSBezierPath(
+                roundedRect: NSRect(x: left, y: 0, width: rect.width - left, height: side), xRadius: side / 2, yRadius: side / 2
+            )
             NSColor.black.withAlphaComponent(0.16 * open).setFill()
             capsule.fill()
+            icon.draw(in: NSRect(x: showing.width, y: 0, width: side, height: side))
             capsule.addClip()
-            icon.draw(in: NSRect(x: (idle - 18) / 2, y: 2, width: 18, height: 18))
-            let context = NSGraphicsContext.current?.cgContext
-            context?.setAlpha(max(0, (open - 0.35) / 0.65))
-            showing.text.draw(at: NSPoint(x: idle - 2, y: (22 - words.height) / 2))
+            NSGraphicsContext.current?.cgContext.setAlpha(max(0, (open - 0.35) / 0.65))
+            showing.text.draw(at: NSPoint(x: 11, y: (side - showing.text.size().height) / 2))
             return true
         }
         image.isTemplate = true
         image.accessibilityDescription = icon.accessibilityDescription
-        item.length = width
         item.button?.image = image
     }
 }
@@ -271,6 +284,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         icon.item.button?.action = #selector(statusClicked)
         icon.item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
 
+        icon.isBusy = { [weak self] in self?.popup?.view.isPulling == true || self?.desktop?.view.isPulling == true }
+        model.onLook = { [weak self] in
+            for panel in [self?.popup, self?.desktop] { panel?.view.rearrange() }
+        }
         model.onChange = { [weak self] in self?.modelChanged() }
         // A demo starts from whatever its last run left behind; a fixed state shows its capsule every time.
         lastEvent = model.still ? 0 : model.demo
@@ -290,10 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func modelChanged() {
         icon.update(model.readings(now: Date().timeIntervalSince1970 * 1000))
-        for panel in [popup, desktop] {
-            panel?.view.reload()
-            panel?.fit(animated: true)
-        }
+        for panel in [popup, desktop] { panel?.view.reload() }
 
         let news = (model.snapshot?.events ?? []).filter { $0.at > lastEvent }
         guard let newest = news.map(\.at).max() else { return }
@@ -331,8 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.onCancel = { [weak self] in self?.closePopup() }
         panel.view.open(provider)
-        panel.fit(animated: false)
-        panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor, width: panel.frame.width), y: anchor.minY - 6))
+        panel.view.settleSize()
+        panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor, width: panel.view.size.width), y: anchor.minY - 6))
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         panel.fade(to: 1, duration: 0.16)
@@ -388,8 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let bounds = screen?.visibleFrame {
             let point = saved ?? NSPoint(x: bounds.minX + 20, y: bounds.maxY - 20)
             panel.setFrameTopLeftPoint(NSPoint(
-                x: max(bounds.minX, min(point.x, bounds.maxX - panel.frame.width)),
-                y: max(bounds.minY + panel.frame.height, min(point.y, bounds.maxY))
+                x: max(bounds.minX, min(point.x, bounds.maxX - panel.view.size.width)),
+                y: max(bounds.minY + panel.view.size.height, min(point.y, bounds.maxY))
             ))
         }
         panel.delegate = self
@@ -419,13 +433,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showMenu() {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ action: Selector, on: Bool = false, enabled: Bool = true) {
+        @discardableResult
+        func add(_ title: String, _ action: Selector, on: Bool = false, enabled: Bool = true) -> NSMenuItem {
             let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             entry.target = self
             entry.state = on ? .on : .off
             entry.isEnabled = enabled
+            return entry
         }
         add(model.refreshing ? "正在刷新…" : "刷新额度", #selector(refresh), enabled: !model.refreshing)
+        menu.addItem(.separator())
+        let readings = model.readings(now: Date().timeIntervalSince1970 * 1000), count = model.visible(readings).count
+        for arrangement in Arrangement.allCases where arrangement != .spotlight || count > 1 {
+            add(arrangement.title, #selector(arrange), on: model.look.arrangement(for: count) == arrangement)
+                .representedObject = arrangement.rawValue
+        }
+        let connected = readings.filter(\.isConnected).count
+        if connected > 0, connected < readings.count {
+            add("显示还没连接的", #selector(toggleUnconnected), on: model.showsAll)
+        }
         menu.addItem(.separator())
         add("固定在桌面", #selector(toggleDesktop), on: model.onDesktop)
         add("桌面面板保持在最前", #selector(toggleFloating), on: floating, enabled: model.onDesktop)
@@ -436,6 +462,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(.separator())
         add("退出 QuotaGlass", #selector(quit))
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    @objc private func arrange(_ entry: NSMenuItem) {
+        guard let arrangement = (entry.representedObject as? String).flatMap(Arrangement.init) else { return }
+        model.look.choose(arrangement)
+        model.keepLook()
+    }
+
+    @objc private func toggleUnconnected() {
+        model.showsAll.toggle()
+        for panel in [popup, desktop] { panel?.view.reload() }
     }
 
     @objc private func refresh() { model.refresh(asked: true) }
