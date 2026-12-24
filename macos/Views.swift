@@ -232,7 +232,10 @@ final class PanelView: NSView {
     /// The corner under the pointer's button: where it was taken, and the size before.
     private var stretch: (from: Double, zoom: Double)?
     /// The card under the pointer's button, on its way across the desktop.
-    private var carry: Carry?
+    private var carry: Carry? {
+        // Every step of the hand counts for a shake, also when the screen is behind.
+        didSet { NSEvent.isMouseCoalescingEnabled = carry == nil }
+    }
     private static let cornerCursor: NSCursor = {
         if #available(macOS 15.0, *) { return .frameResize(position: .bottomRight, directions: .all) }
         return .crosshair
@@ -599,8 +602,13 @@ final class PanelView: NSView {
         guard !reduceMotion, let holder = superview else { return }
         globe?.removeFromSuperview()
         let look = festival ?? .none
-        let colors = look.shaken.isSnow ? [NSColor.white] : look.palette.isEmpty
-            ? readings.flatMap { [Tint.of($0.id).color(0.2), Tint.of($0.id).color(1)] } + [.white] : look.palette.map(NSColor.init(hex:))
+        let palette: [Int] = switch look.shaken {
+        case .snow: [0xFFFFFF]
+        case .coin: [0xFFC23D, 0xFFE08A]
+        default: look.palette
+        }
+        let colors = palette.isEmpty
+            ? readings.flatMap { [Tint.of($0.id).color(0.2), Tint.of($0.id).color(1)] } + [.white] : palette.map(NSColor.init(hex:))
         let view = GlobeView(frame: holder.bounds, charm: look.shaken, colors: colors, zoom: zoom)
         holder.addSubview(view)
         globe = view

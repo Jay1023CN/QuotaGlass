@@ -380,9 +380,7 @@ enum Metrics {
 /// around the ring or bends its marks.
 struct Festival {
     /// What hangs around the ring, and flies about when the card is shaken.
-    enum Charm { case bulb, lantern, glint, heart, coin, snow, mark, glyphs(String)
-        var isSnow: Bool { if case .snow = self { true } else { false } }
-    }
+    enum Charm { case bulb, lantern, glint, heart, coin, snow, mark, glyphs(String) }
     enum Crown { case star, ears, moon }
     enum Shape {
         case ring, heart, crescent, wave
