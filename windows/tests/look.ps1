@@ -31,6 +31,8 @@ $soon = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($soon + 11000) + '},"seven_day":{"used_percentage":51,"resets_at":' + ($soon + 200000) + '}}}'
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
+function Stop($process) { Stop $process; $process.WaitForExit() }
+
 # Live: the panel opens by itself the first time.
 $live = Start-Process $Program -PassThru
 Start-Sleep 4; Picture 'first-run'; Memory $live 'panel open'
@@ -46,17 +48,17 @@ Get-ChildItem $env:QUOTAGLASS_DATA_DIR | ForEach-Object { '{0} {1}' -f $_.Name, 
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Encoding utf8 | Set-Content (Join-Path $Out 'state.json') -Encoding utf8
 $left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*fake-codex*')
 if ($left.Count) { throw 'A refresh left its tools running' }
-Stop-Process $live
+Stop $live
 
 # Pinned, in front so the runner's own window does not hide it.
 Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[420,40],"inFront":true,"opened":true}'
 $p = Start-Process $Program -PassThru
-Start-Sleep 5; Picture 'pinned'; Memory $p 'pinned'; Stop-Process $p
+Start-Sleep 5; Picture 'pinned'; Memory $p 'pinned'; Stop $p
 
 $shots = @(Get-ChildItem $Scenarios -Filter *.json | Where-Object { $_.BaseName -in '展开明细', '快用完了' })
 foreach ($file in $shots) {
     $p = Start-Process $Program -ArgumentList '--state', ('"' + $file.FullName + '"') -PassThru
-    Start-Sleep 3; Picture $file.BaseName; Memory $p $file.BaseName; Stop-Process $p
+    Start-Sleep 3; Picture $file.BaseName; Memory $p $file.BaseName; Stop $p
 }
 $p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
-Start-Sleep -Milliseconds 2800; Picture 'festival'; Memory $p 'festival, moving'; Stop-Process $p
+Start-Sleep -Milliseconds 2800; Picture 'festival'; Memory $p 'festival, moving'; Stop $p

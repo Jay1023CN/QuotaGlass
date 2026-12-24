@@ -757,8 +757,9 @@ pub fn run(options: Options) {
     unsafe {
         let still = options.demo || options.state.is_some();
         CreateMutexW(null(), 0, w!("Local\\QuotaGlassTray"));
-        if GetLastError() == ERROR_ALREADY_EXISTS && !still {
-            let other = FindWindowW(CLASS, TITLE);
+        let running = GetLastError() == ERROR_ALREADY_EXISTS;
+        let other = FindWindowW(CLASS, TITLE);
+        if running && !other.is_null() && !still {
             let mut process = 0;
             GetWindowThreadProcessId(other, &mut process);
             AllowSetForegroundWindow(process);
