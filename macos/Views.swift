@@ -25,22 +25,28 @@ private struct Tint {
     }
 }
 
-private func litMarks(_ remaining: Double, of count: Int) -> Int {
-    // Anything left at all lights one mark.
-    remaining > 0 ? min(count, max(1, Int((remaining / 100 * Double(count)).rounded()))) : 0
-}
-
+/// Logos in white with their shadow already in them, so a moving ring does not blur one every frame.
 private let marks: [String: NSImage] = Dictionary(uniqueKeysWithValues: ["codex", "claude", "antigravity"].compactMap { id in
-    Bundle.main.url(forResource: id, withExtension: "svg").flatMap { NSImage(contentsOf: $0) }.map { (id, white($0)) }
-})
-
-private func white(_ image: NSImage) -> NSImage {
-    NSImage(size: image.size, flipped: false) { rect in
+    guard let url = Bundle.main.url(forResource: id, withExtension: "svg"), let image = NSImage(contentsOf: url) else { return nil }
+    let white = NSImage(size: image.size, flipped: false) { rect in
         image.draw(in: rect)
         NSColor.white.set()
         rect.fill(using: .sourceAtop)
         return true
     }
+    return (id, NSImage(size: NSSize(width: 36, height: 36), flipped: false) { rect in
+        withShadow { white.draw(in: rect.insetBy(dx: 4.5, dy: 4.5)) }
+        return true
+    })
+})
+
+/// `size` is the logo itself, without the margin for its shadow.
+private func drawLogo(_ id: String, center: NSPoint, size: Double, opacity: Double = 1) {
+    let side = size * 36 / 27
+    marks[id]?.draw(
+        in: NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side),
+        from: .zero, operation: .sourceOver, fraction: opacity, respectFlipped: true, hints: nil
+    )
 }
 
 /// White text and marks carry their own soft shadow, so the glass behind needs no extra tint.
@@ -99,35 +105,44 @@ private func figure(_ value: String, in rect: NSRect) {
     withShadow { line.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)) }
 }
 
-private func stroke(from start: NSPoint, to end: NSPoint, width: Double, color: NSColor) {
-    let path = NSBezierPath()
-    path.move(to: start)
-    path.line(to: end)
-    path.lineWidth = width
-    path.lineCapStyle = .round
-    color.setStroke()
-    path.stroke()
-}
-
-private func drawDial(center: NSPoint, remaining: Double, tint: Tint, isLow: Bool, festival: Festival?, time: Double) {
-    let count = 72, lit = litMarks(remaining, of: count)
-    let look = festival ?? Festival(name: "")
+/// `lit` may end between two marks: the leading one then fades in, which keeps a moving ring smooth.
+private func drawDial(center: NSPoint, lit: Double, tint: Tint, isLow: Bool, look: Festival, glow: Glow) {
+    let count = 72, unlit = NSBezierPath(), clear = 0.34
+    unlit.lineWidth = 1.5
+    unlit.lineCapStyle = .round
     for index in 0..<count {
-        let isLit = index < lit
-        let mark = look.mark(index, isLeading: index == lit - 1, time: time)
-        var color = NSColor.white.withAlphaComponent(0.34)
-        if isLit {
-            color = isLow ? tint.color(0) : look.color(index).map(NSColor.init(hex:))
-                ?? tint.color(Double(index) / Double(max(1, lit - 1)))
-            let glow = look.glow(index, time: time)
-            color = glow > 0 ? color.blended(withFraction: glow * 0.7, of: .white) ?? color : color.withAlphaComponent(1 + glow * 0.75)
+        let share = min(1, max(0, lit - Double(index)))
+        let lead = lit > 0 ? max(0, 1 - abs(Double(index) - (lit - 1))) : 0
+        let mark = look.mark(index, lead: lead, phase: glow.partyPhase, strength: glow.party)
+        let start = NSPoint(x: center.x + mark.inner.x, y: center.y + mark.inner.y)
+        let end = NSPoint(x: center.x + mark.outer.x, y: center.y + mark.outer.y)
+        let light = glow.searchLight(index)
+        if share == 0, light == 0 {
+            unlit.move(to: start)
+            unlit.line(to: end)
+            continue
         }
-        stroke(
-            from: NSPoint(x: center.x + mark.inner.x, y: center.y + mark.inner.y),
-            to: NSPoint(x: center.x + mark.outer.x, y: center.y + mark.outer.y),
-            width: isLit ? 1.9 : 1.5, color: color
-        )
+        var color = NSColor.white
+        var opacity = clear + (1 - clear) * share
+        if share > 0 {
+            color = isLow ? tint.color(0) : look.color(index).map(NSColor.init(hex:)) ?? tint.color(min(1, Double(index) / max(1, lit - 1)))
+            let party = look.glow(index, phase: glow.partyPhase, strength: glow.party)
+            let bright = max(party, light, isLow ? glow.warning : 0) * 0.7
+            if bright > 0 { color = color.blended(withFraction: bright, of: .white) ?? color }
+            if party < 0 { opacity *= 1 + party * 0.75 }
+        } else {
+            opacity += 0.5 * light
+        }
+        let path = NSBezierPath()
+        path.move(to: start)
+        path.line(to: end)
+        path.lineWidth = 1.5 + 0.4 * share
+        path.lineCapStyle = .round
+        color.withAlphaComponent(opacity).setStroke()
+        path.stroke()
     }
+    NSColor.white.withAlphaComponent(clear).setStroke()
+    unlit.stroke()
 }
 
 private extension NSColor {
@@ -146,14 +161,19 @@ final class PanelView: NSView {
     private(set) var expanded: String?
     /// Stays set while the detail closes, so it does not go blank on the way out.
     private var shown: String?
-    private var hovered: Int?
+    private var hovered: String?
     private var readings: [Reading] = []
-    private var levels: [String: Double] = [:]
     private var isClock = false
     private var festival: Festival?
-    private var opened = Date.distantPast
-    /// Runs only while something moves; otherwise the view wakes twice a minute to keep its times right.
-    private var animation: Timer?
+    /// Every moving value, by what it moves: a ring's level, a provider's presence, the pointer's lift.
+    private var springs: [String: Spring] = [:]
+    private var glow = Glow()
+    private var opened = 0.0, warned = 0.0, lastFrame = 0.0
+    /// A ring that has something to tell comes before a festival.
+    private var hasNews = false
+    private var low: Set<String> = []
+    /// Exists only while something moves; otherwise the view wakes twice a minute to keep its times right.
+    private var frames: CADisplayLink?
     private var idle: Timer?
 
     init(model: Model, showMenu: @escaping () -> Void) {
@@ -165,6 +185,7 @@ final class PanelView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+    deinit { idle?.invalidate() }
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -173,10 +194,12 @@ final class PanelView: NSView {
         super.viewDidMoveToWindow()
         idle?.invalidate()
         guard window != nil else {
-            animation?.invalidate()
+            rest()
             return
         }
-        opened = Date()
+        opened = CACurrentMediaTime()
+        warned = opened
+        hasNews = !low.isEmpty || dials.contains { ($0.remaining ?? 0) - (model.seen[$0.id] ?? 100) >= 5 }
         idle = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.reload() }
         animate()
     }
@@ -185,19 +208,28 @@ final class PanelView: NSView {
         readings = model.readings(now: Date().timeIntervalSince1970 * 1000)
         let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
         festival = Festival.on(model.pretendDate ?? Date(), allFull: full)
+        let nowLow = Set(readings.flatMap(\.dials).filter { ($0.remaining ?? 100) <= 10 }.map(\.id))
+        if !nowLow.isSubset(of: low) { warned = CACurrentMediaTime() }
+        low = nowLow
         needsDisplay = true
         if window != nil { animate() }
     }
 
     func open(_ id: String?) {
         expanded = id
-        if let id { shown = id }
+        if let id {
+            // New lines fade in where the old ones were.
+            if shown != nil, shown != id { springs["detail"] = Spring(0, speed: 16) }
+            shown = id
+        }
         needsDisplay = true
+        if window != nil { animate() }
     }
 
     /// Skips the opening sweep, for still pictures.
     func settle() {
-        for dial in dials { levels[dial.id] = dial.remaining ?? 0 }
+        _ = step(0)
+        for key in springs.keys { springs[key]?.settle() }
     }
 
     /// Option-click a ring and three of them tell the time for a moment.
@@ -210,41 +242,98 @@ final class PanelView: NSView {
 
     private func endClock() {
         isClock = false
+        springs = springs.filter { !$0.key.hasSuffix("-clock") }
         needsDisplay = true
+        animate()
     }
 
     // MARK: Motion
 
+    // A ring moves for one reason at a time, and the more useful reason wins:
+    // 1. Its number changed. It goes from what you last saw to what is true now.
+    // 2. Little is left. It blinks three times.
+    // 3. You asked for a refresh. A light goes round until the answer is in.
+    // 4. It is a festival. Six seconds after opening, or until you click.
+    // With nothing to say, nothing moves.
+
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    /// Seconds into the festival movement; past its end when motion is reduced.
-    private var playTime: Double { reduceMotion ? Festival.playTime : Date().timeIntervalSince(opened) }
     private var dials: [Dial] { isClock ? Dial.clock(Date()) : readings.flatMap(\.dials) }
 
     private func animate() {
-        guard animation == nil || animation?.isValid == false else { return }
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
-            guard let self, self.step() else {
-                timer.invalidate()
-                return
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        animation = timer
+        guard frames == nil else { return }
+        lastFrame = CACurrentMediaTime()
+        let link = displayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        frames = link
     }
 
-    /// Eases every ring toward its value. Returns whether anything is still moving.
-    private func step() -> Bool {
+    private func rest() {
+        frames?.invalidate()
+        frames = nil
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        let seconds = min(1.0 / 20, max(0, link.timestamp - lastFrame))
+        lastFrame = link.timestamp
+        if !step(seconds) { rest() }
+    }
+
+    /// Moves one value toward its target and says whether it changed.
+    private func ease(_ key: String, from start: @autoclosure () -> Double, to target: Double, speed: Double, _ seconds: Double) -> Bool {
+        var spring = springs[key] ?? Spring(start(), speed: speed)
+        let before = spring.value
+        spring.target = target
+        if reduceMotion { spring.settle() } else { spring.step(seconds) }
+        springs[key] = spring
+        return spring.value != before || !spring.isResting
+    }
+
+    /// Advances everything by one frame and redraws only what changed. Returns whether anything still moves.
+    private func step(_ seconds: Double) -> Bool {
+        let now = CACurrentMediaTime(), dials = self.dials, areas = columns(dials)
         var moving = isClock
-        for dial in dials {
-            let target = dial.remaining ?? 0, level = levels[dial.id] ?? 0
-            let next = reduceMotion || abs(target - level) < 0.2 ? target : level + (target - level) * 0.11
-            if next != level { moving = true }
-            levels[dial.id] = next
+
+        let isLow = !isClock && !low.isEmpty
+        glow.warning = isLow && !reduceMotion ? Glow.blink(now - warned) : 0
+        let isWarning = isLow && !reduceMotion && now - warned < 3
+        let isSearching = model.asked && !reduceMotion
+        let isParty = festival != nil && !hasNews && !isSearching && !isClock && expanded == nil
+            && !reduceMotion && now - opened < Festival.playTime - 1
+
+        let hadLight = glow.party > 0 || glow.search > 0
+        let party = ease("party", from: 0, to: isParty ? 1 : 0, speed: 6, seconds)
+        let search = ease("search", from: 0, to: isSearching ? 1 : 0, speed: 8, seconds)
+        glow.party = springs["party"]?.value ?? 0
+        glow.partyPhase += seconds * glow.party
+        glow.search = springs["search"]?.value ?? 0
+        glow.searchPhase += seconds
+        let isLit = hadLight || party || search || isParty || isSearching || isWarning
+        moving = moving || isLit
+
+        for (dial, area) in zip(dials, areas) {
+            let target = dial.remaining ?? 0
+            let level = ease("level " + dial.id, from: isClock ? 0 : model.seen[dial.id] ?? 0, to: target, speed: 8, seconds)
+            let focus = ease(
+                "focus " + dial.provider, from: 1,
+                to: isClock || expanded == nil || expanded == dial.provider ? 1 : 0.64, speed: 16, seconds
+            )
+            let lift = ease("lift " + dial.id, from: 0, to: hovered == dial.id ? 1 : 0, speed: 20, seconds)
+            if level || focus || lift {
+                setNeedsDisplay(area)
+                moving = true
+            } else if isLit {
+                setNeedsDisplay(ringArea(in: area))
+            }
+            if !level, !isClock, dial.remaining != nil { model.seen[dial.id] = target }
         }
-        if festival != nil, playTime < Festival.playTime { moving = true }
-        if moving { needsDisplay = true }
+        if ease("detail", from: 1, to: 1, speed: 16, seconds) {
+            setNeedsDisplay(NSRect(x: 0, y: Metrics.rings, width: bounds.width, height: bounds.height - Metrics.rings))
+            moving = true
+        }
         return moving
     }
+
+    private func ringArea(in area: NSRect) -> NSRect { NSRect(x: area.minX, y: 0, width: area.width, height: 112) }
 
     // MARK: Drawing
 
@@ -268,56 +357,61 @@ final class PanelView: NSView {
         let failure = model.failure == nil ? 0 : Metrics.failure
         let reveal = detail.map { min(1, max(0, (bounds.height - Metrics.rings - failure) / Metrics.detail($0))) } ?? 0
 
-        let time = min(playTime, Festival.playTime)
-        for (index, dial) in dials.enumerated() {
-            let area = areas[index]
+        for (area, dial) in zip(areas, dials) where needsToDraw(area) {
             let center = NSPoint(x: area.midX, y: 64)
-            var alpha = dial.isStale ? 0.6 : 1
-            if !isClock, dial.provider != shown { alpha *= 1 - 0.36 * reveal }
+            let alpha = (dial.isStale ? 0.6 : 1) * (springs["focus " + dial.provider]?.value ?? 1)
+            let lift = springs["lift " + dial.id]?.value ?? 0
             NSGraphicsContext.saveGraphicsState()
             // Faded as one, or the logo would stay bright.
             let context = NSGraphicsContext.current?.cgContext
             context?.setAlpha(alpha)
-            if alpha < 1 { context?.beginTransparencyLayer(auxiliaryInfo: nil) }
-            if hovered == index, !reduceMotion {
+            if alpha < 1 { context?.beginTransparencyLayer(in: area, auxiliaryInfo: nil) }
+            if lift > 0 {
                 let zoom = NSAffineTransform()
                 zoom.translateX(by: center.x, yBy: center.y)
-                zoom.scale(by: 1.035)
+                zoom.scale(by: 1 + 0.035 * lift)
                 zoom.translateX(by: -center.x, yBy: -center.y)
                 zoom.concat()
             }
-            let isLow = !isClock && (dial.remaining ?? 0) <= 10
+
+            let target = dial.remaining ?? 0
+            let level = springs["level " + dial.id]?.value ?? target
+            // Whole marks at rest, parts of one on the way there. Anything left at all lights one.
+            let whole = target > 0 ? min(72, max(1, (target * 0.72).rounded())) : 0
+            let isLow = !isClock && target <= 10
+            let look = isClock ? Festival.none : festival ?? .none
             drawDial(
-                center: center, remaining: levels[dial.id] ?? 0,
-                tint: isLow ? .red : .of(dial.provider), isLow: isLow,
-                festival: isClock ? nil : festival, time: time
+                center: center, lit: min(72, max(0, whole + (level - target) * 0.72)),
+                tint: isLow ? .red : .of(dial.provider), isLow: isLow, look: look, glow: glow
             )
-            var logo = 27.0, drop = 0.0
             // A heart leaves less room, and more of it below the notch.
-            if case .heart? = festival?.shape, !isClock { (logo, drop) = (21, 3) }
-            withShadow {
-                marks[dial.provider]?.draw(
-                    in: NSRect(x: center.x - logo / 2, y: center.y - logo / 2 + drop, width: logo, height: logo),
-                    from: .zero, operation: .sourceOver, fraction: dial.remaining == nil ? 0.55 : 1,
-                    respectFlipped: true, hints: nil
+            let isHeart = if case .heart = look.shape { true } else { false }
+            drawLogo(
+                dial.provider, center: NSPoint(x: center.x, y: center.y + (isHeart ? 2 : 0)),
+                size: isHeart ? (dial.provider == "antigravity" ? 17 : 20) : 27, opacity: dial.remaining == nil ? 0.55 : 1
+            )
+
+            if needsToDraw(NSRect(x: area.minX, y: 114, width: area.width, height: area.height - 114)) {
+                func label(_ string: String, y: Double, height: Double, size: Double, weight: NSFont.Weight, opacity: Double = 1) {
+                    text(
+                        string, in: NSRect(x: area.minX, y: y, width: area.width, height: height),
+                        size: size, weight: weight, side: .center, opacity: opacity
+                    )
+                }
+                figure(
+                    isClock || dial.remaining == nil || level == target ? dial.value : percent(level),
+                    in: NSRect(x: area.minX, y: 112, width: area.width, height: 30)
                 )
+                label(dial.title, y: 142, height: 18, size: 12, weight: .semibold)
+                label(dial.caption, y: 160, height: 16, size: 11.5, weight: .regular, opacity: 0.82)
             }
-            func label(_ string: String, y: Double, height: Double, size: Double, weight: NSFont.Weight, opacity: Double = 1) {
-                text(
-                    string, in: NSRect(x: area.minX, y: y, width: area.width, height: height),
-                    size: size, weight: weight, side: .center, opacity: opacity
-                )
-            }
-            figure(dial.value, in: NSRect(x: area.minX, y: 112, width: area.width, height: 30))
-            label(dial.title, y: 142, height: 18, size: 12, weight: .semibold)
-            label(dial.caption, y: 160, height: 16, size: 11.5, weight: .regular, opacity: 0.82)
             if alpha < 1 { context?.endTransparencyLayer() }
             NSGraphicsContext.restoreGraphicsState()
         }
 
         if let detail, reveal > 0 {
             NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current?.cgContext.setAlpha(reveal)
+            NSGraphicsContext.current?.cgContext.setAlpha(reveal * (springs["detail"]?.value ?? 1))
             draw(detail, now: now)
             NSGraphicsContext.restoreGraphicsState()
         }
@@ -382,13 +476,13 @@ final class PanelView: NSView {
         return columns(dials).firstIndex { $0.insetBy(dx: 2, dy: 14).contains(point) }
     }
 
-    private func hover(_ index: Int?) {
-        guard hovered != index else { return }
-        hovered = index
-        needsDisplay = true
+    private func hover(_ id: String?) {
+        guard hovered != id else { return }
+        hovered = id
+        animate()
     }
 
-    override func mouseMoved(with event: NSEvent) { hover(ring(at: event)) }
+    override func mouseMoved(with event: NSEvent) { hover(ring(at: event).map { dials[$0].id }) }
     override func mouseExited(with event: NSEvent) { hover(nil) }
     /// Rings and the more button take clicks; anywhere else drags a desktop panel.
     override var mouseDownCanMoveWindow: Bool { false }
@@ -476,12 +570,7 @@ final class BubbleView: NSView {
     override func mouseDown(with event: NSEvent) { action() }
 
     override func draw(_ dirtyRect: NSRect) {
-        withShadow {
-            marks[bubble.provider]?.draw(
-                in: NSRect(x: 22, y: bounds.midY - 13, width: 26, height: 26),
-                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
-            )
-        }
+        drawLogo(bubble.provider, center: NSPoint(x: 35, y: bounds.midY), size: 26)
         let height = 20 + Double(bubble.lines.count) * 17
         var row = NSRect(x: 64, y: bounds.midY - height / 2, width: bounds.width - 84, height: 20)
         text(bubble.title, in: row, size: 13, weight: .semibold)

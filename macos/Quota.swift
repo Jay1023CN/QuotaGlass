@@ -404,6 +404,8 @@ struct Festival {
         return nil
     }
 
+    /// An ordinary day.
+    static let none = Festival(name: "")
     static let newYearsEve = Festival(name: "除夕", palette: [0xFFD24D, 0xFF5B4A, 0xFF8FC0], shape: .rays(3), motion: .twinkle)
     static let springFestival = Festival(name: "春节", palette: [0xFFD24D, 0xFF3B30, 0xFF3B30, 0xFF3B30], shape: .rays(4), motion: .chase)
     private static let pi = "314159265358979323846264338327950288419716939937510582097494459230781640"
@@ -431,41 +433,39 @@ struct Festival {
 
     func color(_ index: Int) -> Int? { palette.isEmpty ? nil : palette[index / run % palette.count] }
 
-    /// How much brighter (up to 1) or fainter (down to -1) a mark is, `time` seconds after opening.
-    func glow(_ index: Int, time: Double) -> Double {
-        // The last second eases the movement out.
-        let strength = min(1, max(0, Self.playTime - time))
+    /// How much brighter (up to 1) or fainter (down to -1) a mark is. `strength` fades the movement in and out,
+    /// and `phase` slows down with it, so everything comes to rest gently.
+    func glow(_ index: Int, phase: Double, strength: Double) -> Double {
+        guard strength > 0 else { return 0 }
         switch motion {
         case .still: return 0
-        case .twinkle: return strength * 0.7 * sin(time * 5 + Double(index / run % 4) * 1.9 + Double(index / run) * 0.7)
-        case .breathe: return strength * 0.55 * sin(time * 2.6)
+        case .twinkle: return strength * 0.7 * sin(phase * 5 + Double(index / run % 4) * 1.9 + Double(index / run) * 0.7)
+        case .breathe: return strength * 0.55 * sin(phase * 2.6)
         case .chase:
-            let behind = (time * 40 - Double(index)).truncatingRemainder(dividingBy: 72)
-            let distance = behind < 0 ? behind + 72 : behind
-            return strength * max(0, 1 - distance / 16)
+            let behind = (phase * 40 - Double(index)).truncatingRemainder(dividingBy: 72)
+            return strength * max(0, 1 - (behind < 0 ? behind + 72 : behind) / 16)
         }
     }
 
-    /// Both ends of a mark, from the ring's center with y pointing down.
-    func mark(_ index: Int, isLeading: Bool, time: Double) -> (inner: CGPoint, outer: CGPoint) {
+    /// Both ends of a mark, from the ring's center with y pointing down. `lead` is 1 for the leading mark.
+    func mark(_ index: Int, lead: Double, phase: Double, strength: Double) -> (inner: CGPoint, outer: CGPoint) {
         let turn = Double(index) / 72 * 2 * .pi * (reversed ? -1 : 1)
-        var outer = 42.0, length = isLeading ? 11.0 : 8.5
+        var outer = 42.0, length = 8.5 + 2.5 * lead
         switch shape {
         case .ring: break
         case .heart:
             let point = Self.heart[index]
-            let scale = 1 - (isLeading ? 9.5 : 7) / Double(hypot(point.x, point.y))
+            let scale = 1 - (7 + 2.5 * lead) / Double(hypot(point.x, point.y))
             return (CGPoint(x: point.x * scale, y: point.y * scale), point)
-        case .crescent: length = 4 + 9 * (1 + cos(turn - 1.25 * .pi)) / 2 + (isLeading ? 2.5 : 0)
+        case .crescent: length = 4 + 9 * (1 + cos(turn - 1.25 * .pi)) / 2 + 2.5 * lead
         case .wave:
-            let swing = 1 + 1.2 * min(1, max(0, Self.playTime - time))
-            outer += swing * sin(turn * 6 - min(time, Self.playTime) * 5)
+            outer += (1 + 1.2 * strength) * sin(turn * 6 - phase * 5)
         case .rays(let every):
             if index % every == 0 { outer += 3; length += 3 }
         case .digits(let digits):
             let digit = digits.utf8.dropFirst(index % digits.utf8.count).first ?? 48
             outer += 1
-            length = 4 + Double(digit - 48) + (isLeading ? 1.5 : 0)
+            length = 4 + Double(digit - 48) + 1.5 * lead
         }
         let inner = outer - length
         return (CGPoint(x: inner * sin(turn), y: -inner * cos(turn)), CGPoint(x: outer * sin(turn), y: -outer * cos(turn)))

@@ -6,6 +6,10 @@ final class Model {
     private(set) var snapshot: Snapshot?
     private(set) var refreshing = false
     private(set) var failure: String?
+    /// A refresh someone asked for, as opposed to the one every five minutes.
+    private(set) var asked = false
+    /// What each ring showed last, so the next opening starts from there.
+    var seen: [String: Double] = [:]
     var onDesktop = UserDefaults.standard.bool(forKey: "onDesktop") {
         didSet { UserDefaults.standard.set(onDesktop, forKey: "onDesktop") }
     }
@@ -58,10 +62,12 @@ final class Model {
         task?.terminate()
     }
 
-    func refresh() {
+    func refresh(asked: Bool = false) {
         guard !refreshing, !still else { return }
+        self.asked = asked
         guard let node = nodePath() else {
             failure = "没有找到 Node.js，请安装 20 以上版本"
+            self.asked = false
             onChange?()
             return
         }
@@ -88,6 +94,7 @@ final class Model {
 
     private func finish(succeeded: Bool) {
         refreshing = false
+        asked = false
         task = nil
         if succeeded { load() } else { failure = "更新失败，右键面板可以重新刷新" }
         onChange?()

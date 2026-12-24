@@ -1,6 +1,8 @@
 import AppKit
 
-let panelAnimation = 0.24
+let panelAnimation = 0.36
+/// Quick to answer, slow to settle, like the springs inside the panel.
+let panelCurve = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
 
 private func glass(around content: NSView, radius: Double) -> NSView {
     let frame = content.frame
@@ -80,7 +82,7 @@ final class GlassPanel: NSPanel {
         if animated, isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = panelAnimation
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.timingFunction = panelCurve
                 animator().setFrame(target, display: true)
             }
         } else {
@@ -228,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         target.origin = NSPoint(x: frame.minX, y: frame.minY - 8 - target.height)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = panelAnimation
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.timingFunction = panelCurve
             bubble.animator().setFrame(target, display: true)
         }
     }
@@ -278,7 +280,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.view.open(provider)
         panel.fit(animated: false)
         panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor, width: panel.frame.width), y: anchor.minY - 6))
+        panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
+        panel.fade(to: 1, duration: 0.16)
         popup = panel
         countDownYear(on: panel)
         DispatchQueue.main.async { [weak self] in self?.item.button?.highlight(true) }
@@ -381,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    @objc private func refresh() { model.refresh() }
+    @objc private func refresh() { model.refresh(asked: true) }
     @objc private func openCodexNews() { NSWorkspace.shared.open(URL(string: "https://codex-resets.com/zh-CN")!) }
     @objc private func openClaudeNews() { NSWorkspace.shared.open(URL(string: "https://claude-reset.com/")!) }
     @objc private func openAntigravityNews() { NSWorkspace.shared.open(URL(string: "https://antigravity-resets.com/")!) }
