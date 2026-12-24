@@ -26,7 +26,7 @@ private func rgb(_ hex: Int) -> Color {
     )
 }
 
-private func tint(_ id: String, remaining: Double) -> [Color] {
+private func ringTint(_ id: String, remaining: Double) -> [Color] {
     remaining <= 10 ? [rgb(0xC4001F), rgb(0xFF2D3D), rgb(0xFF8A80)] : ringTints[id] ?? [.white, .white, .white]
 }
 
@@ -65,7 +65,7 @@ struct GlassRing: View {
         ZStack {
             groove
             if remaining > 0 {
-                let colors = tint(id, remaining: remaining)
+                let colors = ringTint(id, remaining: remaining)
                 Arc(share: share).stroke(colors[1], style: line).blur(radius: 6).opacity(0.5)
                 tube(colors)
                 glint
@@ -145,7 +145,7 @@ struct LevelBar: View {
         GeometryReader { proxy in
             Capsule().fill(.black.opacity(0.24).shadow(.inner(color: .black.opacity(0.4), radius: 1, y: 1)))
             Capsule()
-                .fill(LinearGradient(colors: tint(id, remaining: remaining), startPoint: .leading, endPoint: .trailing))
+                .fill(LinearGradient(colors: ringTint(id, remaining: remaining), startPoint: .leading, endPoint: .trailing))
                 .overlay(Capsule().fill(LinearGradient(
                     colors: [.white.opacity(0.45), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)
                 )))
@@ -204,7 +204,8 @@ struct QuotaRing: View {
     let isDimmed: Bool
     let toggle: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
+    // Spelled out because the Command Line Tools ship without the macro behind @State.
+    private let hovering = State(initialValue: false)
 
     private var remaining: Double { min(max(reading.headline?.remaining ?? 0, 0), 100) }
 
@@ -233,12 +234,12 @@ struct QuotaRing: View {
                 .monospacedDigit()
                 .frame(height: 26)
             }
-            .scaleEffect(hovering && !reduceMotion ? 1.04 : 1)
+            .scaleEffect(hovering.wrappedValue && !reduceMotion ? 1.04 : 1)
             .opacity(isDimmed ? 0.45 : reading.isStale ? 0.6 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering.wrappedValue = inside } }
         .help(reading.name)
         .accessibilityLabel(reading.name)
         .accessibilityValue(reading.headline.map { "剩余 " + percent($0.remaining) } ?? "未连接")

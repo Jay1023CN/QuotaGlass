@@ -165,7 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // This fires before the value lands, so read it on the next pass.
         updates = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.modelChanged() }
-        if !model.demo { lastEvent = defaults.double(forKey: "lastEvent") }
+        // A demo starts from whatever its last run left behind.
+        lastEvent = model.demo
+            ? model.snapshot?.events?.map(\.at).max() ?? 0
+            : defaults.double(forKey: "lastEvent")
         modelChanged()
         if model.onDesktop { showDesktop() }
         model.start()
@@ -193,11 +196,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: Event bubble
 
-    private func showNextBubble() {
+    private func showNextBubble(attempt: Int = 0) {
         guard bubble == nil, !waiting.isEmpty else { return }
-        guard let anchor = buttonFrame, anchor.minY > 0 else {
-            // The menu bar item has no place on screen yet.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.showNextBubble() }
+        guard let anchor = buttonFrame, isInMenuBar(anchor) || attempt >= 5 else {
+            // Right after launch the menu bar item is not in its place yet.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.showNextBubble(attempt: attempt + 1)
+            }
             return
         }
         let event = waiting.removeFirst()
@@ -211,7 +216,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.contentView = glass(
             around: EventBubble(event: event) { [weak self] in
-                self?.closeBubble()
                 self?.openPopup(showing: event.provider)
             },
             size: size, radius: Metrics.bubbleRadius
@@ -225,6 +229,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak panel] in
             if let panel, self?.bubble === panel { self?.closeBubble() }
         }
+    }
+
+    private func isInMenuBar(_ frame: NSRect) -> Bool {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.minX <= frame.midX && frame.midX < $0.frame.maxX })
+        else { return false }
+        return frame.maxY >= screen.frame.maxY - 12
     }
 
     private func closeBubble() {
@@ -262,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func openPopup(showing provider: String? = nil) {
         guard let anchor = buttonFrame else { return }
+        closeBubble()
         popup.state.open(provider)
         popup.fit(animated: false)
         popup.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor), y: anchor.minY - 6))
