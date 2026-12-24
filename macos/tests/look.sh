@@ -85,6 +85,9 @@ else
 for name in "$out"/states/*.json; do
   name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 684 420; stop
 done
+for name in 够用到重置 快用完了 两个独立额度池 重置券快到期; do
+  start "$name" --date 2027-03-02; at click $([ "$name" = 两个独立额度池 ] && echo 431 || echo 92) 80; sleep 1; shot "o-$name" 684 480; stop
+done
 for day in 2026-12-25 2026-12-31 2027-01-01 2027-02-05 2027-02-06 2027-02-20 2027-02-14 2027-03-14 2027-04-01 2027-05-01 2027-06-01 2027-06-09 2027-08-08 2027-09-15 2027-10-01 2027-10-08 2027-10-24 2027-10-31; do
   start 平时 --date $day; shot "d-$day" 684 374
   at shake 70 195; shot "e-$day" 684 374; stop

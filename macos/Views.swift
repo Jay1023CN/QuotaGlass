@@ -895,7 +895,7 @@ final class PanelView: NSView {
         text(reading.name, in: row, size: 15, weight: .bold)
         text(
             model.refreshing ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now),
-            in: NSRect(x: left, y: row.minY, width: width - 48, height: row.height), size: 12, side: .right, opacity: 0.76
+            in: NSRect(x: left, y: row.minY, width: width - 54, height: row.height), size: 12, side: .right, opacity: 0.76
         )
         for (key, button) in [("refresh", refreshButton), ("more", moreButton)] {
             NSColor.white.withAlphaComponent(0.16 * (springs["over " + key]?.value ?? 0)).setFill()
