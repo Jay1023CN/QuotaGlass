@@ -90,6 +90,43 @@ pub struct Anchor {
     pub grows_up: bool,
 }
 
+/// Where someone put the card: how far its corner is from the two edges it belongs to, in points.
+/// It outlives a change of resolution or scale, and a screen that is unplugged for a while.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Place {
+    pub screen: String,
+    pub x: f64,
+    pub y: f64,
+    pub from_right: bool,
+    pub grows_up: bool,
+}
+
+impl Place {
+    pub fn of(anchor: Anchor, screen: &Screen) -> Self {
+        let work = screen.work;
+        let Anchor { x, y, from_right, grows_up } = anchor;
+        Self {
+            screen: screen.name(),
+            x: if from_right { work.right - x } else { x - work.left } as f64 / screen.scale,
+            y: if grows_up { work.bottom - y } else { y - work.top } as f64 / screen.scale,
+            from_right,
+            grows_up,
+        }
+    }
+
+    pub fn on(&self, screen: &Screen) -> Anchor {
+        let work = screen.work;
+        let (x, y) = ((self.x * screen.scale).round() as i32, (self.y * screen.scale).round() as i32);
+        Anchor {
+            x: if self.from_right { work.right - x } else { work.left + x },
+            y: if self.grows_up { work.bottom - y } else { work.top + y },
+            from_right: self.from_right,
+            grows_up: self.grows_up,
+        }
+    }
+}
+
 /// Room between the card and the edge of the screen, as between two widgets on the Mac.
 pub const GAP: f64 = 16.0;
 /// This close to where it would line up, a card in the hand is caught.
@@ -986,6 +1023,16 @@ impl Panel {
         };
     }
 
+    /// Bring a pinned card back to where it was put, as far as this screen has room for it.
+    pub fn return_to(&mut self, place: &Place, screen: &Screen, zoom: f64, content: &Content) {
+        let before = (self.anchor, self.scale);
+        self.anchor = place.on(screen);
+        self.fit_on(screen, zoom, content);
+        if (self.anchor, self.scale) != before {
+            self.move_on();
+        }
+    }
+
     /// Keep a pinned card on its screen, at the size that was chosen for it.
     pub fn fit_on(&mut self, screen: &Screen, zoom: f64, content: &Content) {
         self.dpi = screen.scale;
@@ -1002,5 +1049,28 @@ impl Panel {
 impl Drop for Panel {
     fn drop(&mut self) {
         unsafe { DestroyWindow(self.window) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(left: i32, right: i32, bottom: i32, scale: f64) -> Screen {
+        let area = RECT { left, top: 0, right, bottom };
+        Screen { full: area, work: area, scale, device: [0; 32] }
+    }
+
+    #[test]
+    fn a_card_keeps_its_distance_from_its_edges_on_another_screen() {
+        let large = screen(0, 2560, 1400, 1.0);
+        let corner = Anchor { x: 2544, y: 16, from_right: true, grows_up: false };
+        let place = Place::of(corner, &large);
+        assert_eq!(place.on(&large), corner);
+        assert_eq!(place.on(&screen(0, 1024, 728, 1.0)), Anchor { x: 1008, ..corner });
+        assert_eq!(place.on(&screen(0, 2560, 1400, 1.5)), Anchor { x: 2536, y: 24, ..corner });
+        let low = Anchor { x: -1880, y: 1300, from_right: false, grows_up: true };
+        let place = Place::of(low, &screen(-1920, 0, 1400, 1.25));
+        assert_eq!(place.on(&screen(0, 1024, 728, 1.25)), Anchor { x: 40, y: 628, ..low });
     }
 }

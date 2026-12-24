@@ -5,7 +5,7 @@ use crate::capsule::{About, Capsule};
 use crate::layout::{Arrangement, Layout, LAYOUTS};
 use crate::letter::{Choice, LetterWindow};
 use crate::paint::{tray, Hit, CAPSULE, TINTS};
-use crate::panel::{Anchor, Content, Panel, GAP, MINUTES};
+use crate::panel::{Anchor, Content, Panel, Place, GAP, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
 use crate::system::{self, wide, Screen};
@@ -53,6 +53,9 @@ const FIRST_CHECK: usize = 15;
 /// Another window came to the front; see whether the desktop now covers the card.
 const DESKTOP: usize = 16;
 
+/// The screens changed; Windows moves the taskbar and the other windows a moment later.
+const SCREENS: usize = 17;
+
 const EVERY: u32 = 5 * 60_000;
 const CAPSULE_TIME: u32 = 6_500;
 const HALF_A_DAY: u32 = 12 * 60 * 60_000;
@@ -76,8 +79,8 @@ struct Settings {
     /// Where version 0.5 kept the card.
     #[serde(skip_serializing)]
     pinned: Option<(i32, i32)>,
-    /// Where the card is on the desktop.
-    card: Option<Anchor>,
+    /// Where someone put the card on the desktop.
+    place: Option<Place>,
     /// Someone took it off.
     off_desktop: bool,
     in_front: bool,
@@ -306,10 +309,12 @@ impl App {
             self.settings.look.borrow_mut().follow(|p| self.left(p));
         }
         self.update_icon(NIM_MODIFY);
-        if let Some(p) = &mut self.pinned {
-            if !p.is_held() {
+        match &mut self.pinned {
+            // Opening may have turned it to grow the other way.
+            Some(p) if p.is_open() && !p.is_held() => {
                 p.fit_on(&system::screen_at(corner(p.frame())), self.settings.zoom(), &content!(self));
             }
+            _ => self.place_pinned(),
         }
         for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
             panel.notice(&content!(self));
@@ -470,13 +475,13 @@ impl App {
         if !on {
             return self.save();
         }
-        let old = self.settings.pinned.map(|(x, y)| Anchor { x, y, ..Default::default() });
-        let (anchor, screen) = match self.settings.card.or(old) {
-            Some(a) => {
-                let inside = |v: i32, is_far: bool| if is_far { v - 40 } else { v + 40 };
-                (a, system::screen_at(POINT { x: inside(a.x, a.from_right), y: inside(a.y, a.grows_up) }))
+        let (anchor, screen) = match (&self.settings.place, self.settings.pinned) {
+            (Some(place), _) => {
+                let screen = system::screen_named(&place.screen);
+                (place.on(&screen), screen)
             }
-            None => {
+            (None, Some((x, y))) => (Anchor { x, y, ..Default::default() }, system::screen_at(POINT { x: x + 40, y: y + 40 })),
+            (None, None) => {
                 // Desktop icons start at the left, so the upper right corner is free.
                 let screen = system::screen_at(POINT { x: 0, y: 0 });
                 let gap = (GAP * screen.scale).round() as i32;
@@ -487,7 +492,8 @@ impl App {
         let mut panel = Panel::new(window, true, anchor, &screen, self.settings.zoom(), &content!(self));
         panel.wear(self.festival());
         panel.fit_on(&screen, self.settings.zoom(), &content!(self));
-        self.settings.card = Some(panel.anchor);
+        // On a stand-in for its own screen, or with less room than usual, it still belongs where it was put.
+        self.settings.place.get_or_insert_with(|| Place::of(panel.anchor, &screen));
         self.save();
         panel.settle(&content!(self));
         panel.draw(&content!(self));
@@ -713,6 +719,10 @@ impl App {
                 unsafe { KillTimer(self.main, DESKTOP) };
                 self.watch_desktop();
             }
+            SCREENS => {
+                unsafe { KillTimer(self.main, SCREENS) };
+                self.screens_changed();
+            }
             SOON => {
                 unsafe { KillTimer(self.main, SOON) };
                 self.refresh(false);
@@ -827,9 +837,28 @@ impl App {
     /// The card is where it was put: keep it on its screen, remember it, and look at what is behind it there.
     fn settle_pinned(&mut self) {
         let Some(p) = &mut self.pinned else { return };
-        p.fit_on(&system::screen_at(corner(p.frame())), self.settings.zoom(), &content!(self));
-        self.settings.card = Some(p.anchor);
+        let screen = system::screen_at(corner(p.frame()));
+        p.fit_on(&screen, self.settings.zoom(), &content!(self));
+        self.settings.place = Some(Place::of(p.anchor, &screen));
         self.look_behind_pinned();
+    }
+
+    /// Whatever became of the screens, the card goes back to where it was put.
+    fn place_pinned(&mut self) {
+        let (Some(p), Some(place)) = (&mut self.pinned, &self.settings.place) else { return };
+        if !p.is_held() {
+            p.return_to(place, &system::screen_named(&place.screen), self.settings.zoom(), &content!(self));
+        }
+    }
+
+    fn screens_changed(&mut self) {
+        self.reload();
+        self.place_pinned();
+        if let Some(p) = &mut self.pinned {
+            p.forget_backdrop();
+        }
+        self.look_behind_pinned();
+        self.redraw();
     }
 
     fn toggle(&mut self, window: HWND, dial: usize) {
@@ -1192,14 +1221,19 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
             return MA_NOACTIVATE as LRESULT;
         }
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE if main => with_app(|app| {
-            app.reload();
-            if let Some(p) = &mut app.pinned {
-                p.forget_backdrop();
+            if message == WM_DISPLAYCHANGE {
+                app.close_popup();
+                app.letter = None;
+                unsafe { SetTimer(app.main, SCREENS, 800, None) };
             }
-            app.look_behind_pinned();
-            app.redraw();
+            app.screens_changed();
         })
         .map(|_| After::Nothing),
+        // Also comes while a card is carried to another screen, so nothing moves before the timer.
+        WM_DPICHANGED => {
+            unsafe { SetTimer(MAIN.load(Relaxed), SCREENS, 300, None) };
+            Some(After::Nothing)
+        }
         WM_POWERBROADCAST if main && wparam as u32 == PBT_APMRESUMEAUTOMATIC => {
             // Give the network a moment to come back.
             unsafe { SetTimer(window, SOON, 8_000, None) };

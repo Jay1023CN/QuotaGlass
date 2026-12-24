@@ -178,6 +178,79 @@ $line; Add-Content (Join-Path $Out 'memory.txt') $line
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') | Tee-Object (Join-Path $Out 'settings.json')
 Memory $p 'card alone'; Start-Sleep 5; Stop $p
 
+# ---- Other resolutions and scales ----
+
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Display {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; public short Spec, Driver, Size, Extra; public int Fields, X, Y, Orientation, Fixed;
+        public short Color, Duplex, YRes, TT, Collate; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form; public short LogPixels;
+        public int Bits, Width, Height, Flags, Hertz, A, B, C, D, E, F, G, H; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, ref Mode m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode m, int f);
+    public static string Modes() { var m = new Mode(); m.Size = (short)Marshal.SizeOf(m); var all = new System.Collections.Generic.SortedSet<string>(); for (int i = 0; EnumDisplaySettingsW(null, i, ref m); i++) all.Add(m.Width + "x" + m.Height); return string.Join(" ", all); }
+    public static int Set(int w, int h) { var m = new Mode(); m.Size = (short)Marshal.SizeOf(m); EnumDisplaySettingsW(null, -1, ref m); m.Width = w; m.Height = h; m.Fields = 0x180000; return ChangeDisplaySettingsW(ref m, 0); }
+    [StructLayout(LayoutKind.Sequential)] struct Head { public int Type, Size; public uint Low; public int High; public uint Id; }
+    [StructLayout(LayoutKind.Sequential)] struct Get { public Head H; public int Min, Current, Max; }
+    [StructLayout(LayoutKind.Sequential)] struct Put { public Head H; public int Step; }
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f, out uint p, out uint m);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f, ref uint p, byte[] path, ref uint m, byte[] mode, IntPtr t);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref Get g);
+    [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(ref Put p);
+    // The call the Settings app uses. Steps are counted from the recommended scale.
+    public static string Scale(int step) {
+        uint p, m; GetDisplayConfigBufferSizes(2, out p, out m); var path = new byte[p * 72]; var mode = new byte[m * 64];
+        int r = QueryDisplayConfig(2, ref p, path, ref m, mode, IntPtr.Zero); if (r != 0) return "no displays: " + r;
+        var h = new Head { Low = BitConverter.ToUInt32(path, 0), High = BitConverter.ToInt32(path, 4), Id = BitConverter.ToUInt32(path, 8) };
+        var g = new Get { H = h }; g.H.Type = -3; g.H.Size = Marshal.SizeOf(g); r = DisplayConfigGetDeviceInfo(ref g); if (r != 0) return "no scales: " + r;
+        if (step > g.Max) return "only up to step " + g.Max;
+        var s = new Put { H = h, Step = step }; s.H.Type = -4; s.H.Size = Marshal.SizeOf(s); r = DisplayConfigSetDeviceInfo(ref s); return r == 0 ? "set" : "refused: " + r; }
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr w);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, int f);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m, int[] i);
+    /// Work area of the window's screen, in real pixels.
+    public static int[] Work(IntPtr w) { var i = new int[10]; i[0] = 40; GetMonitorInfoW(MonitorFromWindow(w, 2), i); return new[] { i[5], i[6], i[7], i[8] }; }
+}
+'@
+# The distance from the chosen side and edge, in points.
+function Away($right, $bottom) {
+    $old = [Display]::SetThreadDpiAwarenessContext([IntPtr]-4)
+    $f = Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1
+    $dpi = [Display]::GetDpiForWindow($f.Window) / 96; $w = [Display]::Work($f.Window); $m = 28 * $dpi
+    [void][Display]::SetThreadDpiAwarenessContext($old)
+    $x = if ($right) { $w[2] - $f.Right + $m } else { $f.Left + $m - $w[0] }
+    $y = if ($bottom) { $w[3] - $f.Bottom + $m } else { $f.Top + $m - $w[1] }
+    '{0:N0} {1:N0}' -f ($x / $dpi), ($y / $dpi)
+}
+$start = [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize
+Note "display modes: $([Display]::Modes())"
+foreach ($spot in @{ name = 'upper right'; fromRight = $true; growsUp = $false }, @{ name = 'lower right'; fromRight = $true; growsUp = $true }, @{ name = 'lower left'; fromRight = $false; growsUp = $true }) {
+    # A screen that is not there, as after unplugging it: the card comes to the main one.
+    Settings (@{ opened = $true; showAll = $true; inFront = $true; place = @{ screen = '\\.\DISPLAY99'; x = 40; y = 24; fromRight = $spot.fromRight; growsUp = $spot.growsUp } } | ConvertTo-Json)
+    $p = Start-Process $Program -PassThru; Start-Sleep 4
+    Same "$($spot.name), its screen unplugged" (Away $spot.fromRight $spot.growsUp) '40 24'
+    foreach ($size in (1920, 1080), (1280, 720), (800, 600), ($start.Width, $start.Height)) {
+        $done = [Display]::Set($size[0], $size[1])
+        if ($done -ne 0) { Note "$($size -join 'x') is not possible here: $done"; continue }
+        Start-Sleep 4; Same "$($spot.name) at $($size -join 'x')" (Away $spot.fromRight $spot.growsUp) '40 24'
+        Picture "$($spot.name) at $($size -join 'x')"
+    }
+    if ([Display]::Set(1920, 1080) -eq 0) {
+        Start-Sleep 3
+        foreach ($step in 1, 2, 0) {
+            $done = [Display]::Scale($step); Start-Sleep 4
+            $old = [Display]::SetThreadDpiAwarenessContext([IntPtr]-4); $dpi = [Display]::GetDpiForWindow((Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1).Window); [void][Display]::SetThreadDpiAwarenessContext($old)
+            Same "$($spot.name) at 1920x1080, scale step $step ($done, $dpi dpi)" (Away $spot.fromRight $spot.growsUp) '40 24'
+            if ($step) { Picture "$($spot.name), scale step $step" }
+        }
+        [void][Display]::Set($start.Width, $start.Height); Start-Sleep 3
+    }
+    Same "$($spot.name), all as before" (Away $spot.fromRight $spot.growsUp) '40 24'
+    Stop $p
+}
+
 # ---- Updates ----
 
 $home2 = Join-Path $env:TEMP ('installed-' + [guid]::NewGuid()); New-Item -ItemType Directory $home2 | Out-Null

@@ -242,16 +242,41 @@ pub struct Screen {
     /// Without the taskbar.
     pub work: RECT,
     pub scale: f64,
+    pub device: [u16; 32],
+}
+
+impl Screen {
+    pub fn name(&self) -> String {
+        String::from_utf16_lossy(self.device.split(|c| *c == 0).next().unwrap_or_default())
+    }
 }
 
 pub fn screen_at(point: POINT) -> Screen {
     unsafe {
-        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetMonitorInfoW(monitor, &mut info);
+        screen(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST))
+    }
+}
+
+/// The screen of this name, or the main one while that is not connected.
+pub fn screen_named(name: &str) -> Screen {
+    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, all: LPARAM) -> i32 {
+        (*(all as *mut Vec<HMONITOR>)).push(monitor);
+        1
+    }
+    let mut all: Vec<HMONITOR> = Vec::new();
+    unsafe { EnumDisplayMonitors(null_mut(), null(), Some(add), &raw mut all as LPARAM) };
+    all.into_iter().map(screen).find(|s| s.name() == name).unwrap_or_else(|| screen_at(POINT { x: 0, y: 0 }))
+}
+
+fn screen(monitor: HMONITOR) -> Screen {
+    unsafe {
+        let mut found = MONITORINFOEXW::default();
+        found.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        GetMonitorInfoW(monitor, (&raw mut found).cast());
+        let info = found.monitorInfo;
         let (mut x, mut y) = (96, 96);
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
-        Screen { full: info.rcMonitor, work: info.rcWork, scale: x.max(96) as f64 / 96.0 }
+        Screen { full: info.rcMonitor, work: info.rcWork, scale: x.max(96) as f64 / 96.0, device: found.szDevice }
     }
 }
 
