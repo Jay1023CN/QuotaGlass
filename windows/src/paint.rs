@@ -496,6 +496,16 @@ struct Look {
 /// How much a dial grows under the pointer.
 const LIFT: f64 = 0.03;
 
+/// The Christmas glint returns to the provider hue when its animation finishes.
+fn festive_tint(own: [f64; 3], festival: Festival, i: usize, motion: f64) -> [f64; 3] {
+    if festival.is_christmas() {
+        // Single warm accent, fading back to the brand color. No rainbow, no permanent repaint.
+        mix(own, festival.color(i).unwrap_or(own), 0.24 * motion.clamp(0.0, 1.0))
+    } else {
+        festival.color(i).unwrap_or(own)
+    }
+}
+
 /// One ring around a point given in pixels. `zoom` is the size of a point, `gauge` how far it is a half dial.
 fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x, y): (f64, f64), zoom: f64, gauge: f64, strength: f64) {
     const CLEAR: f64 = 0.20;
@@ -512,8 +522,8 @@ fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x
         let (mut color, mut alpha) = (WHITE, CLEAR + (1.0 - CLEAR) * share);
         if share > 0.0 {
             let own = tint(provider, look.band == INNER, (at / (look.lit - 1.0).max(1.0)).min(1.0));
-            color = if look.low { LOW } else { festival.color(i).unwrap_or(own) };
-            let party = festival.glow(i, glow.party_phase, glow.party);
+            color = if look.low { LOW } else { festive_tint(own, festival, i, glow.party) };
+            let party = festival.glow(i, glow.party_phase, glow.party) * if festival.is_christmas() { 0.35 } else { 1.0 };
             let bright = party.max(light).max(glow.flash).max(if look.low { glow.warning } else { 0.0 });
             color = mix(color, WHITE, bright.max(0.0) * 0.7);
             alpha *= 1.0 + party.min(0.0) * 0.75;
@@ -1247,6 +1257,19 @@ fn fill(shapes: &[Vec<Point>], size: usize) -> Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn christmas_keeps_brand_color_at_rest_and_has_one_accent() {
+        let now = crate::when::Local { day: crate::when::days_from_civil(2026, 12, 24), hour: 12, minute: 0, second: 0 };
+        let festival = crate::festival::on(now, false).unwrap();
+        let own = tint("codex", false, 0.5);
+        assert!(festival.is_christmas());
+        assert_eq!(festival.palette.len(), 1);
+        for i in 0..MARKS {
+            assert_eq!(festive_tint(own, festival, i, 0.0), own);
+            assert_eq!(festive_tint(own, festival, i, 1.0), festive_tint(own, festival, 0, 1.0));
+        }
+    }
 
     #[test]
     fn bright_desktop_keeps_caption_contrast() {

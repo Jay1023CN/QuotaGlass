@@ -66,8 +66,8 @@ struct Settings {
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
-    /// Seasonal decoration is opt-in; quota warnings remain active.
-    festive: bool,
+    /// Seasonal animation is enabled unless the user explicitly disables it.
+    disable_festive: bool,
 }
 
 struct Note {
@@ -383,14 +383,14 @@ impl App {
     }
 
     fn festival(&self) -> Option<Festival> {
-        if !self.settings.festive { return None; }
+        if self.settings.disable_festive { return None; }
         let all_full = self.readings.iter().all(|r| r.headline.is_some_and(|h| h >= 99.5));
         festival::on(local(self.today()), all_full)
     }
 
     /// In the year's last hour, the first opening counts the seconds for a minute.
     fn count_down_year(&mut self, panel: &mut Panel) {
-        if !self.settings.festive { return; }
+        if self.settings.disable_festive { return; }
         let Some(year) = festival::ending_year(local(self.today())).filter(|y| self.settings.counted_down != *y) else { return };
         self.settings.counted_down = year;
         self.save();
@@ -789,7 +789,7 @@ impl App {
                 self.reload();
             }
             14 => {
-                self.settings.festive = !self.settings.festive;
+                self.settings.disable_festive = !self.settings.disable_festive;
                 self.save();
                 let festival = self.festival();
                 for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
@@ -804,17 +804,19 @@ impl App {
 }
 
 fn sample_settings(layout: Option<Layout>, festive: bool) -> Settings {
-    let settings = Settings { opened: true, festive, ..Default::default() };
+    let settings = Settings { opened: true, disable_festive: !festive, ..Default::default() };
     settings.look.borrow_mut().choose(layout.unwrap_or_default(), |_| 0.0);
     settings
 }
 
 #[cfg(test)]
 #[test]
-fn existing_settings_default_to_quiet() {
-    let settings: Settings = serde_json::from_str(r#"{"opened":true}"#).unwrap();
-    assert!(!settings.festive);
-    assert!(sample_settings(None, true).festive);
+fn seasonal_animation_is_default_and_can_be_disabled() {
+    let old: Settings = serde_json::from_str(r#"{"opened":true,"festive":false}"#).unwrap();
+    assert!(!old.disable_festive && !Settings::default().disable_festive);
+    let disabled: Settings = serde_json::from_str(r#"{"disableFestive":true}"#).unwrap();
+    assert!(disabled.disable_festive);
+    assert!(!sample_settings(None, true).disable_festive);
 }
 
 fn settings_file() -> PathBuf {
@@ -824,7 +826,7 @@ fn settings_file() -> PathBuf {
 fn show_menu(owner: HWND) {
     let Some((busy, pinned, in_front, count, layout, show_all, festive)) = with_app(|app| {
         let count = app.readings.len();
-        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, app.settings.festive)
+        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, !app.settings.disable_festive)
     }) else {
         return;
     };

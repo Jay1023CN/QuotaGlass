@@ -115,7 +115,7 @@ pub fn on(now: Local, all_full: bool) -> Option<Festival> {
         1001 => dress("国庆", &[0xFFD84A, RED, RED, RED, RED, RED, RED, RED, RED], 1, Rays(9), Twinkle),
         1024 => dress("10 月 24 日", &[0x3BE37E], 1, Digits(BITS), Chase),
         1031 => dress("万圣节", &[0xFF8A1F, 0xA45BFF], 6, Ring, Twinkle),
-        1224 | 1225 => dress("圣诞", &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], 3, Ring, Twinkle),
+        1224 | 1225 => dress("圣诞", &[0xF3D9A5], 72, Ring, Twinkle),
         1231 => dress("12 月 31 日", &[0xFFE3A0], 1, Ring, Chase),
         _ if all_full => {
             dress("三家都满格", &[0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], 12, Ring, Chase)
@@ -152,6 +152,9 @@ fn heart() -> &'static [(f64, f64)] {
 }
 
 impl Festival {
+    /// Christmas is a restrained accent while moving, never a static recoloring.
+    pub fn is_christmas(&self) -> bool { self.name == "圣诞" }
+
     pub fn color(&self, i: usize) -> Option<[f64; 3]> {
         let hex = self.palette.get(i / self.run.max(1) % self.palette.len().max(1))?;
         Some([16, 8, 0].map(|shift| (hex >> shift & 0xFF) as f64 / 255.0))
