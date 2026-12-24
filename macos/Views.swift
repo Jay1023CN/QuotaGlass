@@ -33,7 +33,7 @@ private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFo
     )
 }
 
-/// The small words of one dial: a row for each ring with its color, window, share and countdown.
+/// The small words of one dial: a row for each ring with its window in the color of the ring, its share and countdown.
 /// Kept as a picture, because they move far more often than they change.
 private struct Words {
     let key: String
@@ -46,7 +46,7 @@ private struct Words {
         // A long row takes slightly smaller letters rather than an ellipsis.
         let (lines, titles, values, plain) = full.width > limit
             ? Self.measure(rows, size: max(11.5, 13.5 * limit / full.width)) : full
-        let first = Self.first, gap = Self.gap
+        let gap = Self.gap
         width = plain
         // Room around the words for their shadow.
         let margin = Self.margin
@@ -54,40 +54,38 @@ private struct Words {
             size: NSSize(width: width + margin * 2, height: Spot.row * Double(rows.count) + margin * 2), flipped: true
         ) { _ in
             withShadow {
-                for (index, (row, line)) in zip(rows, lines).enumerated() {
+                for (index, line) in lines.enumerated() {
                     let middle = margin + Spot.row * (Double(index) + 0.5)
-                    row.color.setFill()
-                    NSBezierPath(roundedRect: NSRect(x: margin, y: middle - 5, width: 3, height: 10), xRadius: 1.5, yRadius: 1.5).fill()
                     func draw(_ text: NSAttributedString, at x: Double) {
                         text.draw(at: NSPoint(x: margin + x, y: middle - text.size().height / 2))
                     }
-                    draw(line.0, at: first)
-                    draw(line.1, at: first + titles + gap + values - line.1.size().width)
-                    draw(line.2, at: first + titles + gap + values + gap)
+                    draw(line.0, at: 0)
+                    draw(line.1, at: titles + gap + values - line.1.size().width)
+                    draw(line.2, at: titles + gap + values + gap)
                 }
             }
             return true
         }
     }
 
-    private static let first = 8.0, gap = 6.0
+    private static let gap = 6.0
 
     private typealias Line = (NSAttributedString, NSAttributedString, NSAttributedString)
 
     private static func measure(
         _ rows: [(color: NSColor, title: String, value: String, caption: String)], size: Double
     ) -> (lines: [Line], titles: Double, values: Double, width: Double) {
-        func line(_ string: String, _ weight: NSFont.Weight, _ opacity: Double) -> NSAttributedString {
+        func line(_ string: String, _ weight: NSFont.Weight, _ color: NSColor) -> NSAttributedString {
             NSAttributedString(string: string, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-                .foregroundColor: NSColor.white.withAlphaComponent(opacity),
+                .foregroundColor: color,
             ])
         }
-        let lines = rows.map { (line($0.title, .medium, 0.9), line($0.value, .bold, 1), line($0.caption, .medium, 0.9)) }
+        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, .white), line($0.caption, .medium, .white.withAlphaComponent(0.9))) }
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0
         let captions = lines.map { $0.2.size().width }.max() ?? 0
         return (
-            lines, titles, values, (first + titles + gap + values + (captions > 0 ? gap + captions : 0)).rounded(.up)
+            lines, titles, values, (titles + gap + values + (captions > 0 ? gap + captions : 0)).rounded(.up)
         )
     }
 
@@ -595,12 +593,12 @@ final class PanelView: NSView {
             let tint = index == dial.hands.count - 1 ? Tint.of(dial.provider) : Tint.of(dial.provider).inner
             let isShort = readings.count > 1 && !hand.shortTitle.isEmpty
             return (
-                color: tint.color(0), title: isShort ? hand.shortTitle : hand.title, value: hand.remaining == nil ? "" : value(hand),
+                color: tint.color(0.5), title: isShort ? hand.shortTitle : hand.title, value: hand.remaining == nil ? "" : value(hand),
                 caption: isShort ? hand.shortCaption : hand.caption
             )
         }
         let key = rows.map { "\($0.title) \($0.value) \($0.caption)" }.joined(separator: "/")
-        if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: readings.count > 1 ? 102 : 146) }
+        if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: readings.count > 1 ? 100 : 146) }
     }
 
     override var needsDisplay: Bool { didSet { if needsDisplay { outdated = .infinite } } }
