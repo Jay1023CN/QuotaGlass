@@ -13,6 +13,7 @@ use crate::view::{clock_dials, updated_text, Dial, Hand, Reading};
 use crate::when::{local, now};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -131,6 +132,8 @@ impl Place {
 
 /// Room between the card and the edge of the screen, as between two widgets on the Mac.
 pub const GAP: f64 = 16.0;
+/// How long the light under a detail takes to go over to the next, in seconds.
+const GO_OVER: f64 = 0.4;
 /// This close to where it would line up, a card in the hand is caught.
 const CATCH: f64 = 10.0;
 pub const ZOOMS: (f64, f64) = (0.75, 1.8);
@@ -198,6 +201,12 @@ pub struct Panel {
     /// Where the dials' part started last.
     left_of_dials: f64,
     hovered: Option<usize>,
+    /// The button of the detail under the pointer.
+    over: Option<Hit>,
+    /// The detail that was open before this one, and since when it is not.
+    before: Option<(usize, Instant)>,
+    /// How far the arrow of a refresh has turned.
+    spin: f64,
     pub focus: Option<usize>,
     springs: HashMap<Key, Spring>,
     glow: Glow,
@@ -265,8 +274,8 @@ pub struct Content<'a> {
     /// What each ring showed last, so the next opening starts from there.
     pub seen: &'a RefCell<HashMap<String, f64>>,
     pub look: &'a RefCell<Arrangement>,
-    /// How much of its own color the glass has.
-    pub tint: f64,
+    /// The glass' own color.
+    pub tint: Tinge,
 }
 
 impl Content<'_> {
@@ -329,7 +338,7 @@ impl Panel {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
             stage: Spring::new(content.layout().height(), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, stretch: None,
-            is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
+            is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
             clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
             picture: None, shown: (0, 0, 0.0), sky: None,
@@ -377,6 +386,7 @@ impl Panel {
         if detail.is_some() && self.is_open && detail != self.detail {
             // New lines fade in where the old ones were.
             self.springs.insert(("detail", String::new()), Spring::from_to(0.0, 1.0, 16.0));
+            self.before = self.detail.map(|old| (old, Instant::now()));
         }
         self.is_open = detail.is_some();
         self.detail = detail.or(self.detail);
@@ -423,9 +433,10 @@ impl Panel {
 
     pub fn hover(&mut self, over: Hit) {
         let dial = if let Hit::Dial(i) | Hit::Words(i) = over { Some(i) } else { None };
-        let new = (dial, over == Hit::Edge, over == Hit::Corner, over != Hit::Outside);
-        if (self.hovered, self.on_edge, self.on_corner, self.is_near) != new {
-            (self.hovered, self.on_edge, self.on_corner, self.is_near) = new;
+        let button = Some(over).filter(|o| matches!(o, Hit::Refresh | Hit::More));
+        let new = (dial, button, over == Hit::Edge, over == Hit::Corner, over != Hit::Outside);
+        if (self.hovered, self.over, self.on_edge, self.on_corner, self.is_near) != new {
+            (self.hovered, self.over, self.on_edge, self.on_corner, self.is_near) = new;
             self.move_on();
         }
     }
@@ -445,6 +456,7 @@ impl Panel {
             before: content.look.borrow().clone(),
             trail: Trail::new(at),
         });
+        self.move_on();
     }
 
     /// The button went down on the free edge.
@@ -841,8 +853,14 @@ impl Panel {
             }
             let presence = if chosen.as_ref().is_none_or(|c| *c == dial.provider) { 1.0 } else { 0.64 };
             moving |= self.ease("presence", &dial.provider, 1.0, presence, 16.0, seconds);
-            moving |= self.ease("lift", &dial.provider, 0.0, (self.hovered == Some(i) && !is_dragging) as u8 as f64, 20.0, seconds);
+            // A dial gives way while it is pressed.
+            let is_pressed = self.grab.as_ref().is_some_and(|g| !g.is_drag && g.provider == dial.provider);
+            let lift = if is_pressed { -1.0 } else if self.hovered == Some(i) && !is_dragging { 1.0 } else { 0.0 };
+            moving |= self.ease("lift", &dial.provider, 0.0, lift, 20.0, seconds);
             let is_held = self.grab.as_ref().is_some_and(|g| g.is_drag && g.provider == dial.provider);
+            // On its way to another column a dial leaves its words behind, or they would run into the others'.
+            let is_far = !is_held && self.movers.get(&dial.provider).is_some_and(Mover::is_far);
+            moving |= self.ease("away", &dial.provider, 0.0, is_far as u8 as f64, if is_far { 30.0 } else { 16.0 }, seconds);
             moving |= self.ease("held", &dial.provider, 0.0, is_held as u8 as f64, 20.0, seconds);
         }
         moving |= self.globe.is_some();
@@ -853,6 +871,18 @@ impl Panel {
         let corner = if self.stretch.is_some() { 1.0 } else if self.on_corner { 0.8 } else if self.is_near && !is_dragging { 0.35 } else { 0.0 };
         moving |= self.ease("corner", "", 0.0, corner, 16.0, seconds);
         moving |= self.ease("detail", "", 1.0, 1.0, 16.0, seconds);
+        moving |= self.ease("dots", "", 0.0, (self.is_near || self.pull.is_some()) as u8 as f64, 14.0, seconds);
+        for (what, button) in [("refresh", Hit::Refresh), ("more", Hit::More)] {
+            moving |= self.ease("over", what, 0.0, (self.is_open && self.over == Some(button)) as u8 as f64, 18.0, seconds);
+        }
+        self.before = self.before.filter(|(_, since)| !still && since.elapsed().as_secs_f64() < GO_OVER);
+        // The arrow turns until the answer is in, and then finishes its round.
+        if is_searching {
+            self.spin = (self.spin + 5.0 * seconds) % TAU;
+        } else if self.spin > 0.0 {
+            self.spin = if still || self.spin + 5.0 * seconds >= TAU { 0.0 } else { self.spin + 5.0 * seconds };
+        }
+        moving |= self.before.is_some() || self.spin > 0.0;
         self.is_moving = moving;
     }
 
@@ -1001,7 +1031,7 @@ impl Panel {
             presence: self.value("presence", &d.provider).unwrap_or(1.0),
             // A dial in the hand comes a little closer still.
             lift: self.value("lift", &d.provider).unwrap_or(0.0) + 1.7 * self.value("held", &d.provider).unwrap_or(0.0),
-            rows: 1.0 - self.value("held", &d.provider).unwrap_or(0.0),
+            rows: 1.0 - self.value("held", &d.provider).unwrap_or(0.0).max(self.value("away", &d.provider).unwrap_or(0.0)).clamp(0.0, 1.0),
             glows: self.glows(d),
             place: placed(self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, false), Mover::place)),
         };
@@ -1027,10 +1057,17 @@ impl Panel {
             is_open: self.is_open,
             focus: self.focus,
             updated: &if content.refreshing { "正在更新".to_owned() } else { updated_text(content.state, self.detail.map_or("", |i| &content.readings[i].id), now()) },
-            refreshing: content.refreshing,
             failure: content.failure,
             is_clock: self.clock_until.is_some(),
             festival: self.festival,
+            mood: content.tint.mood,
+            before: self.before.map(|(old, since)| {
+                let left = 1.0 - (since.elapsed().as_secs_f64() / GO_OVER).min(1.0);
+                (old, 1.0 - left * left * left)
+            }),
+            dots: self.value("dots", "").unwrap_or(0.0).clamp(0.0, 1.0),
+            over: ["refresh", "more"].map(|b| self.value("over", b).unwrap_or(0.0).clamp(0.0, 1.0)),
+            spin: self.spin,
             age: if self.glow.party > 0.0 { self.dressed_at.elapsed().as_secs_f64() } else { PLAY_TIME },
         })
     }
