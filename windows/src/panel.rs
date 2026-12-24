@@ -1,7 +1,7 @@
 //! One glass panel on screen: where it sits, what is moving on it, and its pixels.
 
 use crate::festival::{Festival, Shape, MARKS, PLAY_TIME};
-use crate::layout::{self, Arrangement, Layout, Mover, SPEED};
+use crate::layout::{self, Arrangement, DesktopSize, Layout, Mover, SPEED};
 use crate::motion::{Confetti, Glow, Spring};
 use crate::paint::*;
 use crate::refresh::State;
@@ -101,6 +101,7 @@ pub struct Panel {
     pub edge: i32,
     pub grows_up: bool,
     scale: f64,
+    density: DesktopSize,
     /// The provider whose detail shows, also while it closes.
     detail: Option<usize>,
     is_open: bool,
@@ -190,11 +191,11 @@ fn is_full(hand: &Hand) -> bool {
 }
 
 impl Panel {
-    pub fn new(window: HWND, pinned: bool, screen: &Screen, content: &Content) -> Self {
+    pub fn new(window: HWND, pinned: bool, screen: &Screen, density: DesktopSize, content: &Content) -> Self {
         let now = Instant::now();
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
-            window, pinned, left: 0, edge: 0, grows_up: false, scale: screen.scale, detail: None, is_open: false,
+            window, pinned, left: 0, edge: 0, grows_up: false, scale: density.screen_scale(screen.scale), density, detail: None, is_open: false,
             stage: Spring::new(content.layout().height(), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), from_right: false, movers: HashMap::new(), grab: None, pull: None,
             is_loose: false, on_edge: false, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
@@ -748,20 +749,41 @@ impl Panel {
         self.from_right = middle > (screen.work.left + screen.work.right) / 2;
     }
 
-    /// Keep a pinned panel on its screen, and pick the direction with room to grow.
+    pub fn right_anchored(&self) -> bool { self.from_right }
+    pub fn restore_anchor(&mut self, right: bool) { self.from_right = right; }
+
+    pub fn set_desktop_size(&mut self, density: DesktopSize, screen: &Screen, content: &Content) {
+        self.density = density;
+        self.fit_on(screen, content);
+    }
+
+    /// Keep the visible edge in place when DPI or density changes. All rendering,
+    /// pointer input and drag thresholds use the same effective pixel-per-point scale.
     pub fn fit_on(&mut self, screen: &Screen, content: &Content) {
-        if self.scale != screen.scale {
-            self.scale = screen.scale;
+        let old_scale = self.scale;
+        let old_size = self.size();
+        let old_max = content.largest(old_scale).0;
+        let old_left = self.left + if self.from_right { ((old_max-old_size.0)*old_scale).round() as i32 } else { 0 };
+        let old_right = old_left + (old_size.0*old_scale).round() as i32;
+        let right = (old_left + old_right) / 2 > (screen.work.left + screen.work.right) / 2;
+
+        let new_scale = self.density.screen_scale(screen.scale);
+        if self.scale != new_scale {
+            self.scale = new_scale;
             self.ink = None;
             self.sheet = None;
+            self.backdrop = None;
+            self.picture = None;
         }
-        let (width, height) = content.largest(screen.scale);
-        let pixels = |points: f64| (points * screen.scale).round() as i32;
+        let (width, height) = content.largest(self.scale);
+        let pixels = |points: f64| (points * self.scale).round() as i32;
         let work = screen.work;
         let gap = pixels(width - self.size().0);
-        let seen = self.left + if self.from_right { gap } else { 0 };
-        self.lean(screen);
-        self.left = (seen - if self.from_right { gap } else { 0 }).min(work.right - pixels(width)).max(work.left);
+        self.from_right = right;
+        self.left = if right {
+            if old_scale != self.scale { old_right - pixels(width) } else { old_left - gap }
+        } else { old_left };
+        self.left = self.left.min(work.right - pixels(width)).max(work.left);
         self.edge = self.edge.min(work.bottom - pixels(height)).max(work.top);
     }
 }

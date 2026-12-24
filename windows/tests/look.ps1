@@ -57,11 +57,12 @@ Stop $live
 
 # A pinned panel's glass starts at 300, 60. Everything here is in points from its corner.
 $corner = 300, 60
-function Point($x, $y) { [void][Look.User]::SetCursorPos($corner[0] + $x, $corner[1] + $y); Start-Sleep -Milliseconds 16 }
+$density = 0.72
+function Point($x, $y) { [void][Look.User]::SetCursorPos([int]($corner[0] + $x*$density), [int]($corner[1] + $y*$density)); Start-Sleep -Milliseconds 16 }
 function Press { [Look.User]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
 function Release { [Look.User]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Drag($x1, $y1, $x2, $y2) { Point $x1 $y1; Press; 1..25 | ForEach-Object { Point ($x1 + ($x2 - $x1) * $_ / 25) ($y1 + ($y2 - $y1) * $_ / 25) } }
-Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true}'
+Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[300,60],"pinnedRight":false,"desktopSize":"compact","inFront":true,"opened":true,"showAll":true}'
 $p = Start-Process $Program -PassThru
 Start-Sleep 4; Point 10 100; Picture 'layout ring'
 Drag 290 92 40 92; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 10 100; Picture 'layout hero'; Memory $p 'after dragging'
@@ -96,10 +97,12 @@ Click 268 255; Expect 'back to the first dot' 'ring' $usual
 # The same in the panel from the tray, which has the keyboard: Escape first ends the drag, then closes the panel.
 Start-Process $Program; Start-Sleep 3; Windows 'panel opened' 3
 $corner = 432, 472
+$density = 1.0
 Drag 290 92 40 92; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
 Expect 'escape in the tray panel' 'ring' $usual; Windows 'after the first escape' 3
 Key 0x1B; Start-Sleep 1; Windows 'after the second escape' 2
 $corner = 300, 60
+$density = 0.72
 $p.Refresh(); $line = 'after dragging and opening: peak private {0:N1} MB, peak working set {1:N1} MB' -f ($p.PeakPagedMemorySize64 / 1MB), ($p.PeakWorkingSet64 / 1MB)
 $line; Add-Content (Join-Path $Out 'memory.txt') $line
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') | Tee-Object (Join-Path $Out 'settings.json')
@@ -109,6 +112,48 @@ Stop $p
 Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[420,40],"inFront":true,"opened":true}'
 $p = Start-Process $Program -PassThru
 Start-Sleep 5; Picture 'pinned'; Memory $p 'pinned'; Stop $p
+
+# Measure both sizes on a real Windows desktop and verify native dark menu keyboard.
+Add-Type -Namespace Look -Name Measure -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; } [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect); [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);'
+function Frame {
+    $hwnd = [Look.User]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, 'QuotaGlass', 'QuotaGlass')
+    if ($hwnd -eq [IntPtr]::Zero) { throw 'Pinned window missing' }
+    $r = New-Object Look.Measure+Rect
+    if (![Look.Measure]::GetWindowRect($hwnd,[ref]$r)) {throw 'Cannot measure widget'}
+    [PSCustomObject]@{ Left=$r.Left; Top=$r.Top; Right=$r.Right; Bottom=$r.Bottom; Width=($r.Right-$r.Left); Height=($r.Bottom-$r.Top); Dpi=([Look.Measure]::GetDpiForWindow($hwnd)/96.0) }
+}
+$work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$x = [int]($work.Right - 580 - 30)
+Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') ('{"pinned":['+$x+',45],"pinnedRight":true,"desktopSize":"standard","inFront":true,"opened":true,"showAll":true}')
+$p = Start-Process $Program -PassThru
+Start-Sleep 5
+$normal = Frame
+$corner = @([int]($normal.Left+16*$normal.Dpi), [int]($normal.Top+16*$normal.Dpi))
+$density = $normal.Dpi
+Point 30 25; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'dark menu standard'
+1..7 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 2
+$compact = Frame
+$settings = Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') -Raw | ConvertFrom-Json
+if ($settings.desktopSize -ne 'compact') { throw 'Keyboard could not select compact' }
+$ratio = $compact.Width / $normal.Width
+$rightDelta = [Math]::Abs(($normal.Right-16*$normal.Dpi)-($compact.Right-16*$compact.Dpi*0.72))
+"standard $($normal.Width)x$($normal.Height), compact $($compact.Width)x$($compact.Height), width ratio $ratio, right-edge delta $rightDelta, dpi $($compact.Dpi)" | Tee-Object (Join-Path $Out 'density.txt')
+if ($ratio -lt 0.70 -or $ratio -gt 0.74 -or $rightDelta -gt 3) { throw 'Compact ratio or right anchor regressed' }
+$corner = @([int]($compact.Left+16*$compact.Dpi*0.72), [int]($compact.Top+16*$compact.Dpi*0.72))
+$density = $compact.Dpi*0.72
+Point 30 25; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'dark menu compact'
+Key 0x1B; Start-Sleep 1
+# White and dark backdrop windows are behind the topmost widget. Screenshots
+# are actual composited Windows desktop, not mocked glass colors.
+$form = New-Object System.Windows.Forms.Form
+$form.FormBorderStyle = 'None'; $form.Bounds = $work; $form.ShowInTaskbar = $false
+$form.BackColor = [System.Drawing.Color]::White
+$form.Show(); [System.Windows.Forms.Application]::DoEvents()
+Start-Sleep 2; Stop $p
+$p = Start-Process $Program -PassThru; Start-Sleep 4; Picture 'compact white backdrop'
+$form.BackColor = [System.Drawing.Color]::FromArgb(15,20,32); $form.Refresh(); [System.Windows.Forms.Application]::DoEvents()
+Stop $p; $p = Start-Process $Program -PassThru; Start-Sleep 4; Picture 'compact dark backdrop'
+Stop $p; $form.Close()
 
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
 foreach ($name in '展开明细', '快用完了') {
