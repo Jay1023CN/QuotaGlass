@@ -2,7 +2,7 @@
 
 use crate::festival::{self, Festival};
 use crate::capsule::{About, Capsule};
-use crate::layout::{Arrangement, Layout, LAYOUTS, WIDTH};
+use crate::layout::{Arrangement, Layout, LAYOUTS};
 use crate::letter::{Choice, LetterWindow};
 use crate::paint::{tray, Hit, CAPSULE, TINTS};
 use crate::panel::{Anchor, Content, Panel, GAP, MINUTES};
@@ -58,7 +58,7 @@ const CAPSULE_TIME: u32 = 6_500;
 const HALF_A_DAY: u32 = 12 * 60 * 60_000;
 
 /// How large the card can be chosen to be.
-const SIZES: [(f64, &str); 3] = [(1.0, "标准"), (1.25, "大一点"), (1.5, "更大")];
+const SIZES: [(f64, &str); 4] = [(0.8, "小"), (1.0, "标准"), (1.25, "大"), (1.5, "特大")];
 const GLASS: [&str; 3] = ["透一点", "适中", "实一点"];
 
 static MAIN: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
@@ -95,7 +95,12 @@ struct Settings {
 
 impl Settings {
     fn zoom(&self) -> f64 {
-        self.zoom.unwrap_or(SIZES[1].0)
+        self.zoom.unwrap_or(1.0)
+    }
+
+    /// For the capsule and the sheet, whose words are no larger than they need to be.
+    fn letter_zoom(&self) -> f64 {
+        1.1 * self.zoom().clamp(1.0, 1.25)
     }
 
     fn glass(&self) -> usize {
@@ -413,7 +418,7 @@ impl App {
         self.readings = current_readings(self.state.as_ref(), self.settings.show_all);
 
         let zoom = self.settings.zoom();
-        let points = if self.readings.len() > 1 || provider.is_some() { WIDTH } else { Layout::Ring.width(1) };
+        let points = if provider.is_some() { content!(self).open_width() } else { content!(self).width() };
         let (left, y, grows_up, screen) = self.place(|screen| points * content!(self).zoom_on(screen, zoom));
         let width = (points * screen.scale * content!(self).zoom_on(&screen, zoom)).round() as i32;
         let from_right = 2 * left + width > screen.work.left + screen.work.right;
@@ -577,7 +582,7 @@ impl App {
             return;
         }
         let note = self.waiting.remove(0);
-        let zoom = self.settings.zoom().min(SIZES[1].0);
+        let zoom = self.settings.letter_zoom();
         let (left, mut edge, up, screen) = self.place(|_| CAPSULE * zoom);
         let screen = Screen { scale: screen.scale * zoom, ..screen };
         let pixels = |points: f64| (points * screen.scale).round() as i32;
@@ -662,7 +667,7 @@ impl App {
         let mut pointer = POINT::default();
         unsafe { GetCursorPos(&mut pointer) };
         let screen = system::screen_at(pointer);
-        let screen = Screen { scale: screen.scale * self.settings.zoom().min(SIZES[1].0), ..screen };
+        let screen = Screen { scale: screen.scale * self.settings.letter_zoom(), ..screen };
         let installed = updates::installed();
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("QuotaGlass"));
         let letter = match self.found.as_ref().filter(|_| about == About::Update) {
@@ -1041,13 +1046,13 @@ impl App {
             }
             17 => self.open_letter(About::Update),
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
-            20..=22 => {
+            20..=23 => {
                 self.settings.zoom = Some(SIZES[command as usize - 20].0);
                 self.settle_pinned();
                 self.save();
             }
-            23..=25 => {
-                self.settings.glass = Some(command as usize - 23);
+            30..=32 => {
+                self.settings.glass = Some(command as usize - 30);
                 self.save();
                 self.redraw();
             }
@@ -1119,7 +1124,7 @@ fn show_menu(owner: HWND) {
             AppendMenuW(menu, MF_POPUP, part as usize, wide(name).as_ptr());
         };
         choices("大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
-        choices("玻璃", 23, &GLASS, Some(glass));
+        choices("玻璃", 30, &GLASS, Some(glass));
         add(26, "隐藏时钟", false, true);
         line();
         add(2, "放在桌面上", pinned, !still);

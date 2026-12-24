@@ -135,9 +135,9 @@ pub fn roughly(ms: f64, now: f64) -> String {
     let minutes = ((ms - now) / MINUTE).ceil().max(1.0);
     let hours = (minutes / 60.0).round();
     match minutes {
-        ..60.0 => format!("{minutes}分后"),
-        _ if hours < 24.0 => format!("{hours}小时后"),
-        _ => format!("{}天后", (minutes / 1440.0).round()),
+        ..60.0 => format!("{minutes} 分钟后"),
+        _ if hours < 24.0 => format!("{hours} 小时后"),
+        _ => format!("{} 天后", (minutes / 1440.0).round()),
     }
 }
 
@@ -167,15 +167,6 @@ pub fn duration_name(minutes: i64) -> String {
         m if m % 1440 == 0 => format!("{} 天", m / 1440),
         m if m % 60 == 0 => format!("{} 小时", m / 60),
         m => format!("{m} 分钟"),
-    }
-}
-
-/// As short as it gets, the way the services write it themselves.
-pub fn duration_mark(minutes: i64) -> String {
-    match minutes {
-        m if m % 1440 == 0 => format!("{}d", m / 1440),
-        m if m % 60 == 0 => format!("{}h", m / 60),
-        m => format!("{m}m"),
     }
 }
 

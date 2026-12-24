@@ -118,7 +118,7 @@ pub fn on(now: Local, all_full: bool) -> Option<Festival> {
         1024 => dress("10 月 24 日", &[0x3BE37E], 1, Digits(BITS), Chase),
         1031 => dress("万圣节", &[0xFF8A1F, 0xA45BFF], 6, Ring, Twinkle),
         1224 | 1225 => Some(Festival {
-            name: "圣诞", palette: &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], run: 1, every: 6, motion: Twinkle, ..Default::default()
+            name: "圣诞", palette: &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], run: 1, every: 6, motion: Breathe, ..Default::default()
         }),
         1231 => dress("12 月 31 日", &[0xFFE3A0], 1, Ring, Chase),
         _ if all_full => {
@@ -159,7 +159,7 @@ impl Festival {
     /// Which of the marks that dress up this one is.
     fn bulb(&self, i: usize) -> Option<usize> {
         let every = self.every.max(1);
-        (i % every == 0).then_some(i / every)
+        (i % every == every / 2).then_some(i / every)
     }
 
     pub fn color(&self, i: usize) -> Option<[f64; 3]> {
@@ -176,8 +176,8 @@ impl Festival {
         strength
             * match self.motion {
                 Motion::Still => 0.0,
-                Motion::Twinkle => 0.7 * (phase * 5.0 + (group % 4) as f64 * 1.9 + group as f64 * 0.7).sin(),
-                Motion::Breathe => 0.55 * (phase * 2.6).sin(),
+                Motion::Twinkle => 0.4 * (phase * 2.4 + (group % 4) as f64 * 1.9 + group as f64 * 0.7).sin(),
+                Motion::Breathe => 0.4 * (phase * 2.0).sin(),
                 Motion::Chase => (1.0 - (phase * 40.0 - i as f64).rem_euclid(MARKS as f64) / 16.0).max(0.0),
             }
     }

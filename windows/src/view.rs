@@ -4,7 +4,7 @@ use crate::plan::Quota;
 use crate::refresh::State;
 use crate::resets::{Event, Provider};
 use crate::sources::provider;
-use crate::when::{ago, countdown, duration_mark, duration_name, roughly, Local, MINUTE};
+use crate::when::{ago, countdown, duration_name, roughly, Local, MINUTE};
 
 pub fn percent(value: f64) -> String {
     format!("{}%", value.round())
@@ -30,9 +30,6 @@ pub struct Hand {
     pub value: String,
     pub title: String,
     pub caption: String,
-    /// Both as short as they get, for dials side by side.
-    pub short_title: String,
-    pub short_caption: String,
 }
 
 /// One provider's dial. The last hand is the outer ring; a shorter window goes inside it.
@@ -63,8 +60,6 @@ pub fn clock_dials(now: Local, providers: &[String]) -> Vec<Dial> {
             value: format!("{digits:02}"),
             title: title.into(),
             caption: String::new(),
-            short_title: title.into(),
-            short_caption: String::new(),
         }],
         is_stale: false,
     };
@@ -194,9 +189,7 @@ impl Reading {
                 remaining: Some(w.remaining),
                 value: percent(w.remaining),
                 title,
-                caption: countdown(w.reset_at, now),
-                short_title: w.duration_minutes.map_or_else(|| w.label.clone(), duration_mark),
-                short_caption: roughly(w.reset_at, now),
+                caption: roughly(w.reset_at, now),
             };
             // Separate pools of the same length share a ring, which follows the tighter one.
             match hands.iter_mut().find(|h| h.id == hand.id) {
@@ -217,8 +210,6 @@ impl Reading {
                 value: "—".into(),
                 title: nickname(&p.id).into(),
                 caption: waiting.into(),
-                short_title: nickname(&p.id).into(),
-                short_caption: waiting.into(),
             });
         }
         let dial = Dial { provider: p.id.clone(), hands, is_stale };

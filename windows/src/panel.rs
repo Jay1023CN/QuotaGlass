@@ -94,7 +94,7 @@ pub struct Anchor {
 pub const GAP: f64 = 16.0;
 /// This close to where it would line up, a card in the hand is caught.
 const CATCH: f64 = 10.0;
-pub const ZOOMS: (f64, f64) = (1.0, 1.8);
+pub const ZOOMS: (f64, f64) = (0.75, 1.8);
 
 /// Where the pointer has been lately, in screen pixels.
 struct Trail(VecDeque<(Instant, POINT)>);
@@ -143,6 +143,8 @@ pub struct Panel {
     stage: Spring,
     extra: Spring,
     width: Spring,
+    /// How wide the dials' part is, which can be less.
+    across: Spring,
     movers: HashMap<String, Mover>,
     grab: Option<Grab>,
     pull: Option<Pull>,
@@ -223,8 +225,12 @@ impl Content<'_> {
         self.look.borrow().layout(self.readings.len())
     }
 
-    fn width(&self) -> f64 {
+    pub fn width(&self) -> f64 {
         self.layout().width(self.readings.len())
+    }
+
+    pub fn open_width(&self) -> f64 {
+        self.layout().open_width(self.readings.len())
     }
 
     /// The providers shown, in the order they are laid out.
@@ -235,13 +241,13 @@ impl Content<'_> {
     }
 
     /// How high the glass gets with the longest detail open.
-    fn deepest(&self, dials: f64) -> f64 {
-        dials + FAILURE + self.readings.iter().map(detail_height).fold(0.0, f64::max)
+    fn deepest(&self, dials: f64, width: f64) -> f64 {
+        dials + FAILURE + self.readings.iter().map(|r| detail_height(r, width)).fold(0.0, f64::max)
     }
 
     /// The most room any layout may take.
     fn largest(&self) -> (f64, f64) {
-        (WIDTH, self.deepest(Layout::Hero.height()))
+        (WIDTH, self.deepest(Layout::Hero.height(), 0.0))
     }
 
     /// No card gets too large for its screen.
@@ -269,7 +275,7 @@ impl Panel {
         let mut panel = Self {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
             stage: Spring::new(content.layout().height(), SPEED), extra: Spring::new(content.failure_height(), 16.0),
-            width: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, stretch: None,
+            width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
             clock_until: None, festival: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
@@ -324,19 +330,20 @@ impl Panel {
         if at_once {
             self.extra = Spring::new(self.reach(content), 16.0);
             self.width = Spring::new(self.breadth(content), SPEED);
+            self.across = Spring::new(content.width(), SPEED);
         }
         self.move_on();
     }
 
     /// How far below the dials the glass should go.
     fn reach(&self, content: &Content) -> f64 {
-        let detail = self.detail.filter(|_| self.is_open).map_or(0.0, |i| detail_height(&content.readings[i]));
+        let detail = self.detail.filter(|_| self.is_open).map_or(0.0, |i| detail_height(&content.readings[i], content.open_width()));
         detail + content.failure_height()
     }
 
     /// How wide the glass should be. A small card opens to the full width.
     fn breadth(&self, content: &Content) -> f64 {
-        if self.is_open || content.failure.is_some() { WIDTH } else { content.width() }
+        if self.is_open || content.failure.is_some() { content.open_width() } else { content.width() }
     }
 
     /// The dials from left to right.
@@ -376,7 +383,7 @@ impl Panel {
     pub fn grab(&mut self, i: usize, at: POINT, content: &Content) {
         let Some(dial) = self.dials(content).into_iter().nth(i).filter(|_| self.clock_until.is_none()) else { return };
         let Some(place) = self.movers.get(&dial.provider).map(Mover::place) else { return };
-        let (x, y) = self.on_glass(at, content);
+        let (x, y) = self.on_glass(at);
         self.grab = Some(Grab {
             provider: dial.provider,
             start: at,
@@ -453,7 +460,7 @@ impl Panel {
             let across = (at.x - s.start.x) as f64 / self.dpi * if self.anchor.from_right { -1.0 } else { 1.0 };
             let zoom = (s.width * s.zoom + across) / s.width;
             // It holds on to the usual size for a moment.
-            self.resize(content.zoom_on(screen, if zoom < 1.05 { 1.0 } else { zoom }));
+            self.resize(content.zoom_on(screen, if (zoom - 1.0).abs() < 0.04 { 1.0 } else { zoom }));
         }
         self.move_on();
     }
@@ -512,14 +519,14 @@ impl Panel {
     }
 
     /// A point on the screen, in points from the upper left corner of the dials' part.
-    fn on_glass(&self, at: POINT, content: &Content) -> (f64, f64) {
+    fn on_glass(&self, at: POINT) -> (f64, f64) {
         let (left, top) = self.corner();
-        ((at.x - left) as f64 / self.scale - self.dials_left(content), (at.y - top) as f64 / self.scale)
+        ((at.x - left) as f64 / self.scale - self.dials_left(), (at.y - top) as f64 / self.scale)
     }
 
-    /// Where the dials' part starts. A single dial stays where it is when its card widens to the left.
-    fn dials_left(&self, content: &Content) -> f64 {
-        if self.anchor.from_right && content.readings.len() == 1 { self.size().0 - content.width() } else { 0.0 }
+    /// Where the dials' part starts. The dials stay where they are when their card widens to the left.
+    fn dials_left(&self) -> f64 {
+        if self.anchor.from_right { (self.width.value - self.across.value).max(0.0) } else { 0.0 }
     }
 
     fn pixels(&self, points: f64) -> i32 {
@@ -562,7 +569,7 @@ impl Panel {
         let count = dials.len();
         let held = self.grab.as_ref().filter(|g| g.is_drag).map(|g| (g.provider.clone(), g.trail.last(), g.offset));
         if let Some((provider, at, offset)) = &held {
-            let (x, y) = self.on_glass(*at, content);
+            let (x, y) = self.on_glass(*at);
             let shown = content.shown();
             content.look.borrow_mut().drag(provider, (x + offset.0, y + offset.1), &shown);
         }
@@ -571,15 +578,18 @@ impl Panel {
         let (low, high) = (Layout::Gauge.height(), Layout::Ring.height());
         self.stage.target = pull.map_or(layout.height(), |t| low + (high - low) * t);
         self.width.target = self.breadth(content);
+        self.across.target = content.width();
         if still || pull.is_some() {
             self.stage.settle();
         }
         if still {
             self.width.settle();
+            self.across.settle();
         }
-        let mut moving = !self.stage.is_resting() || !self.width.is_resting();
+        let mut moving = !self.stage.is_resting() || !self.width.is_resting() || !self.across.is_resting();
         self.stage.step(seconds);
         self.width.step(seconds);
+        self.across.step(seconds);
 
         let in_heart = self.clock_until.is_none() && self.festival.is_some_and(|f| f.shape == Shape::Heart);
         let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
@@ -602,7 +612,7 @@ impl Panel {
         }
         self.ink = Some(ink);
         if let Some((provider, at, offset)) = held {
-            let (x, y) = self.on_glass(at, content);
+            let (x, y) = self.on_glass(at);
             let (width, height) = (content.width(), self.stage.value);
             if let Some(mover) = self.movers.get_mut(&provider) {
                 let reach = 52.0 * mover.place().scale + 9.0;
@@ -611,7 +621,7 @@ impl Panel {
             }
             moving = true;
         }
-        self.left_of_dials = self.dials_left(content);
+        self.left_of_dials = self.dials_left();
         self.is_loose = moving || pull.is_some();
         self.is_loose
     }
@@ -879,7 +889,7 @@ impl Panel {
     /// Hand `use_scene` everything on the panel right now.
     fn scene<T>(&self, content: &Content, use_scene: impl FnOnce(Scene) -> T) -> T {
         let dials = self.dials(content);
-        let left = self.dials_left(content);
+        let left = self.dials_left();
         let placed = |mut place: layout::Place| {
             place.x += left;
             place
@@ -902,6 +912,8 @@ impl Panel {
             stage: self.stage.value,
             layout: content.layout(),
             left,
+            across: self.across.value,
+            open_width: content.open_width(),
             is_loose: self.is_loose,
             held: held.and_then(|g| dials.iter().position(|d| d.provider == g.provider)),
             handle: self.value("handle", "").unwrap_or(0.0).max(0.0),
@@ -965,7 +977,7 @@ impl Panel {
     pub fn lean(&mut self, screen: &Screen, content: &Content) {
         let glass = self.frame();
         let from_right = glass.left + glass.right > screen.work.left + screen.work.right;
-        let grows_up = glass.top + self.pixels(content.deepest(content.layout().height())) > screen.work.bottom;
+        let grows_up = glass.top + self.pixels(content.deepest(content.layout().height(), content.open_width())) > screen.work.bottom;
         self.anchor = Anchor {
             x: if from_right { glass.right } else { glass.left },
             y: if grows_up { glass.bottom } else { glass.top },
