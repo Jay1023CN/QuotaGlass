@@ -86,6 +86,17 @@ function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
 function Settings($json) { Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') $json }
 function Saved { Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') -Raw | ConvertFrom-Json }
 
+# How much one processor core works while something moves, and once it has come to rest.
+function Work($process, $name, $seconds) {
+    $process.Refresh(); $before = $process.TotalProcessorTime; $clock = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Milliseconds ($seconds * 1000)
+    $process.Refresh()
+    $line = '{0}: {1:N1} % of one core, {2:N1} MB private' -f $name,
+        (100 * ($process.TotalProcessorTime - $before).TotalSeconds / $clock.Elapsed.TotalSeconds), ($process.PrivateMemorySize64 / 1MB)
+    Write-Output $line
+    Add-Content (Join-Path $Out 'memory.txt') $line
+}
+
 # Wallpapers that show glass at its best and text at its worst.
 $bright = Join-Path $env:TEMP 'colors.bmp'; $white = Join-Path $env:TEMP 'white.bmp'; $dark = Join-Path $env:TEMP 'dark.bmp'; $grey = Join-Path $env:TEMP 'grey.bmp'
 foreach ($paper in $bright, $white, $dark, $grey) {
@@ -115,7 +126,10 @@ Click 262 82; Picture 'desktop colors, detail'
 $d = Card; Same 'the dials stay where they are' "$($d.Left) $($d.Top)" "$($c.Left) $($c.Top)"
 Memory $p 'card with detail'
 Click 262 82
-foreach ($paper in $white, $dark, $grey) { Wallpaper $paper; Start-Sleep 1; Picture ('desktop ' + [IO.Path]::GetFileNameWithoutExtension($paper)) }
+foreach ($paper in $white, $dark, $grey) {
+    $name = 'desktop ' + [IO.Path]::GetFileNameWithoutExtension($paper)
+    Wallpaper $paper; Start-Sleep 1; Picture $name; Click 262 82; Picture "$name, detail"; Click 262 82
+}
 Wallpaper $bright
 $other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'; Stop $other
 Stop $p
@@ -167,6 +181,14 @@ $corner = $d.Left, $d.Top; Click 262 82
 $c = Card; $corner = $c.Left, $c.Top; Drag 177 20 (300 - $c.Left + 177) (60 - $c.Top + 20); Release; Start-Sleep 1
 $corner = 300, 60
 
+# Shaken from side to side, the card is a snow globe for five seconds. Carried slowly, it is not.
+function Globe { @(Frames | Where-Object Title -eq 'QuotaGlass confetti').Count }
+Point 177 20; Press; foreach ($x in 200, 230, 200, 177, 150, 177) { Point $x 20; Start-Sleep -Milliseconds 700 }; Same 'carried slowly' (Globe) 0
+foreach ($i in 1..4) { foreach ($x in 200, 235, 270, 235, 200, 165) { Point $x 20 } }
+Point 177 20; Same 'shaken' (Globe) 1; Start-Sleep -Milliseconds 700; Picture 'shaken'; Release; Start-Sleep 1; Work $p 'shaken' 2; Picture 'shaken, settling'
+Start-Sleep 4; Same 'settled' (Globe) 0; Work $p 'after the shake' 3
+$c = Card; Same 'the card is back' "$($c.Left) $($c.Top)" '300 60'
+
 # The same in the panel from the tray, which has the keyboard: Escape first ends the drag, then closes the panel.
 Start-Process $Program; Start-Sleep 3; Windows 'panel opened' 3
 $f = Frames | Where-Object { $_.Title -like 'QuotaGlass *%*' }; $corner = ($f.Left + 28), ($f.Top + 28)
@@ -178,6 +200,80 @@ $line; Add-Content (Join-Path $Out 'memory.txt') $line
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') | Tee-Object (Join-Path $Out 'settings.json')
 Memory $p 'card alone'; Start-Sleep 5; Stop $p
 
+# ---- Other resolutions and scales ----
+
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Display {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; public short Spec, Driver, Size, Extra; public int Fields, X, Y, Orientation, Fixed;
+        public short Color, Duplex, YRes, TT, Collate; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form; public short LogPixels;
+        public int Bits, Width, Height, Flags, Hertz, A, B, C, D, E, F, G, H; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, ref Mode m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode m, int f);
+    public static string Modes() { var m = new Mode(); m.Size = (short)Marshal.SizeOf(m); var all = new System.Collections.Generic.SortedSet<string>(); for (int i = 0; EnumDisplaySettingsW(null, i, ref m); i++) all.Add(m.Width + "x" + m.Height); return string.Join(" ", all); }
+    public static int Set(int w, int h) { var m = new Mode(); m.Size = (short)Marshal.SizeOf(m); EnumDisplaySettingsW(null, -1, ref m); m.Width = w; m.Height = h; m.Fields = 0x180000; return ChangeDisplaySettingsW(ref m, 0); }
+    [StructLayout(LayoutKind.Sequential)] struct Head { public int Type, Size; public uint Low; public int High; public uint Id; }
+    [StructLayout(LayoutKind.Sequential)] struct Get { public Head H; public int Min, Current, Max; }
+    [StructLayout(LayoutKind.Sequential)] struct Put { public Head H; public int Step; }
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f, out uint p, out uint m);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f, ref uint p, byte[] path, ref uint m, byte[] mode, IntPtr t);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref Get g);
+    [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(ref Put p);
+    // The call the Settings app uses. Steps are counted from the recommended scale.
+    public static string Scale(int step) {
+        uint p, m; GetDisplayConfigBufferSizes(2, out p, out m); var path = new byte[p * 72]; var mode = new byte[m * 64];
+        int r = QueryDisplayConfig(2, ref p, path, ref m, mode, IntPtr.Zero); if (r != 0) return "no displays: " + r;
+        var h = new Head { Low = BitConverter.ToUInt32(path, 0), High = BitConverter.ToInt32(path, 4), Id = BitConverter.ToUInt32(path, 8) };
+        var g = new Get { H = h }; g.H.Type = -3; g.H.Size = Marshal.SizeOf(g); r = DisplayConfigGetDeviceInfo(ref g); if (r != 0) return "no scales: " + r;
+        if (step > g.Max) return "only up to step " + g.Max;
+        var s = new Put { H = h, Step = step }; s.H.Type = -4; s.H.Size = Marshal.SizeOf(s); r = DisplayConfigSetDeviceInfo(ref s); return r == 0 ? "set" : "refused: " + r; }
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int kind, out int x, out int y);
+    public static int Dpi(IntPtr w) { int x, y; GetDpiForMonitor(MonitorFromWindow(w, 2), 0, out x, out y); return x; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, int f);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m, int[] i);
+    /// Work area of the window's screen, in real pixels.
+    public static int[] Work(IntPtr w) { var i = new int[10]; i[0] = 40; GetMonitorInfoW(MonitorFromWindow(w, 2), i); return new[] { i[5], i[6], i[7], i[8] }; }
+}
+'@
+# The distance from the chosen side and edge, in points.
+function Away($right, $bottom) {
+    $old = [Display]::SetThreadDpiAwarenessContext([IntPtr]-4)
+    $f = Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1
+    $dpi = [Display]::Dpi($f.Window) / 96; $w = [Display]::Work($f.Window); $m = 28 * $dpi
+    [void][Display]::SetThreadDpiAwarenessContext($old)
+    $x = if ($right) { $w[2] - $f.Right + $m } else { $f.Left + $m - $w[0] }
+    $y = if ($bottom) { $w[3] - $f.Bottom + $m } else { $f.Top + $m - $w[1] }
+    '{0:N0} {1:N0}' -f ($x / $dpi), ($y / $dpi)
+}
+$start = [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize
+Note "display modes: $([Display]::Modes())"
+foreach ($spot in @{ name = 'upper right'; fromRight = $true; growsUp = $false }, @{ name = 'lower right'; fromRight = $true; growsUp = $true }, @{ name = 'lower left'; fromRight = $false; growsUp = $true }) {
+    # A screen that is not there, as after unplugging it: the card comes to the main one.
+    Settings (@{ opened = $true; showAll = $true; inFront = $true; place = @{ screen = '\\.\DISPLAY99'; x = 40; y = 24; fromRight = $spot.fromRight; growsUp = $spot.growsUp } } | ConvertTo-Json)
+    $p = Start-Process $Program -PassThru; Start-Sleep 4
+    Same "$($spot.name), its screen unplugged" (Away $spot.fromRight $spot.growsUp) '40 24'
+    foreach ($size in (1920, 1080), (1280, 720), (800, 600), ($start.Width, $start.Height)) {
+        $done = [Display]::Set($size[0], $size[1])
+        if ($done -ne 0) { Note "$($size -join 'x') is not possible here: $done"; continue }
+        Start-Sleep 4; Same "$($spot.name) at $($size -join 'x')" (Away $spot.fromRight $spot.growsUp) '40 24'
+        Picture "$($spot.name) at $($size -join 'x')"
+    }
+    if ([Display]::Set(1920, 1080) -eq 0) {
+        Start-Sleep 3
+        foreach ($step in 1, 2, 0) {
+            $done = [Display]::Scale($step); Start-Sleep 4
+            $old = [Display]::SetThreadDpiAwarenessContext([IntPtr]-4); $dpi = [Display]::Dpi((Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1).Window); [void][Display]::SetThreadDpiAwarenessContext($old)
+            Same "$($spot.name) at 1920x1080, scale step $step ($done, $dpi dpi)" (Away $spot.fromRight $spot.growsUp) '40 24'
+            if ($step) { Picture "$($spot.name), scale step $step" }
+        }
+        [void][Display]::Set($start.Width, $start.Height); Start-Sleep 3
+    }
+    Same "$($spot.name), all as before" (Away $spot.fromRight $spot.growsUp) '40 24'
+    Stop $p
+}
+
 # ---- Updates ----
 
 $home2 = Join-Path $env:TEMP ('installed-' + [guid]::NewGuid()); New-Item -ItemType Directory $home2 | Out-Null
@@ -188,27 +284,39 @@ $staged = Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\QuotaGlass.exe'; New-Item 
 
 # The new program takes the place of an old one. A byte at the end tells them apart.
 Copy-Item $Program $installed; Add-Content $installed 'x' -NoNewline; Copy-Item $Program $staged
-$old = Start-Process $installed -PassThru; Start-Sleep 2
+Settings (@{ opened = $true; showAll = $true; inFront = $true; look = @{ layout = 'gauge'; order = 'claude', 'codex', 'antigravity' }; place = @{ screen = '\\.\DISPLAY99'; x = 70; y = 90; fromRight = $true; growsUp = $false } } | ConvertTo-Json)
+$old = Start-Process $installed -PassThru; Start-Sleep 4; $before = "$(Away $true $false), $((Saved).look.layout), $((Saved).look.order -join ' ')"
 $swap = Start-Process $staged -ArgumentList '--apply-update', $old.Id, ('"' + $installed + '"') -PassThru; Start-Sleep 1; Stop $old
 $swap.WaitForExit(30000) | Out-Null
 Same 'the new version is in place' (Hash $installed) (Hash $Program); Same 'nothing is left over' @(Get-ChildItem $home2).Count 1
+Same 'the card is where it was' "$(Away $true $false), $((Saved).look.layout), $((Saved).look.order -join ' ')" $before
 Start-Sleep 1; Picture 'updated'; $new = Running $installed; Same 'the new version runs' @($new).Count 1
 
 # It does not start, here because another one is running: the old program comes back.
 $second = Join-Path $home2 'Second.exe'; Copy-Item $Program $second; Add-Content $second 'y' -NoNewline; $before = Hash $second
 $swap = Start-Process $staged -ArgumentList '--apply-update', 999999, ('"' + $second + '"') -PassThru; Start-Sleep 5; Picture 'not updated'
+$windows = @(Get-Process | Where-Object { $_.MainWindowTitle -eq 'QuotaGlass' -and $_.MainWindowHandle -ne 0 -and $_.ProcessName -eq 'QuotaGlass' -and $_.Path -eq $staged })
+Same 'no box to click away' $windows.Count 0
 Same 'the old version is back' (Hash $second) $before; Same 'nothing is left over' @(Get-ChildItem $home2).Count 2
-Stop $swap; Stop $new
+if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Stop $new
 
 # A real one from GitHub, as if this were 0.4.0. Runners share an address, and GitHub may have had enough of it.
 $reached = try { (Invoke-WebRequest 'https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=1').StatusCode -eq 200 } catch { $false }
 if ($reached) {
-    $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"offDesktop":true}'; Copy-Item $Program $installed -Force
+    # Switched to manual: one line, and what is new after a click on it.
+    $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"offDesktop":true,"manualUpdates":true}'; Copy-Item $Program $installed -Force
     $old = Start-Process $installed -PassThru; Start-Sleep 25
     $f = Frames | Where-Object Title -like '*可以更新了*' | Select-Object -First 1; if (!$f) { Picture 'failed'; throw 'No word of the new version' }
     Picture 'update found'; $corner = $f.Left, $f.Top; Click (($f.Right - $f.Left) / 2) (($f.Bottom - $f.Top) / 2); Picture 'what is new'
-    Key 0x0D; Start-Sleep 2; Picture 'downloading'
-    if (!$old.WaitForExit(60000)) { Picture 'failed'; throw 'The update did not start' }
+    Stop $old
+    # As it comes: not a word, not while the pointer is on the card, and then by itself.
+    Settings '{"opened":true,"zoom":1}'
+    $old = Start-Process $installed -PassThru; Start-Sleep 4; $c = Card; $corner = $c.Left, $c.Top; Point 177 20
+    Start-Sleep 110; Same 'waits while the pointer is on the card' $old.HasExited $false
+    Same 'downloaded and quiet' "$(Test-Path $staged) $(@(Frames).Count) windows" 'True 2 windows'; Picture 'downloaded'
+    Point 177 400; $clock = [Diagnostics.Stopwatch]::StartNew()
+    if (!$old.WaitForExit(120000)) { Picture 'failed'; throw 'The update did not start' }
+    Note ('installed {0:N0} s after the pointer left' -f $clock.Elapsed.TotalSeconds)
     Start-Sleep 12; Picture 'updated from GitHub'
     $env:QUOTAGLASS_VERSION = $null
     $answer = Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\answer.json') -Raw | ConvertFrom-Json
@@ -222,16 +330,6 @@ foreach ($name in '展开明细', '快用完了') {
     Start-Sleep 3; Picture $name; Memory $p $name; Stop $p
 }
 
-# How much one processor core works while something moves, and once it has come to rest.
-function Work($process, $name, $seconds) {
-    $process.Refresh(); $before = $process.TotalProcessorTime; $clock = [Diagnostics.Stopwatch]::StartNew()
-    Start-Sleep -Milliseconds ($seconds * 1000)
-    $process.Refresh()
-    $line = '{0}: {1:N1} % of one core, {2:N1} MB private' -f $name,
-        (100 * ($process.TotalProcessorTime - $before).TotalSeconds / $clock.Elapsed.TotalSeconds), ($process.PrivateMemorySize64 / 1MB)
-    Write-Output $line
-    Add-Content (Join-Path $Out 'memory.txt') $line
-}
 foreach ($layout in 'gauge', 'hero') {
     $p = Start-Process $Program -ArgumentList '--demo', '--zoom', '1.5', '--layout', $layout, '--date', '2027-06-23' -PassThru
     Start-Sleep 3; Picture "popup $layout"; Stop $p
@@ -239,6 +337,34 @@ foreach ($layout in 'gauge', 'hero') {
 $p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
 Start-Sleep 2; Work $p 'festival, moving' 3; Picture 'festival'; Start-Sleep 5; Work $p 'festival, at rest' 5; Stop $p
 
+foreach ($day in '2027-02-06', '2027-09-15', '2027-10-31', '2027-06-01') {
+    $p = Start-Process $Program -ArgumentList '--demo', '--zoom', '1.25', '--date', $day -PassThru
+    Start-Sleep 4; Picture "festival $day"; Stop $p
+}
+
 # The rings fill up in about a second, then the marks fly.
 $p = Start-Process $Program -ArgumentList '--state', (Scenario '每周到点重置') -PassThru
 Start-Sleep -Milliseconds 1200; Work $p 'confetti' 0.8; Picture 'confetti'; Start-Sleep 1; Picture 'capsule'; Start-Sleep 9; Picture 'after confetti'; Stop $p
+
+# ---- The pictures in the README: an ordinary day, three providers with made-up readings ----
+
+$env:QUOTAGLASS_DATA_DIR = Join-Path $env:TEMP ('quotaglass-' + [guid]::NewGuid())
+New-Item -ItemType Directory $env:QUOTAGLASS_DATA_DIR | Out-Null
+$agy = Join-Path $env:TEMP 'agy.cmd'; $env:QUOTAGLASS_AGY = $agy
+$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+Set-Content $agy ('@echo {"groups":[{"name":"Gemini","buckets":[{"window":"5h","remainingFraction":0.82,"resetTime":' + ($now + 15900) + '},{"window":"weekly","remainingFraction":0.91,"resetTime":' + ($now + 500000) + '}]}]}')
+[void]($reply | & $Program --claude-status)
+[void][Display]::Set(1920, 1080); Start-Sleep 3
+Settings '{"opened":true,"zoom":1.5,"place":{"screen":"","x":567,"y":200,"fromRight":false,"growsUp":false}}'
+$p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
+Start-Sleep 12
+function Portrait($name) {
+    [void][Look.User]::SetCursorPos(100, 900); Start-Sleep 2
+    $c = Card 1.5; [int]$w = $c.Right - $c.Left + 160; [int]$h = $c.Bottom - $c.Top + 160
+    $image = New-Object System.Drawing.Bitmap $w, $h
+    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen([int]$c.Left - 80, [int]$c.Top - 80, 0, 0, $image.Size)
+    $image.Save((Join-Path $Out "readme $name.png"))
+}
+Portrait 'card'
+$c = Card 1.5; $corner = $c.Left, $c.Top; Click 393 123; Portrait 'detail'
+Stop $p; [void][Display]::Set($start.Width, $start.Height)

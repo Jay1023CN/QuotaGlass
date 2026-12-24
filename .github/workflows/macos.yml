@@ -27,9 +27,16 @@ jobs:
           name: QuotaGlass-macOS
           path: QuotaGlass-macOS-arm64.zip
           retention-days: 14
+  update:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./macos/build.sh
+      - run: ./macos/tests/update.sh
   look:
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:

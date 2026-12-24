@@ -142,6 +142,75 @@ impl Confetti {
     }
 }
 
+/// One thing in a card that was shaken: whirled up, then sinking like snow in a globe. In shares of the card.
+pub struct Flake {
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
+    pub turn: f64,
+    pub alpha: f64,
+    pub color: usize,
+}
+
+impl Flake {
+    pub const COUNT: usize = 90;
+    /// Seconds until the last one is gone.
+    pub const TIME: f64 = 5.0;
+
+    pub fn new(i: usize, time: f64) -> Self {
+        let chance = |salt: f64| ((i as f64 * 91.7 + salt * 269.5).sin() * 43758.5453).rem_euclid(1.0);
+        let whirl = (-1.5 * time).exp();
+        let sway = 0.035 * (time * (1.0 + chance(2.0)) + chance(3.0) * 6.3).sin() + 0.16 * (chance(4.0) - 0.5) * (time * 7.0).sin() * whirl;
+        // It leaves the bottom at once and comes back down slowly.
+        let height = 0.9 * chance(1.0) * (1.0 - (-6.0 * time).exp()) + 0.1;
+        let sunk = (0.13 + 0.16 * chance(6.0)) * (time - 0.35).max(0.0);
+        Self {
+            // Evenly spread, where chance would leave gaps.
+            x: (i as f64 * 0.618034).fract() + sway,
+            y: (1.05 - height + sunk).min(0.985),
+            size: 0.7 + 0.6 * chance(7.0),
+            turn: chance(8.0) * 6.3 + time * (chance(9.0) - 0.5) * 5.0,
+            alpha: (time * 8.0).min(1.0) * ((Self::TIME - 0.6 * chance(10.0) - time) / 1.1).clamp(0.0, 1.0),
+            color: (chance(11.0) * 12.0) as usize,
+        }
+    }
+}
+
+/// Notices a card being shaken: a few quick turns from side to side. In points and seconds.
+pub struct ShakeSense {
+    last: f64,
+    extreme: f64,
+    heading: f64,
+    turns: Vec<f64>,
+}
+
+impl ShakeSense {
+    pub fn new(x: f64) -> Self {
+        Self { last: x, extreme: x, heading: 0.0, turns: Vec::new() }
+    }
+
+    pub fn moved(&mut self, x: f64, time: f64) -> bool {
+        let step = x - self.last;
+        self.last = x;
+        if step * self.heading > 0.0 || self.heading == 0.0 {
+            if step != 0.0 {
+                self.heading = step.signum();
+            }
+            self.extreme = x;
+        } else if (x - self.extreme).abs() > 24.0 {
+            self.heading = -self.heading;
+            self.extreme = x;
+            self.turns.retain(|t| time - t < 1.0);
+            self.turns.push(time);
+        }
+        let is_shaken = self.turns.len() >= 3;
+        if is_shaken {
+            self.turns.clear();
+        }
+        is_shaken
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +227,27 @@ mod tests {
             }
             assert!((0.8..2.2).contains(&(frames as f64 / rate)));
         }
+    }
+
+    #[test]
+    fn a_shake_is_quick_and_goes_both_ways() {
+        // Swings of 60 points, each taking this long.
+        let shaken = |swing: f64| {
+            let mut sense = ShakeSense::new(0.0);
+            (1..=60).any(|i| {
+                let t = i as f64 / 10.0;
+                sense.moved(60.0 * if (t as usize) % 2 == 0 { t.fract() } else { 1.0 - t.fract() }, t * swing)
+            })
+        };
+        assert!(shaken(0.2) && !shaken(0.8));
+        let mut sense = ShakeSense::new(0.0);
+        assert!(!(1..200).any(|i| sense.moved(i as f64 * 5.0, i as f64 / 100.0)));
+    }
+
+    #[test]
+    fn flakes_settle_in_time() {
+        let shown = |time| (0..Flake::COUNT).filter(|i| Flake::new(*i, time).alpha > 0.0).count();
+        assert_eq!((shown(1.0), shown(Flake::TIME)), (Flake::COUNT, 0));
     }
 
     #[test]

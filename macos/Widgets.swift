@@ -45,19 +45,24 @@ final class Carry {
     private let window: NSWindow, start: NSPoint, card: NSRect, grip: NSPoint, widgets: [NSRect]
     private static let reach = 8.0
     private(set) var hasMoved = false
+    private var sense: ShakeSense
+    var onShake: () -> Void = {}
 
     init(_ window: NSWindow) {
         self.window = window
         start = GlassPanel.corner(of: window)
         card = (window as? GlassPanel)?.visibleFrame ?? window.frame
         grip = NSEvent.mouseLocation
+        sense = ShakeSense(NSEvent.mouseLocation.x)
         widgets = Widgets.frames()
     }
 
-    func follow() {
+    func follow(_ event: NSEvent) {
         let mouse = NSEvent.mouseLocation, gap = Widgets.gap
         guard hasMoved || hypot(mouse.x - grip.x, mouse.y - grip.y) >= 3 else { return }
         hasMoved = true
+        // The event knows where the hand was, even if it comes late.
+        if sense.moved(to: event.cgEvent.map { Double($0.location.x) } ?? mouse.x, at: event.timestamp) { onShake() }
         var place = card.offsetBy(dx: mouse.x - grip.x, dy: mouse.y - grip.y)
         let near = widgets.filter { $0.insetBy(dx: -gap * 2, dy: -gap * 2).intersects(place) }
         func nearest(_ offsets: [Double]) -> Double { offsets.min { abs($0) < abs($1) }.map { abs($0) <= Self.reach ? $0 : 0 } ?? 0 }
