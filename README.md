@@ -4,7 +4,7 @@ Private, local-first personal tool. A single clean desktop widget for Codex, Cla
 
 ## Use on your own devices
 
-- **macOS:** run `./macos/build.sh`, then double-click `build/QuotaGlass.app`. The panel uses the desktop window level by default, so normal app windows cover it; use the menu-bar icon for show/hide, refresh, opt-in floating mode and quit. It is not a registered WidgetKit widget. A native WidgetKit extension requires full Xcode and separate registration; the current app is a buildable desktop-level equivalent.
+- **macOS:** run `./macos/build.sh`, then double-click `build/QuotaGlass.app`. Click the ring in the menu bar to open the panel, and click a provider's ring for its details. Right-click the panel or the menu bar icon to refresh, pin the panel to the desktop, keep it in front, or quit. It is not a registered WidgetKit widget. A native WidgetKit extension requires full Xcode and separate registration; the current app is a buildable desktop-level equivalent.
 - **Windows:** with Node.js 20+ installed, double-click `windows/Open-QuotaGlass.cmd`. Uses WPF, no browser or account transmission. Right-click to quit.
 - Both refresh every five minutes; no persistent Node, Python or browser process. Windows checks the refresh process only while it is running. Recent Codex telemetry reads at most 12 recent files, at most 512 KiB each; the old archive is not walked. The `--demo` flag is visibly separate from live usage.
 
@@ -14,6 +14,8 @@ Private, local-first personal tool. A single clean desktop widget for Codex, Cla
 - Claude Code: optional configured official status-line command `node /absolute/path/to/src/claude-status.mjs`. Alternatively install the independent `usage-cli` package with `uv tool install usage-cli` and let QuotaGlass consume its documented `usage status --json` output. It is not vendored or linked; it remains an independently installed tool under its own AGPL license. Existing Claude statuslines are never replaced automatically. `node src/connect-claude.mjs` installs the official status-line bridge only if none is configured; it backs up the settings first. The native quota fields arrive after a normal Claude Code API response. QuotaGlass never sends a model prompt to refresh them.
 - Antigravity: official `agy usage --json` (v1.5.22+), using current signed-in CLI session. Gemini and Claude/GPT pools stay separate; no fake second ring for absent windows. The most constrained available pool is shown. On Windows, an independently installed official `agy.exe` is detected in `%LOCALAPPDATA%/QuotaGlass/bin` or PATH. Optional existing Usage CLI cache can fill a missing source.
 - Public announcements: [Codex Resets](https://codex-resets.com/) public status endpoint, with canonical source links. Public announcement is conditional and not proof of a personal reset. An account reset is recognized only from its new quota reply. Banked reset credit is never auto-redeemed; a planned time is only advice.
+- Claude and Antigravity announcements: [claude-resets.com](https://claude-resets.com/) (CC BY 4.0; Antigravity rows come from gemini-resets.com), read at most every half hour.
+- When an account's own numbers go up, `src/resets.mjs` compares them with the last real reading, works out the likely cause (on schedule, announced reset, reset credit, or unexplained early reset), and the Mac app shows a small bubble with the old and new plan. An announcement alone is reported as an announcement.
 
 ## Development
 
@@ -27,4 +29,4 @@ Node 20+ (`npm test`). No dependencies installed by the app. Data lives in OS lo
 - [usage CLI JSON contract](https://github.com/aqua5230/usage/blob/main/docs/DEVELOPMENT.md#quota-status-for-other-tools-usage-status) (separate AGPL tool)
 - [usage-planner](https://github.com/ItsOdeLeo/usage-planner), [RunoutBar](https://github.com/RobinVivant/RunoutBar), [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) (prior art; no source transplanted)
 
-MIT for the original QuotaGlass code. Third-party tools retain their separate licenses. This repository is private for personal use.
+Provider logos belong to their owners; the SVG files come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). MIT for the original QuotaGlass code. Third-party tools retain their separate licenses. This repository is private for personal use.

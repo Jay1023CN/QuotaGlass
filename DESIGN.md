@@ -1,2 +1,10 @@
 # Direction contract
-A native desktop widget, not a dashboard: one translucent surface with three columns. The outer ring represents weekly remaining and inner represents the short window (when both exist). A single real window uses one ring. Each provider shows one quiet caption for the most constrained deadline, and a second line for today's planned allowance. System adaptive appearance, legible type, restrained state color, no nested cards, no decorative graph. Reduce motion when the system requires it. Disclosure for detailed status; stale and disconnected states use dashes rather than fake percentages. The prototype uses macOS native visual effects in a desktop-level panel; WidgetKit registration is a separate target, not implied by the panel.
+A small glass panel in the manner of the macOS Batteries widget, not a dashboard: three rings, one logo and one percentage each, nothing else. It drops from the menu bar and can be pinned to the desktop.
+
+- Glass: clear, so the wallpaper stays recognizable behind it. White text and marks, with a trace of black tint and a soft shadow for legibility. macOS 26 uses `NSGlassEffectView` in its clear style; earlier versions use a thinned blur.
+- Rings: the window that runs out first, otherwise the lowest one. Each provider keeps its own gradient, and 10% or less turns red.
+- Detail opens in place under the rings: every real window, projected depletion, today's allowance and banked resets. No dialogs, no nested cards.
+- When an allowance or its plan changes, one small glass bubble under the menu bar icon says why, with the numbers before and after. It leaves on its own after eight seconds; the same line stays in the detail for a day. A short window resetting on schedule stays quiet.
+- Commands live in the right-click menu and the detail's more button. Stale data is dimmed, and missing data is a dash, never a made-up percentage. Reduce motion is respected.
+
+The desktop panel is a desktop-level window. WidgetKit registration is a separate target.
