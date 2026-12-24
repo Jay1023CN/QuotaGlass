@@ -1019,7 +1019,7 @@ final class PanelView: NSView {
             return
         }
         if let carry {
-            carry.follow()
+            carry.follow(event)
             return
         }
         guard hold != nil || pull != nil else { return }
