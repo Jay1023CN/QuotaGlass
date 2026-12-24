@@ -1,3 +1,4 @@
+import {desktopInterval, desktopQuota} from './antigravity.mjs';
 import {createHash} from 'node:crypto';import zlib from 'node:zlib';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';
 const home=os.homedir();
 export function dataDir(){return process.env.QUOTAGLASS_DATA_DIR|| (process.platform==='win32'?path.join(process.env.LOCALAPPDATA||home,'QuotaGlass'):process.platform==='darwin'?path.join(home,'Library','Application Support','QuotaGlass'):path.join(home,'.local','share','quotaglass'));}
@@ -18,8 +19,8 @@ export function parseAntigravity(obj,at=Date.now()){
   obj={quotas};
  }
  // Google CLI JSON may wrap /usage in `result`; parse only provider quota records, never token/cost counters.
- let raw=obj?.command?.name==='usage'?obj.command.data:(obj?.result??obj);if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return []}}
- const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>(g.buckets??[]).map(b=>({...b,group:g.name}))):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
+ let raw=obj?.command?.name==='usage'?obj.command.data:(obj?.response??obj?.result??obj);if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return []}}
+ const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>(g.buckets??[]).map(b=>({...b,group:g.name??g.displayName}))):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
  const found=[];for(const x of rows){const group=String(x.modelGroup??x.group??x.model_group??'').trim();const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);const windowName=String(x.window??'').toLowerCase();const duration=x.windowDurationMins??x.windowMinutes??x.window_minutes??(windowName==='weekly'?10080:windowName.includes('hour')||windowName==='5h'?300:null);const label=(duration===10080?'7d':duration===300?'5h':null)??x.window??x.limitName??(duration===300?'5h':duration===10080?'7d':null);if(!group||typeof remaining!=='number'||!label||!epochMs(reset)||epochMs(reset)<=0)continue;const w=windowOf({id:`antigravity:${group}:${label}`,label:String(label),used:100-remaining,reset,duration,at});if(w)found.push({...w,group});}return found;
 }
 export function parseUsageStatus(raw,now=Date.now()){
@@ -73,7 +74,26 @@ function agyCache(cache){
  });
 }
 
-export function readProviders(now=Date.now(),recent=recentCodexHistory(now)){
+async function readAntigravity(now,select,cli,cache){
+ const file=path.join(dataDir(),'antigravity-desktop.json');
+ const saved=readJSON(file,{attemptedAt:0,windows:[]});
+ const pick=windows=>select('antigravity','Antigravity',cli,cache,windows);
+ const current=pick(saved.windows);
+ if(current.status==='live'||now-saved.attemptedAt<desktopInterval)return current;
+ // Save the attempt before touching the hub. Failures and restarts share the same cooldown.
+ try{
+  const hub=path.join(home,'.gemini','antigravity','daemon');
+  const raw=await desktopQuota(hub,()=>atomicJSON(file,{attemptedAt:now,windows:saved.windows}));
+  const windows=parseAntigravity(raw,now).filter(w=>w.resetAt>now);
+  if(windows.length){
+   atomicJSON(file,{attemptedAt:now,windows});
+   return pick(windows);
+  }
+ }catch{}
+ return current;
+}
+
+export async function readProviders(now=Date.now(),recent=recentCodexHistory(now)){
  const usage=path.join(home,'.usage');
  const snapshot=parseUsageStatus(readJSON(path.join(usage,'quota_snapshot.json')),now);
  const saved=readJSON(path.join(dataDir(),'claude-status.json'));
@@ -89,14 +109,15 @@ export function readProviders(now=Date.now(),recent=recentCodexHistory(now)){
    const updated=Math.max(0,...valid.map(w=>w.observedAt));
    if(updated>time){windows=valid;time=updated;}
   }
-  const status=!time?'unavailable':windows.some(w=>now-w.observedAt>15*60000)?'stale':'live';
+  const freshness=id==='antigravity'?desktopInterval:15*60000;
+  const status=!time?'unavailable':windows.some(w=>now-w.observedAt>=freshness)?'stale':'live';
   return {id,name,status,windows};
  }
  const account=select('codex','Codex',[...new Map(recent.filter(w=>w.observedAt===latest).map(w=>[w.id,w])).values()],parseCodex(codex,epochMs(codex?.observedAt)));
  if(account.status==='live'&&account.windows[0].observedAt===epochMs(codex?.observedAt))account.banked=parseBanked(codex);
  return [account,
   select('claude','Claude Code',saved?.windows,parseClaude(hook,epochMs(hook?._received_at_ts)),...claudeDesktop()),
-  select('antigravity','Antigravity',anti?.windows,agyCache(readJSON(path.join(usage,'agy_quota_cache.json'))))];
+  await readAntigravity(now,select,anti?.windows,agyCache(readJSON(path.join(usage,'agy_quota_cache.json'))))];
 }
 // Bounded, local-only recent Codex telemetry; never persists conversation text.
 export function recentCodexHistory(now=Date.now(),root=path.join(process.env.CODEX_HOME||path.join(home,'.codex'),'sessions')){

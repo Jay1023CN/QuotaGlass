@@ -4,7 +4,7 @@ const stateFile=path.join(dir,demo?'demo.json':'state.json'),historyFile=path.jo
 function sample(){const w=(id,label,used,hours,duration)=>windowOf({id,label,used,reset:now+hours*HOUR,duration,at:now});return [{id:'codex',name:'Codex',status:'demo',windows:[w('codex:10080','7d',62,60,10080)]},{id:'claude',name:'Claude Code',status:'demo',windows:[w('claude:five_hour','5h',22,3.1,300),w('claude:seven_day','7d',51,56,10080)]},{id:'antigravity',name:'Antigravity',status:'demo',windows:[w('anti:5h','5h',18,4.4,300),w('anti:7d','7d',3,164,10080)]}];}
 const previous=demo?null:readJSON(stateFile);
 const recent=demo?[]:recentCodexHistory(now);
-const providers=demo?sample():readProviders(now,recent);
+const providers=demo?sample():await readProviders(now,recent);
 const announcements=readAnnouncements(previous?.announcements,now);
 let history=demo?[]:readJSON(historyFile,[]);if(!Array.isArray(history))history=[];history=history.filter(x=>x.observedAt>now-7*24*HOUR).slice(-14000);
 if(!demo)history=[...new Map([...history,...recent].map(x=>[`${x.id}:${x.resetAt}:${x.observedAt}:${x.used}`,x])).values()].sort((a,b)=>a.observedAt-b.observedAt).slice(-14000);

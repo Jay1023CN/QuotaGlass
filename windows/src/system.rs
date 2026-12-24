@@ -39,14 +39,32 @@ fn official_asset_url(url: &str) -> bool {
         .into_iter().any(|prefix| url.starts_with(prefix))
 }
 
-fn fetch_https(host: &str, path: &str, redirect_policy: u32, limit: usize, asset: bool, timeout: i32, total: u64) -> Option<Vec<u8>> {
-    struct Handle(*mut c_void);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            unsafe { WinHttpCloseHandle(self.0) };
-        }
+struct HttpHandle(*mut c_void);
+impl Drop for HttpHandle {
+    fn drop(&mut self) { unsafe { WinHttpCloseHandle(self.0) }; }
+}
+
+fn handle(h: *mut c_void) -> Option<HttpHandle> {
+    (!h.is_null()).then(|| HttpHandle(h))
+}
+
+pub fn fetch_desktop_quota(port: u16, csrf_token: &str) -> Option<Vec<u8>> {
+    unsafe {
+        let session = handle(WinHttpOpen(w!("QuotaGlass"), WINHTTP_ACCESS_TYPE_NO_PROXY, null(), null(), 0))?;
+        if WinHttpSetTimeouts(session.0, 1000, 1000, 1000, 3000) == 0 { return None }
+        let connection = handle(WinHttpConnect(session.0, w!("127.0.0.1"), port, 0))?;
+        let request = handle(WinHttpOpenRequest(connection.0, w!("POST"),
+            w!("/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"), null(), null(), null(), 0))?;
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        if WinHttpSetOption(request.0, WINHTTP_OPTION_REDIRECT_POLICY, (&raw const policy).cast(), 4) == 0 { return None }
+        let headers = wide(&format!("Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nx-codeium-csrf-token: {}\r\n", csrf_token));
+        if WinHttpSendRequest(request.0, headers.as_ptr(), (headers.len()-1) as u32, b"{}".as_ptr().cast(), 2, 2, 0) == 0
+            || WinHttpReceiveResponse(request.0, null_mut()) == 0 { return None }
+        read_response(&request, 1 << 20, false, 3)
     }
-    let handle = |h: *mut c_void| (!h.is_null()).then_some(Handle(h));
+}
+
+fn fetch_https(host: &str, path: &str, redirect_policy: u32, limit: usize, asset: bool, timeout: i32, total: u64) -> Option<Vec<u8>> {
     unsafe {
         let session = handle(WinHttpOpen(w!("QuotaGlass"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
         WinHttpSetTimeouts(session.0, timeout, timeout, timeout, timeout);
@@ -58,6 +76,12 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32, limit: usize, asset
         if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
             return None;
         }
+        read_response(&request, limit, asset, total)
+    }
+}
+
+fn read_response(request: &HttpHandle, limit: usize, asset: bool, total: u64) -> Option<Vec<u8>> {
+    unsafe {
         let (mut status, mut size) = (0u32, 4u32);
         let query = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
         WinHttpQueryHeaders(request.0, query, null(), (&raw mut status).cast(), &mut size, null_mut());

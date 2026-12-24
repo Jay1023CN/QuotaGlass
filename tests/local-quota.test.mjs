@@ -55,3 +55,55 @@ test('routine and nearly due resets cannot borrow a previous announcement',()=>{
  }
  assert.equal(events(10080,now+3600000)[0].kind,'early');
 });
+
+test('Antigravity shares one dial and backs off across refresh processes, including on failure', async t=>{
+ const {createServer}=await import('node:http');
+ const {execFile}=await import('node:child_process');
+ const {promisify}=await import('node:util');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-hub-'));
+ const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''};
+ const hub=path.join(home,'.gemini','antigravity','daemon');
+ fs.mkdirSync(hub,{recursive:true});
+ let calls=0;
+ const server=createServer((req,res)=>{
+  calls++;
+  assert.equal(req.method,'POST');
+  assert.equal(req.url,'/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary');
+  assert.equal(req.headers['x-codeium-csrf-token'],'fake-local-test');
+  if(calls>1){
+   res.writeHead(302,{Location:'/should-never-follow'});
+   res.end();
+   return;
+  }
+  res.end(JSON.stringify({response:{groups:[{displayName:'Gemini Models',buckets:[
+   {window:'weekly',remainingFraction:0.58,resetTime:new Date(start+6*3600000).toISOString()},
+   {window:'5h',remainingFraction:0.91,resetTime:new Date(start+3*3600000).toISOString()},
+  ]}]}}));
+ });
+ t.after(()=>{server.close();fs.rmSync(home,{recursive:true,force:true});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const start=Date.now(),minute=60000;
+ const read=async m=>{
+  const code='import {readProviders} from "./src/adapters.mjs";console.log(JSON.stringify(await readProviders('+(start+m*minute)+',[])))';
+  const {stdout}=await promisify(execFile)(process.execPath,['--input-type=module','-e',code],{env,cwd:fileURLToPath(new URL('../',import.meta.url))});
+  const providers=JSON.parse(stdout).filter(p=>p.id==='antigravity');
+  assert.equal(providers.length,1);
+  return providers[0];
+ };
+ assert.equal((await read(0)).status,'unavailable');
+ fs.writeFileSync(path.join(hub,'hub_test.json'),JSON.stringify({pid:process.pid,subclientType:'hub',
+  httpPort:server.address().port,csrfToken:'fake-local-test'}),{mode:0o600});
+ const desktop=await read(0);
+ assert.equal(desktop.status,'live');
+ assert.deepEqual(desktop.windows.map(w=>Math.round(w.remaining)),[58,91]);
+ assert.equal((await read(29)).status,'live');
+ assert.equal(calls,1);
+ const cli=path.join(home,'antigravity-status.json');
+ fs.writeFileSync(cli,JSON.stringify({windows:desktop.windows.map(w=>({...w,remaining:50,used:50,observedAt:start+29*minute}))}));
+ assert.equal((await read(31)).windows[0].remaining,50);
+ assert.equal(calls,1);
+ assert.equal((await read(60)).status,'stale');
+ assert.equal((await read(89)).status,'stale');
+ assert.equal(calls,2);
+ assert.ok(!fs.readFileSync(path.join(home,'antigravity-desktop.json'),'utf8').includes('fake-local-test'));
+});

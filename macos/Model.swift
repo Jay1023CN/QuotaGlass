@@ -143,9 +143,12 @@ final class Model {
         asked = false
         task = nil
         if succeeded {
-            let previousEvent = snapshot?.events?.last?.id
+            let previous = snapshot
             load()
-            if reloadWidget || (!demo && previousEvent != snapshot?.events?.last?.id) {
+            let changed = previous?.providers.map(\.status) != snapshot?.providers.map(\.status)
+                || previous?.providers.map { $0.windows.map(\.remaining) } != snapshot?.providers.map { $0.windows.map(\.remaining) }
+                || previous?.events?.last?.id != snapshot?.events?.last?.id
+            if reloadWidget || (!demo && changed) {
                 WidgetCenter.shared.reloadTimelines(ofKind: "QuotaGlass")
             }
         } else { failure = "更新失败，右键面板可以重新刷新" }

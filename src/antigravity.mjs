@@ -1,0 +1,55 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+
+export const desktopInterval = 30 * 60_000;
+
+function activeHub(directory) {
+  if (!fs.existsSync(directory)) return;
+  for (const entry of fs.readdirSync(directory, {withFileTypes:true})) {
+    if (!entry.isFile() || !/^hub_.*\.json$/.test(entry.name)) continue;
+    try {
+      const file = path.join(directory, entry.name);
+      const stat = fs.statSync(file);
+      if (stat.size > 16384 || stat.uid !== process.getuid() || (stat.mode & 0o077)) continue;
+      const {subclientType, pid, httpPort, csrfToken} = JSON.parse(fs.readFileSync(file,'utf8'));
+      if (subclientType !== 'hub' || !Number.isInteger(pid) || pid <= 0 ||
+          !Number.isInteger(httpPort) || httpPort < 1 || httpPort > 65535 ||
+          typeof csrfToken !== 'string' || !csrfToken) continue;
+      process.kill(pid, 0);
+      return {port:httpPort, csrfToken};
+    } catch {}
+  }
+}
+
+export async function desktopQuota(directory, markAttempt) {
+  const hub = activeHub(directory);
+  if (!hub) return;
+  markAttempt();
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      hostname:'127.0.0.1', port:hub.port, method:'POST', agent:false,
+      path:'/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary',
+      signal:AbortSignal.timeout(3000),
+      headers:{'Content-Type':'application/json', 'Connect-Protocol-Version':'1', 'x-codeium-csrf-token':hub.csrfToken},
+    }, response => {
+      if (response.statusCode !== 200) {
+        response.destroy();
+        resolve();
+        return;
+      }
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('error', reject);
+      response.on('data', part => {
+        body += part;
+        if (body.length > 1024 * 1024) response.destroy(Error('Quota response too large'));
+      });
+      response.on('end', () => {
+        try { resolve(JSON.parse(body)); } catch { resolve(); }
+      });
+    });
+    request.on('error', reject);
+    request.end('{}');
+  });
+}
