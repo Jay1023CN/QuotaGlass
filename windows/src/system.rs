@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Networking::WinHttp::*;
-use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_ALG_HANDLE, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -126,13 +126,19 @@ pub fn end_children_with_me() {
     }
 }
 
+fn hash<const N: usize>(kind: BCRYPT_ALG_HANDLE, data: &[u8]) -> Option<[u8; N]> {
+    let mut hash = [0u8; N];
+    let status = unsafe { BCryptHash(kind, null(), 0, data.as_ptr(), data.len() as u32, hash.as_mut_ptr(), N as u32) };
+    (status == 0).then_some(hash)
+}
+
 /// SHA-256 as Windows works it out, in lower-case hexadecimal.
 pub fn sha256(data: &[u8]) -> Option<String> {
-    let mut hash = [0u8; 32];
-    let status = unsafe {
-        BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null(), 0, data.as_ptr(), data.len() as u32, hash.as_mut_ptr(), hash.len() as u32)
-    };
-    (status == 0).then(|| hash.iter().map(|b| format!("{b:02x}")).collect())
+    hash::<32>(BCRYPT_SHA256_ALG_HANDLE, data).map(|hash| hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub fn sha1(data: &[u8]) -> Option<[u8; 20]> {
+    hash(BCRYPT_SHA1_ALG_HANDLE, data)
 }
 
 // ---- Registry ----

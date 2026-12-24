@@ -185,7 +185,7 @@ macro_rules! content {
     };
 }
 
-fn create_window(extra: WINDOW_EX_STYLE, title: *const u16) -> HWND {
+pub fn create_window(extra: WINDOW_EX_STYLE, title: *const u16) -> HWND {
     unsafe {
         let style = if extra == 0 { 0 } else { WS_POPUP };
         CreateWindowExW(extra, CLASS, title, style, 0, 0, 0, 0, null_mut(), null_mut(), GetModuleHandleW(null()), null())
@@ -758,6 +758,7 @@ impl App {
             }
             return After::Nothing;
         }
+        let is_pinned = self.pinned.as_ref().is_some_and(|p| p.window == window);
         match self.hit(window, at) {
             Hit::Dial(i) => {
                 let alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
@@ -767,13 +768,15 @@ impl App {
                     self.hold(window, |p, at, _, content| p.grab(i, at, content));
                 }
             }
+            // The small text belongs to the card, so it carries it. A click still opens the detail.
+            Hit::Words(i) if is_pinned => self.hold(window, |p, at, screen, _| p.carry(at, Some(i), screen)),
+            Hit::Words(i) => self.hold(window, |p, at, _, content| p.grab(i, at, content)),
             Hit::Edge => self.hold(window, |p, at, _, _| p.pull(at)),
             Hit::Corner => self.hold(window, |p, at, screen, _| p.stretch(at, screen)),
             Hit::Dot(layout) => self.lay_out(layout),
+            Hit::Refresh => self.refresh(true),
             Hit::More => return After::Menu(window),
-            Hit::Glass if self.pinned.as_ref().is_some_and(|p| p.window == window) => {
-                self.hold(window, |p, at, screen, _| p.carry(at, screen));
-            }
+            Hit::Glass if is_pinned => self.hold(window, |p, at, screen, _| p.carry(at, None, screen)),
             _ => {}
         }
         After::Nothing
@@ -903,7 +906,7 @@ impl App {
                     let anchor = self.panel(window).map(|p| p.anchor).unwrap_or_default();
                     if anchor.from_right == anchor.grows_up { IDC_SIZENWSE } else { IDC_SIZENESW }
                 }
-                Hit::Dial(_) | Hit::Dot(_) | Hit::More => IDC_HAND,
+                Hit::Dial(_) | Hit::Words(_) | Hit::Dot(_) | Hit::Refresh | Hit::More => IDC_HAND,
                 _ if is_capsule => IDC_HAND,
                 _ => IDC_ARROW,
             };
@@ -1036,6 +1039,7 @@ impl App {
                 self.settings.auto_update = !self.settings.auto_update;
                 self.save();
             }
+            17 => self.open_letter(About::Update),
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             20..=22 => {
                 self.settings.zoom = Some(SIZES[command as usize - 20].0);
@@ -1085,8 +1089,10 @@ fn show_menu(owner: HWND) {
     }) else {
         return;
     };
-    let Some((in_front, show_all, auto_update, glass)) =
-        with_app(|app| (app.settings.in_front, app.settings.show_all, app.settings.auto_update, app.settings.glass()))
+    let Some((in_front, show_all, auto_update, glass, found)) = with_app(|app| {
+        let s = &app.settings;
+        (s.in_front, s.show_all, s.auto_update, s.glass(), app.found.as_ref().map(|u| u.version.clone()))
+    })
     else {
         return;
     };
@@ -1127,6 +1133,9 @@ fn show_menu(owner: HWND) {
         add(7, "Claude 重置公告", false, true);
         add(8, "Antigravity 重置公告", false, true);
         line();
+        if let Some(version) = found {
+            add(17, &format!("更新到 {version}…"), false, true);
+        }
         add(14, "检查更新…", false, !still);
         add(16, "自动安装更新", auto_update, !still);
         add(15, "查看更新日志", false, true);

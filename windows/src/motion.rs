@@ -93,8 +93,6 @@ impl Glow {
 /// The marks of a dial flying off once, when a week's allowance is full again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Confetti {
-    /// Which dial.
-    pub dial: usize,
     /// Seconds since it began. The time alone says where everything is, whatever the frame rate.
     pub time: f64,
 }
@@ -164,7 +162,7 @@ mod tests {
 
     #[test]
     fn confetti_ends_in_time() {
-        let left = |time| Confetti { dial: 0, time }.scraps().count();
+        let left = |time| Confetti { time }.scraps().count();
         assert_eq!((left(0.0), left(1.4), left(Confetti::TIME)), (144, 144, 0));
     }
 }

@@ -11,6 +11,7 @@ struct Quota: Decodable, Identifiable {
     let label: String
     let remaining: Double
     let resetAt: Double
+    var observedAt: Double?
     let durationMinutes: Int?
     let group: String?
     let plan: Plan?
@@ -74,7 +75,7 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added": return "\(name) 多了一张重置券"
         case "card-announced": return "\(name) 发了重置券"
         case "announcement": return provider == "codex" ? "Tibo 宣布重置 Codex 额度" : "官方宣布重置 \(name) 额度"
-        case "scheduled": return "\(name) 预计\(clock(resetAt ?? now, now: now)) 重置"
+        case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "预告的重置还没到账"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "low": return "\(name) 只剩 \(percent(left ?? 0))"
@@ -101,16 +102,16 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added": return "\(name) 多了一张重置券"
         case "card-announced": return "\(name) 官方发了重置券"
         case "announcement": return (provider == "codex" ? "Tibo " : "官方") + "宣布重置 \(name)，等到账"
-        case "scheduled": return "\(name) 预计\(clock(resetAt ?? now, now: now)) 重置"
+        case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "\(name) 预告的重置还没到"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "low":
-            return "\(name) 只剩 \(percent(left ?? 0))" + (runsOutAt.map { "，\(clock($0, now: now)) 用完" } ?? "")
+            return "\(name) 只剩 \(percent(left ?? 0))" + (runsOutAt.map { "，约 \(countdown($0, now: now))用完" } ?? "")
         case "empty":
             let length = durationMinutes.map(durationName) ?? "额度"
-            return "\(name) \(length)用完了" + (resetAt.map { "，\(clock($0, now: now)) 恢复" } ?? "")
+            return "\(name) \(length)用完了" + (resetAt.map { "，\(countdown($0, now: now))恢复" } ?? "")
         case "card-expiring", "public-card-expiring":
-            return "\(name) 重置券" + (expiresAt.map { clock($0, now: now) + " 到期" } ?? "快到期了")
+            return "\(name) 重置券" + (expiresAt.map { " " + countdown($0, now: now) + "到期" } ?? "快到期了")
         default: return isReset ? "\(name) 提前回满了" : "\(name) 额度变多了"
         }
     }
@@ -152,36 +153,35 @@ func durationName(_ minutes: Int) -> String {
     return "\(minutes) 分钟"
 }
 
-func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
-
-func clock(_ ms: Double, now: Double) -> String {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.firstWeekday = 2
-    let date = Date(timeIntervalSince1970: ms / 1000), today = Date(timeIntervalSince1970: now / 1000)
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "zh_CN")
-    formatter.dateFormat = "HH:mm"
-    let time = formatter.string(from: date)
-    switch calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: calendar.startOfDay(for: date)).day ?? 0 {
-    case 0: return "今天 " + time
-    case 1: return "明天 " + time
-    case 2...7:
-        let weekday = ["日", "一", "二", "三", "四", "五", "六"][calendar.component(.weekday, from: date) - 1]
-        let sameWeek = calendar.isDate(date, equalTo: today, toGranularity: .weekOfYear)
-        return (sameWeek ? "周" : "下周") + weekday + " " + time
-    default:
-        formatter.dateFormat = "M月d日"
-        return formatter.string(from: date)
-    }
+private func shortDuration(_ minutes: Int) -> String {
+    if minutes % 1440 == 0 { return "\(minutes / 1440)d" }
+    return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m"
 }
+
+func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
 /// How long until `ms`, the way a countdown reads.
 func countdown(_ ms: Double, now: Double) -> String {
     let minutes = max(1, Int(((ms - now) / 60000).rounded(.up)))
     let days = minutes / 1440, hours = minutes % 1440 / 60
-    if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 时后" : "\(days) 天后" }
-    if hours > 0 { return minutes % 60 > 0 ? "\(hours) 时 \(minutes % 60) 分后" : "\(hours) 时后" }
-    return "\(minutes) 分后"
+    if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 小时后" : "\(days) 天后" }
+    if hours > 0 { return minutes % 60 > 0 ? "\(hours) 小时 \(minutes % 60) 分钟后" : "\(hours) 小时后" }
+    return "\(minutes) 分钟后"
+}
+
+/// The same to the nearest day, hour or minute, for the narrow rows under a dial.
+func shortCountdown(_ ms: Double, now: Double) -> String {
+    let minutes = max(1, ((ms - now) / 60000).rounded(.up))
+    if minutes < 60 { return "\(Int(minutes))分后" }
+    let hours = (minutes / 60).rounded()
+    return hours < 24 ? "\(Int(hours))小时后" : "\(Int((minutes / 1440).rounded()))天后"
+}
+
+func ago(_ ms: Double, now: Double) -> String {
+    let minutes = Int((now - ms) / 60000)
+    if minutes < 1 { return "刚刚" }
+    if minutes < 60 { return "\(minutes) 分钟前" }
+    return minutes < 1440 ? "\(minutes / 60) 小时前" : "\(minutes / 1440) 天前"
 }
 
 /// One window on a dial: a ring of marks and its three lines of text.
@@ -191,6 +191,8 @@ struct Hand {
     let value: String
     let title: String
     let caption: String
+    /// Both again as short as they get, for three dials side by side.
+    var shortTitle = "", shortCaption = ""
 }
 
 /// One provider. Its longest window is the outer ring, a shorter one goes inside.
@@ -264,7 +266,8 @@ struct Reading: Identifiable {
             let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
             return Hand(
                 id: provider.id + length, remaining: min(max(window.remaining, 0), 100),
-                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now)
+                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now),
+                shortTitle: window.durationMinutes.map(shortDuration) ?? length, shortCaption: shortCountdown(window.resetAt, now: now)
             )
         }
         let shorter = hands.dropLast().min { $0.remaining! < $1.remaining! }
@@ -329,7 +332,7 @@ struct Reading: Identifiable {
         }
         // Lines above already say these.
         if let event, !["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"].contains(event.kind) {
-            lines.append(.note(event.title(now: now), clock(event.at, now: now)))
+            lines.append(.note(event.title(now: now), ago(event.at, now: now)))
         }
         self.windows = windows
         notes = lines
@@ -342,9 +345,11 @@ struct Reading: Identifiable {
     ]
 }
 
-func updatedText(_ snapshot: Snapshot?, now: Double) -> String {
+/// When the numbers of `provider` were true, which can be well before the last look at them.
+func updatedText(_ snapshot: Snapshot?, provider: String, now: Double) -> String {
     guard let snapshot else { return "正在读取额度" }
-    let minutes = Int((now - snapshot.updatedAt) / 60000)
+    let read = snapshot.providers.first { $0.id == provider }?.windows.compactMap(\.observedAt).max()
+    let minutes = Int((now - (read ?? snapshot.updatedAt)) / 60000)
     if minutes < 1 { return "刚刚更新" }
     return minutes < 60 ? "\(minutes) 分钟前更新" : "\(minutes / 60) 小时前更新"
 }
@@ -362,18 +367,15 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 
 /// Fixed metrics, so the panel and its contents can grow together.
 enum Metrics {
-    static let radius: Double = 34
-    static let detailHeader: Double = 30
-    static let line: Double = 22
-    static let detailBottom: Double = 12
-    static let failure: Double = 34
+    static let radius = 29.0
+    static let margin = 18.0
+    static let detailHeader = 36.0
+    static let line = 23.0
+    static let detailBottom = 13.0
+    static let failure = 28.0
 
-    /// A narrow panel puts the detail's two columns under each other.
-    static func isNarrow(_ width: Double) -> Bool { width < 500 }
-
-    static func detail(_ reading: Reading, width: Double) -> Double {
-        let lines = isNarrow(width) ? reading.windows.count + reading.notes.count : max(reading.windows.count, reading.notes.count)
-        return detailHeader + Double(lines) * line + detailBottom
+    static func detail(_ reading: Reading) -> Double {
+        detailHeader + Double(reading.windows.count + reading.notes.count) * line + detailBottom
     }
 }
 
@@ -392,6 +394,8 @@ struct Festival {
     /// Colors taken in turn, `run` marks at a time. Empty keeps each provider's own.
     var palette: [Int] = []
     var run = 1
+    /// Only every nth mark takes the color, like bulbs on a string; the others keep their provider's.
+    var every = 1
     var shape = Shape.ring
     var motion = Motion.still
     var reversed = false
@@ -429,7 +433,7 @@ struct Festival {
         case (10, 24): return Festival(name: "10 月 24 日", palette: [0x3BE37E], shape: .digits(bits), motion: .chase)
         case (10, 31): return Festival(name: "万圣节", palette: [0xFF8A1F, 0xA45BFF], run: 6, motion: .twinkle)
         case (12, 24), (12, 25):
-            return Festival(name: "圣诞", palette: [0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], run: 3, motion: .twinkle)
+            return Festival(name: "圣诞", palette: [0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], every: 6, motion: .twinkle)
         case (12, 31): return Festival(name: "12 月 31 日", palette: [0xFFE3A0], motion: .chase)
         default: break
         }
@@ -469,12 +473,15 @@ struct Festival {
         }
     }()
 
-    func color(_ index: Int) -> Int? { palette.isEmpty ? nil : palette[index / run % palette.count] }
+    func color(_ index: Int) -> Int? {
+        palette.isEmpty || index % every != 0 ? nil : palette[index / every / run % palette.count]
+    }
 
     /// How much brighter (up to 1) or fainter (down to -1) a mark is. `strength` fades the movement in and out,
     /// and `phase` slows down with it, so everything comes to rest gently.
     func glow(_ index: Int, phase: Double, strength: Double) -> Double {
-        guard strength > 0 else { return 0 }
+        guard strength > 0, index % every == 0 else { return 0 }
+        let index = index / every
         switch motion {
         case .still: return 0
         case .twinkle: return strength * 0.7 * sin(phase * 5 + Double(index / run % 4) * 1.9 + Double(index / run) * 0.7)

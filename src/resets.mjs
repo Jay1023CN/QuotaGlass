@@ -29,8 +29,8 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
     : [latest?.type === 'banked' ? latest : null, previous?.card].find(c => c?.expiresAt > now) ?? null;
 
   const next = d.scheduled_reset ?? d.upcomingReset;
-  const when = epochMs(next?.scheduled_for ?? next?.expectedBy ?? next?.scheduled_at ?? next?.expected_at ?? next?.reset_at);
-  const said = epochMs(next?.announced_at ?? next?.observed_at ?? next?.announcedAt ?? body?.meta?.generated_at) ?? now;
+  const when = epochMs(next?.scheduled_for ?? next?.expectedBy ?? next?.scheduled_at ?? next?.expected_at);
+  const said = epochMs(next?.announced_at ?? next?.observed_at ?? next?.announcedAt) ?? now;
   const link = next?.source?.url ?? next?.tweet_url ?? next?.url;
   // Only a dated, official and recent promise of a real reset is worth planning around.
   const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && next.status !== 'possible'
@@ -80,12 +80,14 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     const live = p.status === 'live';
     const count = live && p.banked ? p.banked.availableCount : null;
 
+    // Deadlines are rounded, and a reading may fall just before one.
+    const onTime = before => before.resetAt <= now + 60000;
     const risen = live && old
       ? p.windows.filter(w => {
           const before = old.windows[w.id];
           if (!before || w.remaining - before.remaining < 5) return false;
           // A short window coming back on time is routine.
-          return before.resetAt > now || (w.durationMinutes ?? 0) > 1440;
+          return !onTime(before) || (w.durationMinutes ?? 0) > 1440;
         })
       : [];
     const w = longest(risen);
@@ -94,7 +96,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       const before = old.windows[w.id];
       const announced = latest?.type === 'regular' && latest.at > now - 3 * DAY && old.explainedBy !== latest.id;
       let kind = 'early';
-      if (before.resetAt <= now) kind = 'natural';
+      if (onTime(before)) kind = 'natural';
       else if (count !== null && old.cards > count) kind = 'card';
       else if (announced) { kind = 'announced'; current.explainedBy = latest.id; }
       else if (card && old.usedCard !== card.id) { kind = 'card-likely'; current.usedCard = card.id; }

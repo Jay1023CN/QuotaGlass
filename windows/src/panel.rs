@@ -67,6 +67,8 @@ struct Carry {
     /// The glass' upper left corner before.
     from: (i32, i32),
     before: Anchor,
+    /// Taken by a dial's small text, which is a click on that dial if the card stays where it is.
+    words: Option<usize>,
 }
 
 /// The free corner in the hand.
@@ -150,6 +152,10 @@ pub struct Panel {
     is_loose: bool,
     on_edge: bool,
     on_corner: bool,
+    /// The pointer is somewhere on the card.
+    is_near: bool,
+    /// Where the dials' part started last.
+    left_of_dials: f64,
     hovered: Option<usize>,
     pub focus: Option<usize>,
     springs: HashMap<Key, Spring>,
@@ -173,6 +179,24 @@ pub struct Panel {
     picture: Option<Picture>,
     /// Where and how strongly the picture was last shown.
     shown: (i32, i32, f64),
+    sky: Option<Sky>,
+}
+
+/// A window of its own for confetti, which flies off the card. Clicks go through it.
+struct Sky {
+    window: HWND,
+    picture: Picture,
+}
+
+impl Drop for Sky {
+    fn drop(&mut self) {
+        unsafe { DestroyWindow(self.window) };
+    }
+}
+
+impl Sky {
+    /// How far it reaches to the left, up, to the right and down from the dial, for one of the usual size.
+    const REACH: [f64; 4] = [230.0, 220.0, 230.0, 330.0];
 }
 
 /// What a panel draws from.
@@ -229,6 +253,11 @@ impl Content<'_> {
     }
 }
 
+/// More than a click with an unsteady hand.
+fn is_far(from: POINT, to: POINT, scale: f64) -> bool {
+    ((to.x - from.x) as f64).hypot((to.y - from.y) as f64) >= 5.0 * scale
+}
+
 fn is_full(hand: &Hand) -> bool {
     hand.remaining.is_some_and(|r| r >= 95.0)
 }
@@ -241,10 +270,10 @@ impl Panel {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
             stage: Spring::new(content.layout().height(), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, stretch: None,
-            is_loose: false, on_edge: false, on_corner: false, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
+            is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
             clock_until: None, festival: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
-            picture: None, shown: (0, 0, 0.0),
+            picture: None, shown: (0, 0, 0.0), sky: None,
         };
         panel.notice(content);
         let seen = content.seen.borrow();
@@ -333,10 +362,10 @@ impl Panel {
     }
 
     pub fn hover(&mut self, over: Hit) {
-        let dial = if let Hit::Dial(i) = over { Some(i) } else { None };
-        let new = (dial, over == Hit::Edge, over == Hit::Corner);
-        if (self.hovered, self.on_edge, self.on_corner) != new {
-            (self.hovered, self.on_edge, self.on_corner) = new;
+        let dial = if let Hit::Dial(i) | Hit::Words(i) = over { Some(i) } else { None };
+        let new = (dial, over == Hit::Edge, over == Hit::Corner, over != Hit::Outside);
+        if (self.hovered, self.on_edge, self.on_corner, self.is_near) != new {
+            (self.hovered, self.on_edge, self.on_corner, self.is_near) = new;
             self.move_on();
         }
     }
@@ -364,8 +393,8 @@ impl Panel {
     }
 
     /// The button went down on bare glass.
-    pub fn carry(&mut self, at: POINT, screen: &Screen) {
-        self.carry = Some(Carry { start: at, from: self.corner(), before: self.anchor });
+    pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen) {
+        self.carry = Some(Carry { start: at, from: self.corner(), before: self.anchor, words });
         self.look_around(screen);
     }
 
@@ -404,8 +433,7 @@ impl Panel {
     pub fn drag_to(&mut self, at: POINT, screen: &Screen, content: &Content) {
         if let Some(g) = &mut self.grab {
             g.trail.add(at);
-            let far = ((at.x - g.start.x) as f64).hypot((at.y - g.start.y) as f64);
-            if !g.is_drag && far >= 5.0 * self.scale {
+            if !g.is_drag && is_far(g.start, at, self.scale) {
                 g.is_drag = true;
                 self.hovered = None;
             }
@@ -416,7 +444,8 @@ impl Panel {
             let down = (at.y - p.start.y) as f64 / self.scale * if self.anchor.grows_up { -1.0 } else { 1.0 };
             p.to = Some(layout::pulled(p.height + down));
         }
-        if let Some(c) = &self.carry {
+        if let Some(c) = self.carry.as_mut().filter(|c| c.words.is_none() || is_far(c.start, at, self.scale)) {
+            c.words = None;
             let (x, y) = (c.from.0 + at.x - c.start.x, c.from.1 + at.y - c.start.y);
             self.stand_at(self.caught(x, y, screen));
         }
@@ -438,9 +467,13 @@ impl Panel {
                 content.look.borrow_mut().choose(layout::released(to, speed), |_| 0.0);
             }
         }
-        if self.carry.take().is_some() || self.stretch.take().is_some() {
+        let carry = self.carry.take();
+        if self.stretch.take().is_some() || carry.is_some() {
             // The wide picture was only needed on the way.
             self.sheet = None;
+        }
+        if let Some(words) = carry.and_then(|c| c.words) {
+            return Some(words);
         }
         let g = self.grab.take()?;
         if g.is_drag {
@@ -554,7 +587,7 @@ impl Panel {
         let mut dials = dials;
         content.look.borrow().sort(&mut dials, |d| &d.provider);
         for (i, dial) in dials.iter().enumerate() {
-            let rows = rows_width(dial, count == 1, &mut ink);
+            let rows = rows_width(&dials, i, &mut ink);
             let place = |layout| layout::place(layout, i, count, dial.hands.len(), rows, in_heart);
             let to = pull.map_or_else(|| place(layout), |t| place(Layout::Gauge).toward(place(Layout::Ring), t));
             let mover = self.movers.entry(dial.provider.clone()).or_insert_with(|| Mover::new(to));
@@ -578,6 +611,7 @@ impl Panel {
             }
             moving = true;
         }
+        self.left_of_dials = self.dials_left(content);
         self.is_loose = moving || pull.is_some();
         self.is_loose
     }
@@ -743,6 +777,8 @@ impl Panel {
         let handle = (self.on_edge || self.pull.is_some()) as u8 as f64;
         moving |= self.carry.is_some() || self.stretch.is_some();
         moving |= self.ease("handle", "", 0.0, handle, 16.0, seconds);
+        let corner = if self.stretch.is_some() { 1.0 } else if self.on_corner { 0.8 } else if self.is_near && !is_dragging { 0.35 } else { 0.0 };
+        moving |= self.ease("corner", "", 0.0, corner, 16.0, seconds);
         moving |= self.ease("detail", "", 1.0, 1.0, 16.0, seconds);
         self.is_moving = moving;
     }
@@ -786,9 +822,44 @@ impl Panel {
         self.cheers.front().filter(|c| c.begun.is_some() && self.clock_until.is_none())
     }
 
-    fn confetti(&self, dials: &[Dial]) -> Option<Confetti> {
-        let cheer = self.cheering().filter(|c| c.reset.is_some())?;
-        Some(Confetti { dial: dials.iter().position(|d| d.provider == cheer.provider)?, time: cheer.time() })
+    /// The marks of a dial that was filled up fly off over the desktop.
+    fn throw_confetti(&mut self) {
+        let thrown = self.cheering().filter(|c| c.reset.is_some()).map(|c| (c.provider.clone(), Confetti { time: c.time() }));
+        let Some((provider, confetti)) = thrown.filter(|_| self.alpha() == 1.0) else {
+            self.sky = None;
+            return;
+        };
+        let Some(place) = self.movers.get(&provider).map(Mover::place) else { return };
+        // A small dial throws pieces large enough to see.
+        let zoom = place.scale.max(0.8) * self.scale;
+        let [left, up, right, down] = Sky::REACH.map(|v| (v * zoom).round());
+        let sky = self.sky.take().filter(|s| (s.picture.width, s.picture.height) == ((left + right) as usize, (up + down) as usize));
+        let is_new = sky.is_none();
+        let Some(mut sky) = sky.or_else(|| {
+            let window = crate::app::create_window(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windows_sys::core::w!("QuotaGlass confetti"));
+            Some(Sky { window, picture: Picture::new((left + right) as usize, (up + down) as usize)? })
+        }) else {
+            return;
+        };
+        let mut canvas = Canvas::new(sky.picture.width, sky.picture.height);
+        scatter(&mut canvas, confetti, &provider, (left, up), zoom);
+        sky.picture.pixels_mut().copy_from_slice(&canvas.pixels);
+        let (x, y) = self.corner();
+        let at = |start: i32, points: f64, before: f64| start + (points * self.scale - before).round() as i32;
+        present(sky.window, &sky.picture, at(x, place.x + self.left_of_dials, left), at(y, place.y, up), 1.0, None);
+        if is_new {
+            let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            unsafe {
+                // Right above the card, wherever that is among the windows.
+                if GetWindowLongW(self.window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+                    SetWindowPos(sky.window, HWND_TOPMOST, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
+                } else {
+                    SetWindowPos(sky.window, HWND_BOTTOM, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
+                    SetWindowPos(self.window, HWND_BOTTOM, 0, 0, 0, 0, keep);
+                }
+            }
+        }
+        self.sky = Some(sky);
     }
 
     /// The light on each ring of a dial.
@@ -796,7 +867,7 @@ impl Panel {
         let mut glows = vec![self.glow; dial.hands.len()];
         if let Some(cheer) = self.cheering().filter(|c| c.provider == dial.provider) {
             if cheer.reset.is_some() {
-                let flash = Confetti { dial: 0, time: cheer.time() }.flash();
+                let flash = Confetti { time: cheer.time() }.flash();
                 dial.hands.iter().zip(&mut glows).filter(|(h, _)| is_full(h)).for_each(|(_, g)| g.flash = flash);
             } else {
                 glows[cheer.ring.min(dial.hands.len() - 1)].sweep = cheer.time() / SWEEP_TIME * (MARKS as f64 + 18.0);
@@ -834,17 +905,18 @@ impl Panel {
             is_loose: self.is_loose,
             held: held.and_then(|g| dials.iter().position(|d| d.provider == g.provider)),
             handle: self.value("handle", "").unwrap_or(0.0).max(0.0),
+            corner: self.value("corner", "").unwrap_or(0.0).max(0.0),
             grows_up: self.anchor.grows_up,
             from_right: self.anchor.from_right,
             detail: self.detail,
             clarity: self.value("detail", "").unwrap_or(1.0),
             is_open: self.is_open,
             focus: self.focus,
-            updated: &if content.refreshing { "正在更新".to_owned() } else { updated_text(content.state, now()) },
+            updated: &if content.refreshing { "正在更新".to_owned() } else { updated_text(content.state, self.detail.map_or("", |i| &content.readings[i].id), now()) },
+            refreshing: content.refreshing,
             failure: content.failure,
             is_clock: self.clock_until.is_some(),
             festival: self.festival,
-            confetti: self.confetti(&dials),
         })
     }
 
@@ -881,6 +953,7 @@ impl Panel {
             self.shown = place;
         }
         self.picture = Some(picture);
+        self.throw_confetti();
     }
 
     /// What lies at a point given in pixels from the window's corner.

@@ -18,6 +18,8 @@ pub fn quota_name(q: &Quota) -> String {
 pub enum Line {
     Pair(String, String),
     Group(String),
+    /// A window: its name, what is left, and when it resets.
+    Window([String; 3]),
 }
 
 /// One allowance: a ring, and a line of small text.
@@ -118,7 +120,7 @@ impl Reading {
             }
         }
         let row = |w: &&Quota| {
-            note(format!("{}  {}", quota_name(w), percent(w.remaining)), countdown(w.reset_at, now) + "重置")
+            Line::Window([quota_name(w), percent(w.remaining), countdown(w.reset_at, now) + "重置"])
         };
         let (mut windows, mut lines): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
         if live.is_empty() {
@@ -252,9 +254,12 @@ pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
         .collect()
 }
 
-pub fn updated_text(state: Option<&State>, now: f64) -> String {
+/// When this provider was last heard of, which may be earlier than the last refresh.
+pub fn updated_text(state: Option<&State>, id: &str, now: f64) -> String {
     let Some(state) = state else { return "正在读取额度".into() };
-    match ((now - state.updated_at) / MINUTE) as i64 {
+    let windows = state.providers.iter().filter(|p| p.id == id).flat_map(|p| &p.windows);
+    let read = windows.map(|w| w.observed_at).max_by(f64::total_cmp).unwrap_or(state.updated_at);
+    match ((now - read) / MINUTE) as i64 {
         ..1 => "刚刚更新".into(),
         m @ 1..60 => format!("{m} 分钟前更新"),
         m => format!("{} 小时前更新", m / 60),

@@ -92,7 +92,10 @@ pub fn run(fetch: fn(&str, &str) -> Option<Vec<u8>>) -> std::io::Result<()> {
             std::thread::scope(|s| PAGES.map(|page| s.spawn(move || read(page))).into_iter().flat_map(|t| t.join()).collect())
         })
     };
-    let providers = sources::read_providers();
+    let started = crate::when::now();
+    let codex = std::env::var_os("CODEX_HOME").map_or_else(|| sources::home().join(".codex"), PathBuf::from);
+    let recent = sources::recent_codex_history(&codex.join("sessions"), started);
+    let providers = sources::read_providers(&recent);
     let feeds = web.join().unwrap_or_default();
     let now = crate::when::now();
 
@@ -100,7 +103,7 @@ pub fn run(fetch: fn(&str, &str) -> Option<Vec<u8>>) -> std::io::Result<()> {
     let mut history: Vec<Quota> = read_json(&history_file).unwrap_or_default();
     let before = history.len();
     let newest = history.iter().map(|h| h.observed_at).fold(0.0, f64::max);
-    history.extend(sources::recent_codex_history(&sources::home().join(".codex").join("sessions"), now));
+    history.extend(recent);
     let state = assemble(Readings { providers, feeds }, previous, &history, now);
     for p in state.providers.iter().filter(|p| p.status == "live") {
         history.extend(p.windows.iter().cloned());

@@ -1,5 +1,5 @@
 //! Draws saved situations over a stand-in wallpaper, to look at without a desktop.
-//! cargo run --example gallery -- <folder of state files> <output folder> [scale] [white|dark]
+//! cargo run --example gallery -- <folder of state files> <output folder> [scale] [white|dark|violet]
 
 #[cfg(not(windows))]
 fn main() {}
@@ -22,7 +22,12 @@ fn main() -> std::io::Result<()> {
     let arguments: Vec<String> = std::env::args().collect();
     let (from, to) = (PathBuf::from(&arguments[1]), PathBuf::from(&arguments[2]));
     let scale: f64 = arguments.get(3).and_then(|s| s.parse().ok()).unwrap_or(2.0);
-    let plain = arguments.get(4).map(|name| if name == "white" { [244.0, 246.0, 250.0] } else { [20.0, 21.0, 26.0] });
+    let plain = arguments.get(4).and_then(|name| match &**name {
+        "white" => Some([244.0, 246.0, 250.0]),
+        "dark" => Some([20.0, 21.0, 26.0]),
+        _ => None,
+    });
+    let is_violet = arguments.get(4).is_some_and(|name| name == "violet");
     std::fs::create_dir_all(&to)?;
 
     // Broad bands of color, the kind of picture that shows glass at its best and text at its worst.
@@ -30,7 +35,11 @@ fn main() -> std::io::Result<()> {
         if let Some(color) = plain {
             return color;
         }
-        let bands = [(30.0, 60.0, 190.0), (120.0, 170.0, 235.0), (240.0, 190.0, 150.0), (245.0, 120.0, 95.0), (235.0, 90.0, 160.0), (110.0, 50.0, 190.0)];
+        let bands = if is_violet {
+            [(20.0, 40.0, 110.0), (60.0, 100.0, 200.0), (110.0, 80.0, 190.0), (120.0, 60.0, 160.0), (160.0, 80.0, 150.0), (80.0, 50.0, 130.0)]
+        } else {
+            [(30.0, 60.0, 190.0), (120.0, 170.0, 235.0), (240.0, 190.0, 150.0), (245.0, 120.0, 95.0), (235.0, 90.0, 160.0), (110.0, 50.0, 190.0)]
+        };
         let t = ((y + 60.0 * (x / 170.0).sin() - x * 0.35 + 190.0) / 105.0).clamp(0.0, 4.999);
         let (a, b) = (bands[t as usize], bands[t as usize + 1]);
         let f = ((t.fract() - 0.8) * 5.0).clamp(0.0, 1.0);
@@ -57,13 +66,13 @@ fn main() -> std::io::Result<()> {
         let laid_out = |layout: Layout, ink: &mut Ink| -> Vec<Pose> {
             let in_heart = festival.is_some_and(|f| f.shape == festival::Shape::Heart);
             let pose = |(i, d): (usize, &quotaglass::view::Dial)| {
-                Pose::resting(d, place(layout, i, count, d.hands.len(), rows_width(d, count == 1, ink), in_heart))
+                Pose::resting(d, place(layout, i, count, d.hands.len(), rows_width(&dials, i, ink), in_heart))
             };
             dials.iter().enumerate().map(pose).collect()
         };
         let mut poses = laid_out(Layout::Ring, &mut ink);
         let detail = state.provider.as_ref().and_then(|id| readings.iter().position(|r| r.id == *id));
-        let updated = updated_text(Some(&state), now);
+        let updated = updated_text(Some(&state), state.provider.as_deref().unwrap_or(""), now);
         if let Some(chosen) = &state.provider {
             dials.iter().zip(&mut poses).filter(|(d, _)| d.provider != *chosen).for_each(|(_, p)| p.presence = 0.64);
         }
@@ -71,10 +80,10 @@ fn main() -> std::io::Result<()> {
         let mut scene = Scene {
             readings: &readings, dials: &dials, poses: &poses,
             size: (whole(if below > 0.0 { WIDTH } else { Layout::Ring.width(count) }, scale), whole(Layout::Ring.height() + below, scale)),
-            stage: Layout::Ring.height(), layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, grows_up: false,
-            left: 0.0, from_right: false,
-            detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated,
-            failure: state.failure.as_deref(), is_clock: false, festival, confetti: None,
+            stage: Layout::Ring.height(), layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, corner: if below > 0.0 { 0.8 } else { 0.0 },
+            left: 0.0, grows_up: false, from_right: false,
+            detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated, refreshing: false,
+            failure: state.failure.as_deref(), is_clock: false, festival,
         };
         let backdrop = |size: (f64, f64)| {
             let (w, h) = Backdrop::size(size.0, size.1);
@@ -115,7 +124,6 @@ fn main() -> std::io::Result<()> {
             scene.festival = None;
             let rest = vec![poses.clone()];
             time("nothing moving", &mut scene, &rest, &|_, _| ());
-            time("confetti", &mut scene, &rest, &|s, t| s.confetti = Some(Confetti { dial: 0, time: t * Confetti::TIME }));
         }
         canvases.insert(0, panel);
         if name == "平时" || name == "节日-情人节" {
@@ -147,9 +155,15 @@ fn main() -> std::io::Result<()> {
         }
         if name == "每周到点重置" {
             for t in [0.1, 0.4, 0.9, 1.6] {
-                let mut picture = Canvas::new(w, h);
-                scene.confetti = Some(Confetti { dial: 1, time: t });
-                scene.paint(&mut ink, Some(&behind), &mut None, &mut picture.pixels);
+                // On the desktop this is a window of its own, which reaches further than the card.
+                let around = (150.0 * scale) as usize;
+                let mut picture = Canvas::new(w + 2 * around, h + 2 * around);
+                for (y, row) in canvases[0].pixels.chunks_exact(w).enumerate() {
+                    picture.pixels[(y + around) * (w + 2 * around) + around..][..w].copy_from_slice(row);
+                }
+                let at = |points: f64| (MARGIN + points) * scale + around as f64;
+                let place = poses[1].place;
+                scatter(&mut picture, Confetti { time: t }, &dials[1].provider, (at(place.x), at(place.y)), place.scale * scale);
                 canvases.push(picture);
             }
         }

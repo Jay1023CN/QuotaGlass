@@ -310,7 +310,128 @@ fn read_usage_tool() -> HashMap<&'static str, Provider> {
     ask_json(command, Duration::from_secs(8)).map(|raw| parse_usage_status(&raw, now())).unwrap_or_default()
 }
 
-pub fn read_providers() -> Vec<Provider> {
+/// Where the Claude app keeps its files, installed from the Store or not.
+#[cfg(windows)]
+fn claude_desktop_dirs() -> Vec<PathBuf> {
+    let roaming = env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home().join("AppData/Roaming"));
+    let local = env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home().join("AppData/Local"));
+    let mut dirs = vec![roaming.join("Claude")];
+    for (parent, suffix) in [("Packages", "LocalCache/Roaming/Claude"), ("Claude-Data", "")] {
+        if let Ok(entries) = fs::read_dir(local.join(parent)) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().to_ascii_lowercase().starts_with("claude_") {
+                    dirs.push(entry.path().join(suffix));
+                }
+            }
+        }
+    }
+    dirs
+}
+
+/// One answer the Claude app got from its usage page and kept. The name of the file follows from the address,
+/// so nothing else in there is looked at.
+#[cfg(windows)]
+fn desktop_entry(dir: &Path, key: &str) -> Option<Vec<Quota>> {
+    let hash = crate::system::sha1(key.as_bytes())?;
+    let name = format!("{:016x}_0", u64::from_le_bytes(hash[..8].try_into().ok()?));
+    let path = dir.join("Cache/Cache_Data").join(name);
+    let info = fs::metadata(&path).ok().filter(|m| m.len() <= 1 << 20)?;
+    let at = info.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as f64;
+    let bytes = fs::read(path).ok()?;
+    if u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?) as usize != key.len() {
+        return None;
+    }
+    let body = bytes.get(24..)?.strip_prefix(key.as_bytes())?;
+    let decoded = &mut Vec::new();
+    let data = if body.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        ruzstd::decoding::StreamingDecoder::new(body).ok()?.take(1 << 20).read_to_end(decoded).ok()?;
+        decoded.as_slice()
+    } else {
+        body
+    };
+    let raw = serde_json::Deserializer::from_slice(data).into_iter::<Value>().next()?.ok()?;
+    Some([("five_hour", 300, "5h"), ("seven_day", 10080, "7d")].into_iter().filter_map(|(k, n, label)| {
+        Quota::new(format!("claude:{k}"), label, raw[k]["utilization"].as_f64(), epoch_ms(&raw[k]["resets_at"]), Some(n), at)
+    }).collect())
+}
+
+#[cfg(windows)]
+fn claude_desktop(dir: &Path) -> Vec<Vec<Quota>> {
+    let Some(history) = read_json::<Value>(&dir.join("plan-usage-history.json")) else { return vec![] };
+    let Some(org) = history["samples"].as_array().and_then(|rows| rows.last()).and_then(|s| s["org"].as_str()) else { return vec![] };
+    if org.len() != 36 || !org.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+        return vec![];
+    }
+    ["?via=plan&pace=1", "?cedar_ember=1&skip_spend=1", "?starry_waterfall=code_usage_band&skip_spend=1", ""]
+        .into_iter().filter_map(|query| desktop_entry(dir, &format!("1/0/https://claude.ai/api/organizations/{org}/usage{query}")))
+        .collect()
+}
+
+/// What the usage tool saved for Antigravity.
+pub fn agy_cache(raw: &Value) -> Vec<Quota> {
+    let Some(at) = epoch_ms(&raw["fetched_at"]) else { return vec![] };
+    let contains = |list: &Value, item: &str| list.as_array().is_some_and(|rows| rows.iter().any(|v| v == item));
+    let mut out = Vec::new();
+    for group in raw["groups"].as_array().into_iter().flatten() {
+        let Some(name) = group["name"].as_str().filter(|s| !s.is_empty()) else { continue };
+        if contains(&raw["carried_groups"], name) { continue }
+        for (k, period, n, label) in [("five_hour", "session", 300, "5h"), ("weekly", "weekly", 10080, "7d")] {
+            if contains(&group["unknown_periods"], period) { continue }
+            let Some(left) = group[k]["remaining_percent"].as_f64() else { continue };
+            let mut reset = epoch_ms(&group[k]["resets_at"]);
+            let mut observed = at;
+            if k == "weekly" {
+                reset = reset.or_else(|| epoch_ms(&group["weekly_resets_at"]));
+                observed = epoch_ms(&group["weekly_fetched_at"]).unwrap_or(at);
+            }
+            if let Some(q) = Quota::new(format!("antigravity:{name}:{label}"), label, Some(100.0-left), reset, Some(n), observed) {
+                out.push(Quota { group: Some(name.into()), ..q });
+            }
+        }
+    }
+    out
+}
+
+/// The newest of these readings that is still about the present.
+fn newest(id: &str, sources: Vec<Vec<Quota>>, now: f64) -> Provider {
+    let (mut windows, mut time) = (Vec::new(), 0.0);
+    for mut rows in sources {
+        rows.retain(|w| w.reset_at > now && w.observed_at > 0.0 && w.observed_at <= now + MINUTE);
+        let read = read_at(&rows);
+        if read > time {
+            (windows, time) = (rows, read);
+        }
+    }
+    provider(id, if windows.is_empty() { "unavailable" } else if now - time > STALE { "stale" } else { "live" }, windows)
+}
+
+fn read_at(windows: &[Quota]) -> f64 {
+    windows.iter().map(|w| w.observed_at).fold(0.0, f64::max)
+}
+
+/// What the providers' own apps left on this disk. It stands in for a provider that cannot be asked right now.
+fn read_local(recent: &[Quota], now: f64) -> Vec<Provider> {
+    let file = |path: PathBuf| read_json::<Value>(&path).unwrap_or_default();
+    let usage = home().join(".usage");
+    let mut saved = parse_usage_status(&file(usage.join("quota_snapshot.json")), now);
+    let mut saved = |id: &str| saved.remove(id).map(|p| p.windows).unwrap_or_default();
+    let latest = read_at(recent);
+    let mut logged: Vec<Quota> = Vec::new();
+    for w in recent.iter().filter(|w| w.observed_at == latest) {
+        logged.retain(|old| old.id != w.id);
+        logged.push(w.clone());
+    }
+    let hook = file(claude_settings().with_file_name("usage-status.json"));
+    #[allow(unused_mut)]
+    let mut claude = vec![parse_claude(&hook, epoch_ms(&hook["_received_at_ts"]).unwrap_or_default()), saved("claude")];
+    #[cfg(windows)]
+    claude.extend(claude_desktop_dirs().iter().flat_map(|dir| claude_desktop(dir)));
+    let antigravity = vec![agy_cache(&file(usage.join("agy_quota_cache.json"))), saved("antigravity")];
+    vec![newest("codex", vec![logged, saved("codex")], now), newest("claude", claude, now), newest("antigravity", antigravity, now)]
+}
+
+/// Ask every provider. `recent` is what Codex logged lately.
+pub fn read_providers(recent: &[Quota]) -> Vec<Provider> {
     let (codex, antigravity) = (std::thread::spawn(read_codex), std::thread::spawn(read_antigravity));
     let mut all: Vec<Provider> = [
         ("codex", codex.join().ok().flatten()),
@@ -320,11 +441,14 @@ pub fn read_providers() -> Vec<Provider> {
     .into_iter()
     .map(|(id, found)| found.unwrap_or_else(|| provider(id, "unavailable", Vec::new())))
     .collect();
-    if all.iter().any(|p| p.status != "live") {
-        let mut spare = read_usage_tool();
-        for p in &mut all {
-            let Some(other) = spare.remove(&*p.id) else { continue };
-            if p.status == "unavailable" || (p.status == "stale" && other.status == "live") {
+    // Whoever did not answer is read from what its own app saved here, then from the optional usage tool.
+    let tool = || read_usage_tool().into_values().collect();
+    for spare in [&(|| read_local(recent, now())) as &dyn Fn() -> Vec<Provider>, &tool] {
+        if all.iter().all(|p| p.status == "live") {
+            break;
+        }
+        for other in spare() {
+            if let Some(p) = all.iter_mut().find(|p| p.id == other.id && p.status != "live" && read_at(&other.windows) > read_at(&p.windows)) {
                 *p = other;
             }
         }
@@ -485,4 +609,54 @@ pub fn connect_claude(settings: &Path, program: &Path) -> Connected {
         fs::rename(&temporary, settings)
     };
     if save().is_ok() { Connected::Done } else { Connected::Failed }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_antigravity_reading_leaves_out_what_it_does_not_know() {
+        let at = "2026-12-24T12:00:00Z";
+        let raw = json!({ "fetched_at": at, "carried_groups": ["Old"], "groups": [
+            { "name": "Gemini", "five_hour": { "remaining_percent": 60, "resets_at": "2026-12-24T14:00:00Z" },
+              "weekly": { "remaining_percent": 30, "resets_at": "2026-12-28T12:00:00Z" }, "unknown_periods": ["weekly"] },
+            { "name": "Old", "five_hour": { "remaining_percent": 1, "resets_at": "2026-12-24T14:00:00Z" } },
+        ] });
+        let windows = agy_cache(&raw);
+        assert_eq!(windows.len(), 1);
+        assert_eq!((windows[0].remaining, windows[0].minutes(), windows[0].observed_at), (60.0, 300, parse_iso(at).unwrap()));
+    }
+
+    #[test]
+    fn the_newest_reading_that_still_counts_wins() {
+        let now = 1_798_122_000_000.0;
+        let window = |used, reset, at| vec![Quota::new("claude:seven_day".into(), "7d", Some(used), Some(reset), Some(10080), at).unwrap()];
+        let (old, new) = (window(10.0, now + 9e6, now - 60.0 * MINUTE), window(20.0, now + 9e6, now - MINUTE));
+        let over = window(30.0, now - 1.0, now);
+        let p = newest("claude", vec![old.clone(), over.clone(), new], now);
+        assert_eq!((&*p.status, p.windows[0].used), ("live", 20.0));
+        assert_eq!(newest("claude", vec![over.clone(), old], now).status, "stale");
+        assert_eq!(newest("claude", vec![over], now).status, "unavailable");
+    }
+
+    /// The Claude app is a browser, and this is how it keeps one answer.
+    #[cfg(windows)]
+    #[test]
+    fn the_claude_app_left_its_last_answer() {
+        let dir = env::temp_dir().join(format!("quotaglass-claude-{}", std::process::id()));
+        fs::create_dir_all(dir.join("Cache/Cache_Data")).unwrap();
+        let org = "00000000-0000-4000-8000-000000000000";
+        fs::write(dir.join("plan-usage-history.json"), json!({ "samples": [{ "org": org }] }).to_string()).unwrap();
+        let key = format!("1/0/https://claude.ai/api/organizations/{org}/usage");
+        let hash = crate::system::sha1(key.as_bytes()).unwrap();
+        let mut entry = vec![0u8; 24];
+        entry[12..16].copy_from_slice(&(key.len() as u32).to_le_bytes());
+        entry.extend(key.as_bytes());
+        entry.extend(br#"{"five_hour":{"utilization":22,"resets_at":"2026-12-24T14:00:00Z"},"seven_day":null}more"#);
+        fs::write(dir.join(format!("Cache/Cache_Data/{:016x}_0", u64::from_le_bytes(hash[..8].try_into().unwrap()))), entry).unwrap();
+        let found = claude_desktop(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((found.len(), found[0].len(), found[0][0].remaining), (1, 1, 78.0));
+    }
 }

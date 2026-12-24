@@ -34,15 +34,13 @@ export function enrichProviders(providers,previous,history,now){return providers
  const bank=p.id==='codex'&&p.status==='live'?bankedPlan(p.windows.find(w=>w.durationMinutes===10080),p.banked,history,now):null;
  return {...what,windows:providerPlan(what.windows,history,now),bankPlan:bank};
 });}
-export function normalizedResetSignal(body,now=Date.now()){
- const d=body?.data??{};const valid=s=>s?.source?.author?.toLowerCase()==='thsottiaux'&&/^https:\/\/x\.com\/thsottiaux\/status\/\d+$/.test(s?.source?.url??'');
- const s=d.scheduled_reset;const when=epochMs(s?.scheduled_at??s?.expected_at??s?.reset_at);const age=epochMs(s?.announced_at??body?.meta?.generated_at);
- // Only a structured future schedule from a canonical source is shown as an unconfirmed reminder; it cannot affect the budget.
- const scheduled=valid(s)&&when&&when>now&&when<now+7*24*HOUR&&age&&age<=now&&age>now-7*24*HOUR?{at:when,url:s.source.url}:null;
- const latest=valid(d.latest_reset)?{type:d.latest_reset.reset_type==='banked'?'banked':'regular',at:epochMs(d.latest_reset.announced_at),url:d.latest_reset.source.url}:null;
- return {scheduled,latest,watch:!!d.active_watch,checkedAt:now};
-}
 export function duration(ms){if(!finite(ms)||ms<0)return '—';const m=Math.max(0,Math.round(ms/60000));if(m<60)return `${m}m`;const h=Math.floor(m/60);return h<24?`${h}h ${m%60}m`:`${Math.floor(h/24)}d ${h%24}h`;}
+// Nobody redeems a credit asleep, and little is used overnight: wait for morning, or go the evening before if that is too late.
+function wakingTime(t,latest,now){
+ const d=new Date(t);if(d.getHours()>=8)return t;
+ const morning=new Date(t).setHours(8,0,0,0);if(morning<=latest)return morning;
+ return Math.max(now,new Date(t).setHours(-1,0,0,0));
+}
 // A reset credit is not quota until the user redeems it and the account confirms a new window.
 export function bankedPlan(weekly,banked,history,now=Date.now()){
  if(!weekly||!banked||!Number.isInteger(banked.availableCount)||banked.availableCount<=0)return null;
@@ -52,5 +50,5 @@ export function bankedPlan(weekly,banked,history,now=Date.now()){
  const f=forecast(weekly,history,now),buffer=Math.min(2*HOUR,(earliest-now)/2),lastSafe=earliest-buffer;
  if(normal<=lastSafe&&(!f.eta||f.eta>=normal))return {count:banked.availableCount,expiresAt:earliest,advice:'wait-for-natural-reset',plannedAt:lastSafe};
  const target=f.state==='depleting'&&f.eta?Math.min(lastSafe,Math.max(now,f.eta-0.5*HOUR)):lastSafe;
- return {count:banked.availableCount,expiresAt:earliest,advice:earliest-now<2*HOUR?'review-now':'manual-review-before-expiry',plannedAt:target};
+ return {count:banked.availableCount,expiresAt:earliest,advice:earliest-now<2*HOUR?'review-now':'manual-review-before-expiry',plannedAt:wakingTime(target,lastSafe,now)};
 }

@@ -42,6 +42,8 @@ pub struct Festival {
     /// Colors taken in turn, `run` marks at a time. Empty keeps each provider's own.
     pub palette: &'static [u32],
     pub run: usize,
+    /// Only every nth mark takes a color, like bulbs on a string; the others keep their provider's.
+    pub every: usize,
     pub shape: Shape,
     pub motion: Motion,
     pub reversed: bool,
@@ -87,7 +89,7 @@ fn lunar(day: i64) -> Option<usize> {
 }
 
 const fn dress(name: &'static str, palette: &'static [u32], run: usize, shape: Shape, motion: Motion) -> Option<Festival> {
-    Some(Festival { name, palette, run, shape, motion, reversed: false })
+    Some(Festival { name, palette, run, every: 1, shape, motion, reversed: false })
 }
 
 pub fn on(now: Local, all_full: bool) -> Option<Festival> {
@@ -115,7 +117,9 @@ pub fn on(now: Local, all_full: bool) -> Option<Festival> {
         1001 => dress("国庆", &[0xFFD84A, RED, RED, RED, RED, RED, RED, RED, RED], 1, Rays(9), Twinkle),
         1024 => dress("10 月 24 日", &[0x3BE37E], 1, Digits(BITS), Chase),
         1031 => dress("万圣节", &[0xFF8A1F, 0xA45BFF], 6, Ring, Twinkle),
-        1224 | 1225 => dress("圣诞", &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], 3, Ring, Twinkle),
+        1224 | 1225 => Some(Festival {
+            name: "圣诞", palette: &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], run: 1, every: 6, motion: Twinkle, ..Default::default()
+        }),
         1231 => dress("12 月 31 日", &[0xFFE3A0], 1, Ring, Chase),
         _ if all_full => {
             dress("三家都满格", &[0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], 12, Ring, Chase)
@@ -152,7 +156,14 @@ fn heart() -> &'static [(f64, f64)] {
 }
 
 impl Festival {
+    /// Which of the marks that dress up this one is.
+    fn bulb(&self, i: usize) -> Option<usize> {
+        let every = self.every.max(1);
+        (i % every == 0).then_some(i / every)
+    }
+
     pub fn color(&self, i: usize) -> Option<[f64; 3]> {
+        let i = self.bulb(i)?;
         let hex = self.palette.get(i / self.run.max(1) % self.palette.len().max(1))?;
         Some([16, 8, 0].map(|shift| (hex >> shift & 0xFF) as f64 / 255.0))
     }
@@ -160,6 +171,7 @@ impl Festival {
     /// How much brighter (up to 1) or fainter (down to -1) a mark is. `strength` fades the movement in and out,
     /// and `phase` slows down with it, so everything comes to rest gently.
     pub fn glow(&self, i: usize, phase: f64, strength: f64) -> f64 {
+        let Some(i) = self.bulb(i) else { return 0.0 };
         let group = i / self.run.max(1);
         strength
             * match self.motion {

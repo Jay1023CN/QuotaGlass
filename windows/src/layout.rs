@@ -25,7 +25,7 @@ impl Layout {
     /// The part of the glass that holds the dials.
     pub fn height(self) -> f64 {
         match self {
-            Layout::Ring => 162.0,
+            Layout::Ring => 164.0,
             Layout::Gauge => 136.0,
             Layout::Hero => 206.0,
         }
@@ -33,7 +33,7 @@ impl Layout {
 
     /// One provider alone is a small widget.
     pub fn width(self, count: usize) -> f64 {
-        if count > 1 { WIDTH } else { 162.0 }
+        if count > 1 { WIDTH } else { 164.0 }
     }
 }
 
@@ -83,7 +83,9 @@ impl Place {
 
 /// The place of dial `i` of `count`, whose small text has `rows` lines and is `width` wide.
 pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, in_heart: bool) -> Place {
-    let across = layout.width(count) * (i as f64 + 0.5) / count.max(1) as f64;
+    // Three columns stand a little apart from the edges, two and one in the middle of their share.
+    let inset = if count > 2 { 4.0 } else { 0.0 };
+    let across = inset + (layout.width(count) - 2.0 * inset) * (i as f64 + 0.5) / count.max(1) as f64;
     let new = |x, y, scale, gauge, logo_y, logo_size, number_y, number_size, number_alpha, rows_x: f64, rows_y: f64| Place {
         x, y, scale, gauge, logo_y, logo_size, number_y, number_size, number_alpha,
         rows_x: rows_x - x,
@@ -94,9 +96,9 @@ pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, in
             let y = if count < 3 { 96.0 } else if i == 1 { 53.0 } else { 140.0 };
             new(184.0, y, 0.52, 0.0, 0.0, 28.0, 0.0, 20.0, 0.0, 218.0, y - ROW * rows as f64 / 2.0)
         }
-        Layout::Hero => new(81.0, 82.0, 1.34, 0.0, -16.0, 14.0, 7.0, 28.0, 1.0, 81.0 - width / 2.0, 159.0),
-        Layout::Gauge => new(across, 57.0, 0.9, 1.0, -19.0, 14.0, 4.0, 28.0, 1.0, across - width / 2.0, 81.0),
-        Layout::Ring => new(across, 55.0, 0.87, 0.0, -16.0, 14.0, 7.0, 28.0, 1.0, across - width / 2.0, 105.0),
+        Layout::Hero => new(81.0, 82.0, 1.34, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, 81.0 - width / 2.0, 159.0),
+        Layout::Gauge => new(across, 57.0, 0.9, 1.0, -19.5, 17.0, 5.0, 28.0, 1.0, across - width / 2.0, 81.0),
+        Layout::Ring => new(across, 56.0, 0.87, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, across - width / 2.0, 106.0),
     };
     // A heart narrows downward, so the number moves up and the mark goes under it.
     // Two hearts leave room for the mark alone; the rows below still say every number.
@@ -314,7 +316,7 @@ mod tests {
 
     #[test]
     fn the_edge_gives_a_little_and_snaps() {
-        assert_eq!((pulled(136.0), pulled(162.0)), (0.0, 1.0));
+        assert_eq!((pulled(136.0), pulled(164.0)), (0.0, 1.0));
         assert!(pulled(100.0) > -0.18 && pulled(400.0) < 1.18);
         assert_eq!((released(0.2, 0.0), released(0.2, 400.0)), (Layout::Gauge, Layout::Ring));
     }
@@ -324,10 +326,10 @@ mod tests {
         for count in 1..=3 {
             for (layout, _) in LAYOUTS.into_iter().filter(|(l, _)| count > 1 || *l != Layout::Hero) {
                 for i in 0..count {
-                    let p = place(layout, i, count, 2, 108.0, false);
+                    let p = place(layout, i, count, 2, 100.0, false);
                     let (left, right) = (p.x - 53.0 * p.scale, p.x + 53.0 * p.scale);
                     assert!(left >= 8.0 && right <= layout.width(count) - 8.0, "{layout:?} {i}/{count}");
-                    assert!(p.x + p.rows_x >= 3.0 && p.x + p.rows_x + 108.0 <= layout.width(count) - 3.0, "{layout:?} {i}/{count}");
+                    assert!(p.x + p.rows_x >= 3.0 && p.x + p.rows_x + 100.0 <= layout.width(count) - 3.0, "{layout:?} {i}/{count}");
                     assert!(p.y + p.rows_y + 2.0 * ROW <= layout.height() - 12.0);
                 }
             }

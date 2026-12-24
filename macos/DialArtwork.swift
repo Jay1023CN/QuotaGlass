@@ -40,6 +40,8 @@ private let marks: [String: NSImage] = Dictionary(uniqueKeysWithValues: ["codex"
     }
     return (id, NSImage(size: NSSize(width: 36, height: 36), flipped: false) { rect in
         withShadow { white.draw(in: rect.insetBy(dx: 4.5, dy: 4.5)) }
+        // Once more, or thin strokes turn gray at this size.
+        white.draw(in: rect.insetBy(dx: 4.5, dy: 4.5))
         return true
     })
 })
@@ -67,21 +69,35 @@ func withShadow(_ draw: () -> Void) {
     NSGraphicsContext.restoreGraphicsState()
 }
 
-/// A figure with a smaller percent sign, centered as one.
+/// A figure with a smaller percent sign, centered as one. Its outlines come from one font size and are scaled from there:
+/// a dial on the move asks for a new size every frame, and the system would keep a font for each of them.
 func figure(_ value: String, center: NSPoint, size: Double, opacity: Double) {
-    let isPercent = value.hasSuffix("%")
-    let line = NSMutableAttributedString(string: value, attributes: [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold),
-        .foregroundColor: NSColor.white.withAlphaComponent(opacity),
-    ])
-    if isPercent {
-        line.addAttributes([
-            .font: NSFont.systemFont(ofSize: size * 0.52, weight: .semibold),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.8 * opacity),
-        ], range: NSRange(location: line.length - 1, length: 1))
+    let full = 32.0, font = NSFont.monospacedDigitSystemFont(ofSize: full, weight: .bold)
+    let line = NSMutableAttributedString(string: value, attributes: [.font: font])
+    if value.hasSuffix("%") {
+        let small = NSFont.systemFont(ofSize: full * 0.5, weight: .bold)
+        line.addAttribute(.font, value: small, range: NSRange(location: line.length - 1, length: 1))
     }
     let bounds = line.size()
-    withShadow { line.draw(at: NSPoint(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2)) }
+    withShadow {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.translateBy(x: center.x, y: center.y)
+        context.scaleBy(x: size / full, y: -size / full)
+        context.translateBy(x: -bounds.width / 2, y: bounds.height / 2 - font.ascender)
+        for run in CTLineGetGlyphRuns(CTLineCreateWithAttributedString(line)) as! [CTRun] {
+            let count = CTRunGetGlyphCount(run), all = CFRange(location: 0, length: count)
+            var glyphs = [CGGlyph](repeating: 0, count: count), places = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, all, &glyphs)
+            CTRunGetPositions(run, all, &places)
+            let face = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as! CTFont
+            for (glyph, place) in zip(glyphs, places) {
+                var move = CGAffineTransform(translationX: place.x, y: place.y)
+                if let outline = CTFontCreatePathForGlyph(face, glyph, &move) { context.addPath(outline) }
+            }
+            NSColor.white.withAlphaComponent(CTFontGetSize(face) < full ? 0.8 * opacity : opacity).setFill()
+            context.fillPath()
+        }
+    }
 }
 
 /// `lit` may end between two marks: the leading one then fades in, which keeps a moving ring smooth.
@@ -130,23 +146,5 @@ extension NSColor {
         self.init(
             srgbRed: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, alpha: 1
         )
-    }
-}
-
-func dialArtwork(_ dial: Dial, look: Festival, gauge: Bool = false) -> NSImage {
-    NSImage(size: NSSize(width: 112, height: gauge ? 82 : 112), flipped: true) { rect in
-        let center = CGPoint(x: rect.midX, y: gauge ? 57 : rect.midY)
-        for (index, hand) in dial.hands.enumerated() {
-            let outer = index == dial.hands.count - 1
-            let remaining = hand.remaining ?? 0
-            let lit = remaining > 0 ? min(72, max(1, Int((remaining * 0.72).rounded()))) : 0
-            let low = remaining <= 10
-            let tint = Tint.of(dial.provider)
-            drawRing(outer ? .outer : .inner, center: center, lit: Double(lit), opening: gauge ? 1 : 0,
-                     tint: low ? .red : outer ? tint : tint.inner, isLow: low, look: look, glow: Glow())
-        }
-        drawLogo(dial.provider, center: CGPoint(x: center.x, y: center.y - 13), size: 13)
-        figure(dial.tightest.value, center: CGPoint(x: center.x, y: center.y + 7), size: 26, opacity: 1)
-        return true
     }
 }

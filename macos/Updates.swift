@@ -12,6 +12,9 @@ final class Updates {
     private let queue = DispatchQueue(label: "com.quotaglass.updates")
     private var checking = false
     private var timer: Timer?
+    /// A newer version someone has not installed yet. Looking on its own says so once and never opens a window.
+    private(set) var waiting: String?
+    var onFound: ((String) -> Void)?
     var automaticallyInstalls: Bool {
         get { UserDefaults.standard.bool(forKey: "automaticallyInstallsUpdates") }
         set { UserDefaults.standard.set(newValue, forKey: "automaticallyInstallsUpdates") }
@@ -58,7 +61,9 @@ final class Updates {
                 DispatchQueue.main.async {
                     self.checking = false
                     if let release, release.version.compare(installed, options: .numeric) == .orderedDescending {
-                        self.offer(release)
+                        let isNew = self.waiting != release.version
+                        self.waiting = release.version
+                        if manual || self.automaticallyInstalls { self.offer(release) } else if isNew { self.onFound?(release.version) }
                     } else if manual {
                         self.message("没有可用的更新", detail: "QuotaGlass \(installed)")
                     }
@@ -74,6 +79,7 @@ final class Updates {
 
     private func offer(_ release: Release) {
         if !automaticallyInstalls {
+            NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "QuotaGlass \(release.version) 可以更新"
             alert.informativeText = String((release.body ?? "").prefix(380))
@@ -96,6 +102,7 @@ final class Updates {
     }
 
     private func message(_ title: String, detail: String) {
+        NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail

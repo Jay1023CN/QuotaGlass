@@ -1,5 +1,5 @@
 import AppKit
-import WidgetKit
+import ServiceManagement
 
 enum GlassStyle: String, CaseIterable {
     case clear, regular, shaded
@@ -40,7 +40,7 @@ private func glass(around content: NSView, radius: Double) -> NSView {
     return container
 }
 
-private extension NSPanel {
+extension NSPanel {
     func makeClear() {
         isOpaque = false
         backgroundColor = .clear
@@ -58,16 +58,32 @@ private extension NSPanel {
     }
 }
 
-/// The window is as large as the panel can get and stays that way; only the glass inside it changes size.
+/// The window is as large as the card can get and stays that way; only the glass inside it changes size.
+/// A margin around it leaves room for the shadow of the glass, which would otherwise end in straight lines.
 final class GlassPanel: NSPanel {
     let view: PanelView
     var onCancel: (() -> Void)?
     private let pane: NSView
+    /// Where the card's top belongs, while it is moved up to keep an open detail on the screen.
+    private var home: Double?
+    private static let margin = 40.0
+
+    /// The top left corner of the card in `window`.
+    static func corner(of window: NSWindow) -> NSPoint {
+        NSPoint(x: window.frame.minX + margin, y: window.frame.maxY - margin)
+    }
+
+    func place(at corner: NSPoint) {
+        home = nil
+        setFrameTopLeftPoint(NSPoint(x: corner.x - Self.margin, y: corner.y + Self.margin))
+    }
+
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 
     func applyGlass(_ style: GlassStyle) {
         if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
             glass.style = style == .clear ? .clear : .regular
-            glass.tintColor = style == .shaded ? NSColor.black.withAlphaComponent(0.28) : nil
+            glass.tintColor = NSColor.black.withAlphaComponent(style == .shaded ? 0.42 : style == .regular ? 0.2 : 0.06)
         } else if let blur = pane.subviews.first as? NSVisualEffectView {
             switch style {
             case .clear: blur.alphaValue = 0.45
@@ -79,16 +95,16 @@ final class GlassPanel: NSPanel {
 
     init(model: Model, showMenu: @escaping () -> Void) {
         view = PanelView(model: model, showMenu: showMenu)
-        let holder = PaneView(frame: NSRect(origin: .zero, size: view.size))
+        let holder = PaneView(frame: NSRect(origin: .zero, size: view.size * view.zoom))
         holder.addSubview(view)
-        pane = glass(around: holder, radius: Metrics.radius)
+        pane = glass(around: holder, radius: Metrics.radius * view.zoom)
         super.init(
-            contentRect: NSRect(origin: .zero, size: view.room), styleMask: [.borderless, .nonactivatingPanel],
+            contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
         title = "QuotaGlass"
         makeClear()
-        let root = PaneView(frame: NSRect(origin: .zero, size: view.room))
+        let root = PaneView(frame: .zero)
         root.addSubview(pane)
         contentView = root
         view.onSize = { [weak self] in self?.fit() }
@@ -105,25 +121,39 @@ final class GlassPanel: NSPanel {
         if !view.cancelDrag() { onCancel?() }
     }
 
-    /// What can be seen of the window.
+    /// The card, without the margin.
     var visibleFrame: NSRect {
-        NSRect(x: frame.minX, y: frame.maxY - view.size.height, width: view.size.width, height: view.size.height)
+        let size = view.size * view.zoom, corner = Self.corner(of: self)
+        return NSRect(x: corner.x, y: corner.y - size.height, width: size.width, height: size.height)
     }
 
     /// Gives the glass the view's size, keeping the top left corner where it is.
     private func fit() {
-        let room = view.room
-        if room != frame.size {
-            setFrame(NSRect(x: frame.minX, y: frame.maxY - room.height, width: room.width, height: room.height), display: false)
+        let zoom = view.zoom, room = view.room * zoom, margin = Self.margin
+        let needed = NSSize(width: room.width + margin * 2, height: room.height + margin * 2)
+        if needed != frame.size {
+            setFrame(NSRect(x: frame.minX, y: frame.maxY - needed.height, width: needed.width, height: needed.height), display: false)
         }
-        let size = NSSize(width: view.size.width.rounded(), height: view.size.height.rounded())
-        if pane.frame.size != size { pane.frame = NSRect(origin: .zero, size: size) }
+        let size = NSSize(width: (view.size.width * zoom).rounded(), height: (view.size.height * zoom).rounded())
+        let place = NSRect(origin: NSPoint(x: margin, y: margin), size: size)
+        if pane.frame != place { pane.frame = place }
+        if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
+            if glass.cornerRadius != Metrics.radius * zoom { glass.cornerRadius = Metrics.radius * zoom }
+        } else { pane.layer?.cornerRadius = Metrics.radius * zoom }
         view.frame = NSRect(origin: .zero, size: room)
-        // A panel that grows at the right edge of the screen moves left instead of leaving it.
-        if isVisible, let edge = screen?.visibleFrame.maxX, frame.minX + size.width > edge - 8, !view.isPulling {
-            setFrameOrigin(NSPoint(x: max(screen?.visibleFrame.minX ?? 0, edge - 8 - size.width), y: frame.minY))
-        }
+        view.setBoundsSize(view.room)
+        guard isVisible, !view.isPulling, let bounds = screen?.visibleFrame else { return }
+        // A card that opens past the bottom of the screen moves up for as long as it is open.
+        let corner = Self.corner(of: self), wanted = home ?? corner.y
+        let x = max(bounds.minX, min(corner.x, bounds.maxX - size.width))
+        let top = min(bounds.maxY, max(wanted, bounds.minY + size.height))
+        if x != corner.x || top != corner.y { self.place(at: NSPoint(x: x, y: top)) }
+        home = top == wanted ? nil : wanted
     }
+}
+
+private func * (size: NSSize, factor: Double) -> NSSize {
+    NSSize(width: size.width * factor, height: size.height * factor)
 }
 
 /// Holds its content from the top left corner.
@@ -292,7 +322,7 @@ final class StatusIcon: NSObject {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model: Model
     private let updates = Updates()
     private let defaults = UserDefaults.standard
@@ -322,6 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onLook = { [weak self] in
             for panel in [self?.popup, self?.desktop] { panel?.view.rearrange() }
         }
+        model.onZoom = { [weak self] in
+            for panel in [self?.popup, self?.desktop] { panel?.view.rescale() }
+        }
         model.onChange = { [weak self] in self?.modelChanged() }
         // A demo starts from whatever its last run left behind; a fixed state shows its capsule every time.
         lastEvent = model.still ? 0 : model.demo
@@ -330,7 +363,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         modelChanged()
         if model.onDesktop { showDesktop() }
         model.start()
-        if !model.demo { updates.start() }
+        if !model.demo {
+            updates.onFound = { [weak self] version in self?.icon.say("新版 \(version) 可以更新，右键图标", about: "") }
+            updates.start()
+        }
         if let openingURL {
             self.openingURL = nil
             open(openingURL)
@@ -346,10 +382,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func open(_ url: URL) {
         switch url.host {
         case "refresh": refresh()
-        case "widget":
-            do {
-                if try WidgetPage.apply(url) { WidgetCenter.shared.reloadTimelines(ofKind: "QuotaGlass") }
-            } catch { NSLog("Couldn't update QuotaGlass widget: %@", error.localizedDescription) }
         case "panel":
             let provider = url.lastPathComponent
             openPopup(showing: ["codex", "claude", "antigravity"].contains(provider) ? provider : nil)
@@ -380,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if popup != nil {
             closePopup()
         } else {
-            openPopup(showing: icon.provider)
+            openPopup(showing: icon.provider.flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 
@@ -396,12 +428,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         closePopup()
         let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
         panel.applyGlass(glassStyle)
+        panel.view.refresh = { [weak self] in self?.refresh() }
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.onCancel = { [weak self] in self?.closePopup() }
         panel.view.open(provider)
         panel.view.settleSize()
-        panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor, width: panel.view.size.width), y: anchor.minY - 6))
+        panel.place(at: NSPoint(x: panelX(under: anchor, width: panel.visibleFrame.width), y: anchor.minY - 6))
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         panel.fade(to: 1, duration: 0.16)
@@ -449,39 +482,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showDesktop() {
         let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
         panel.applyGlass(glassStyle)
+        panel.view.refresh = { [weak self] in self?.refresh() }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
-        let saved = defaults.object(forKey: "left").map { _ in
-            NSPoint(x: defaults.double(forKey: "left"), y: defaults.double(forKey: "top"))
+        let size = panel.visibleFrame.size
+        let saved = defaults.object(forKey: "cardLeft").map { _ in
+            NSPoint(x: defaults.double(forKey: "cardLeft"), y: defaults.double(forKey: "cardTop"))
         }
-        let screen = saved.flatMap { point in NSScreen.screens.first { $0.frame.contains(point) } } ?? NSScreen.main
-        if let bounds = screen?.visibleFrame {
-            let point = saved ?? NSPoint(x: bounds.minX + 20, y: bounds.maxY - 20)
-            panel.setFrameTopLeftPoint(NSPoint(
-                x: max(bounds.minX, min(point.x, bounds.maxX - panel.view.size.width)),
-                y: max(bounds.minY + panel.view.size.height, min(point.y, bounds.maxY))
-            ))
+        let point = saved.flatMap { point in
+            NSScreen.screens.contains { $0.frame.insetBy(dx: -1, dy: -1).contains(point) } ? point : nil
+        } ?? Widgets.freePlace(for: size)
+        panel.place(at: point)
+        panel.view.onCarried = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            let corner = GlassPanel.corner(of: panel)
+            self.defaults.set(corner.x, forKey: "cardLeft")
+            self.defaults.set(corner.y, forKey: "cardTop")
         }
-        panel.delegate = self
         desktop = panel
         applyLevel()
         panel.orderFrontRegardless()
     }
 
     private func applyLevel() {
-        desktop?.level = floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        desktop?.level = floating ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 2)
     }
 
     @objc private func toggleFloating() {
         floating.toggle()
         applyLevel()
         desktop?.orderFrontRegardless()
-    }
-
-    func windowDidMove(_ notification: Notification) {
-        guard let desktop else { return }
-        defaults.set(desktop.frame.minX, forKey: "left")
-        defaults.set(desktop.frame.maxY, forKey: "top")
     }
 
     // MARK: More menu
@@ -508,6 +538,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if connected > 0, connected < readings.count {
             add("显示还没连接的", #selector(toggleUnconnected), on: model.showsAll)
         }
+        let sizeMenu = NSMenu()
+        for (title, zoom) in [("和系统中号组件一样", 1.0), ("大一点", 1.25), ("更大", 1.5)] {
+            let entry = sizeMenu.addItem(withTitle: title, action: #selector(changeSize), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = zoom
+            entry.state = abs(model.zoom - zoom) < 0.01 ? .on : .off
+        }
+        menu.addItem(withTitle: "大小", action: nil, keyEquivalent: "").submenu = sizeMenu
         let glassMenu = NSMenu()
         for style in GlassStyle.allCases {
             let entry = glassMenu.addItem(withTitle: style.title, action: #selector(changeGlass), keyEquivalent: "")
@@ -517,18 +555,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let glassItem = menu.addItem(withTitle: "玻璃", action: nil, keyEquivalent: "")
         glassItem.submenu = glassMenu
-        add("隐藏时钟", #selector(showClock))
         menu.addItem(.separator())
-        add("固定在桌面", #selector(toggleDesktop), on: model.onDesktop)
-        add("桌面面板保持在最前", #selector(toggleFloating), on: floating, enabled: model.onDesktop)
+        add("放在桌面上", #selector(toggleDesktop), on: model.onDesktop)
+        add("保持在其他窗口前面", #selector(toggleFloating), on: floating, enabled: model.onDesktop)
+        add("登录时打开", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled, enabled: !model.demo)
         menu.addItem(.separator())
-        add("Codex 重置公告", #selector(openCodexNews))
-        add("Claude 重置公告", #selector(openClaudeNews))
-        add("Antigravity 重置公告", #selector(openAntigravityNews))
-        menu.addItem(.separator())
-        add("检查更新…", #selector(checkUpdates), enabled: !model.demo)
+        let newsMenu = NSMenu()
+        for (title, page) in [
+            ("Codex", "https://codex-resets.com/zh-CN"), ("Claude", "https://claude-reset.com/"),
+            ("Antigravity", "https://antigravity-resets.com/"),
+        ] {
+            let entry = newsMenu.addItem(withTitle: title, action: #selector(openPage), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = page
+        }
+        menu.addItem(withTitle: "重置公告", action: nil, keyEquivalent: "").submenu = newsMenu
+        if let version = updates.waiting {
+            add("更新到 \(version)…", #selector(checkUpdates))
+        } else {
+            add("检查更新…", #selector(checkUpdates), enabled: !model.demo)
+        }
         add("自动安装更新", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo)
-        add("查看更新日志", #selector(openUpdateNotes))
+        add("更新日志", #selector(openUpdateNotes))
         menu.addItem(.separator())
         add("退出 QuotaGlass", #selector(quit))
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -538,6 +586,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let arrangement = (entry.representedObject as? String).flatMap(Arrangement.init) else { return }
         model.look.choose(arrangement)
         model.keepLook()
+    }
+
+    @objc private func changeSize(_ entry: NSMenuItem) {
+        guard let zoom = entry.representedObject as? Double else { return }
+        model.zoom = zoom
+        model.keepZoom()
     }
 
     @objc private func toggleUnconnected() {
@@ -551,15 +605,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for panel in [popup, desktop] { panel?.applyGlass(style) }
     }
 
-    @objc private func showClock() {
-        if popup == nil && desktop == nil { openPopup() }
-        (popup ?? desktop)?.view.showClock()
+    @objc private func toggleLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled { try service.unregister() } else { try service.register() }
+        } catch { SMAppService.openSystemSettingsLoginItems() }
+    }
+
+    @objc private func openPage(_ entry: NSMenuItem) {
+        if let page = (entry.representedObject as? String).flatMap(URL.init(string:)) { NSWorkspace.shared.open(page) }
     }
 
     @objc private func refresh() { model.refresh(asked: true) }
-    @objc private func openCodexNews() { NSWorkspace.shared.open(URL(string: "https://codex-resets.com/zh-CN")!) }
-    @objc private func openClaudeNews() { NSWorkspace.shared.open(URL(string: "https://claude-reset.com/")!) }
-    @objc private func openAntigravityNews() { NSWorkspace.shared.open(URL(string: "https://antigravity-resets.com/")!) }
     @objc private func checkUpdates() { updates.check() }
     @objc private func toggleAutomaticUpdates() { updates.automaticallyInstalls.toggle() }
     @objc private func openUpdateNotes() { NSWorkspace.shared.open(Updates.notesURL) }

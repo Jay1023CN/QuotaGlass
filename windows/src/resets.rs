@@ -1,7 +1,7 @@
 //! Public reset announcements, and why an allowance changed. The rules match `src/resets.mjs`.
 
 use crate::plan::{epoch_ms, BankPlan, Banked, Quota, Schedule};
-use crate::when::{DAY, HOUR};
+use crate::when::{DAY, HOUR, MINUTE};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -217,10 +217,12 @@ pub fn detect_events(
         };
 
         if let Some(old) = old {
+            // Deadlines are rounded, and a reading may fall just before one.
+            let on_time = |before: &Reading| before.reset_at <= now + MINUTE;
             let risen = longest(p.windows.iter().filter(|w| {
                 live && old.windows.get(&w.id).is_some_and(|before| {
                     // A short window coming back on time is routine.
-                    w.remaining - before.remaining >= 5.0 && (before.reset_at > now || w.minutes() > 1440)
+                    w.remaining - before.remaining >= 5.0 && (!on_time(before) || w.minutes() > 1440)
                 })
             }));
             if let Some(w) = risen {
@@ -229,7 +231,7 @@ pub fn detect_events(
                     l.kind == "regular" && l.at > now - 3.0 * DAY && old.explained_by.as_ref() != Some(&l.id)
                 });
                 let unused = card.filter(|c| old.used_card.as_ref() != Some(&c.id));
-                let kind = if before.reset_at <= now {
+                let kind = if on_time(before) {
                     "natural"
                 } else if count.is_some_and(|c| old.cards.is_some_and(|o| o > c)) {
                     "card"

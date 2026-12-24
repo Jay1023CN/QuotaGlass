@@ -68,7 +68,7 @@ function Frames {
 function Card($zoom = 1) {
     $f = Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1
     if (!$f) { throw 'There is no card on the desktop' }
-    $m = [Math]::Round(16 * $zoom)
+    $m = [Math]::Round(28 * $zoom)
     [pscustomobject]@{ Window = $f.Window; Left = $f.Left + $m; Top = $f.Top + $m; Right = $f.Right - $m; Bottom = $f.Bottom - $m }
 }
 function Note($line) { $line; Add-Content (Join-Path $Out 'switching.txt') $line }
@@ -125,9 +125,9 @@ $corner = 300, 60
 Settings '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true,"zoom":1}'
 $p = Start-Process $Program -PassThru
 Start-Sleep 4; Point 114 -20; Picture 'layout ring'
-Drag 172 55 20 55; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 114 -20; Picture 'layout hero'; Memory $p 'after dragging'
+Drag 172 56 20 56; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 114 -20; Picture 'layout hero'; Memory $p 'after dragging'
 Drag 81 82 172 82; Release; Start-Sleep 1; Point 114 -20; Picture 'dragged back'
-Drag 172 158 172 120; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 114 -20; Picture 'layout gauge'
+Drag 172 160 172 122; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 114 -20; Picture 'layout gauge'
 Click 172 57; Picture 'clicked'; Click 172 57
 function Expect($step, $layout, $order) {
     $look = (Saved).look
@@ -139,11 +139,17 @@ Expect 'edge pulled up' 'gauge' $usual
 Click 188 126; Expect 'third dot' 'hero' $usual
 Click 172 196; Expect 'second dot' 'gauge' $usual
 Click 156 126; Expect 'first dot' 'ring' $usual
-Drag 172 55 20 55; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
-Drag 172 158 172 120; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
+Drag 172 56 20 56; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
+Drag 172 160 172 122; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 114 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
 1..4 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
 Click 156 196; Expect 'back to the first dot' 'ring' $usual
+
+# The small text carries the card, and a click on it opens the detail.
+$c = Card; Click 172 116; $d = Card; if ($d.Bottom -le $c.Bottom) { throw 'A click on the small text should open the detail' }
+Point 335 330; Start-Sleep 1; Picture 'detail'
+Click 172 116; $c = Card; Drag 172 116 212 156; Release; Start-Sleep 1; $d = Card; Same 'carried by its small text' "$($d.Left - $c.Left) $($d.Top - $c.Top)" '40 40'
+$corner = 340, 100; Drag 114 20 74 -20; Release; Start-Sleep 1; $corner = 300, 60
 
 # The whole card: carried by its bare glass, caught at the edge, made larger by its corner.
 $gap = 16
@@ -151,20 +157,20 @@ Drag 114 20 60 200; Picture 'carrying the card'; Key 0x1B; Start-Sleep 1; Releas
 Drag 114 20 ($work.Left + $gap + 5 - 300 + 114) ($work.Top + $gap - 6 - 60 + 20); Release; Start-Sleep 1
 $c = Card; Same 'caught in the corner' "$($c.Left - $work.Left) $($c.Top - $work.Top)" "$gap $gap"
 $corner = $c.Left, $c.Top
-Drag 339 157 439 200; Picture 'making it larger'; Release; Start-Sleep 1; $c = Card 1.29; Same 'made larger' ((Saved).zoom) 1.29
-Drag ([int](339 * 1.29)) ([int](157 * 1.29)) 200 60; Release; Start-Sleep 1; Same 'back to the usual size' ((Saved).zoom) 1
-Drag 114 20 300 ($work.Bottom - $corner[1] - 162 - $gap + 20 + 4); Release; Start-Sleep 1
+Drag 339 159 439 200; Picture 'making it larger'; Release; Start-Sleep 1; $c = Card 1.29; Same 'made larger' ((Saved).zoom) 1.29
+Drag ([int](339 * 1.29)) ([int](159 * 1.29)) 200 60; Release; Start-Sleep 1; Same 'back to the usual size' ((Saved).zoom) 1
+Drag 114 20 300 ($work.Bottom - $corner[1] - 164 - $gap + 20 + 4); Release; Start-Sleep 1
 $c = Card; Same 'caught at the lower edge' ($work.Bottom - $c.Bottom) $gap
-$corner = $c.Left, $c.Top; Click 172 55; Picture 'opens upward'; $d = Card; Same 'the lower edge stays' ($work.Bottom - $d.Bottom) $gap
+$corner = $c.Left, $c.Top; Click 172 56; Picture 'opens upward'; $d = Card; Same 'the lower edge stays' ($work.Bottom - $d.Bottom) $gap
 if ($d.Top -ge $c.Top) { throw 'The card should have grown upward' }
-$corner = $d.Left, $d.Top; Click 172 55
+$corner = $d.Left, $d.Top; Click 172 56
 $c = Card; $corner = $c.Left, $c.Top; Drag 114 20 (300 - $c.Left + 114) (60 - $c.Top + 20); Release; Start-Sleep 1
 $corner = 300, 60
 
 # The same in the panel from the tray, which has the keyboard: Escape first ends the drag, then closes the panel.
 Start-Process $Program; Start-Sleep 3; Windows 'panel opened' 3
-$f = Frames | Where-Object { $_.Title -like 'QuotaGlass *%*' }; $corner = ($f.Left + 16), ($f.Top + 16)
-Drag 172 55 20 55; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
+$f = Frames | Where-Object { $_.Title -like 'QuotaGlass *%*' }; $corner = ($f.Left + 28), ($f.Top + 28)
+Drag 172 56 20 56; Picture 'tray panel, before escape'; Key 0x1B; Start-Sleep 1; Release; Picture 'tray panel, after escape'
 Expect 'escape in the tray panel' 'ring' $usual; Windows 'after the first escape' 3
 Key 0x1B; Start-Sleep 1; Windows 'after the second escape' 2
 $p.Refresh(); $line = 'after dragging and opening: peak private {0:N1} MB, peak working set {1:N1} MB' -f ($p.PeakPagedMemorySize64 / 1MB), ($p.PeakWorkingSet64 / 1MB)
