@@ -1,0 +1,29 @@
+name: macOS
+on:
+  push:
+    paths: ['macos/**', 'src/**', 'tests/**', '.github/workflows/macos.yml']
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    # The glass needs the macOS 26 SDK.
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+      - run: ./macos/build.sh
+      - run: |
+          codesign --verify --strict build/QuotaGlass.app
+          lipo -info build/QuotaGlass.app/Contents/MacOS/QuotaGlass
+          ditto -c -k --keepParent build/QuotaGlass.app QuotaGlass-macOS.zip
+          ls -l QuotaGlass-macOS.zip
+          shasum -a 256 QuotaGlass-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaGlass-macOS
+          path: QuotaGlass-macOS.zip
+          retention-days: 14
