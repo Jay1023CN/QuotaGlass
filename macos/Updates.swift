@@ -7,10 +7,10 @@ final class Updates {
     static let repository = "Jay1023CN/QuotaGlass"
     static let notesURL = URL(string: "https://github.com/\(repository)/releases?q=macos-v")!
     #if arch(arm64)
-    private static let assetName = "QuotaGlass-macOS-arm64.zip"
+    private static let assetName = "QuotaGlass-macos-arm64.zip"
     private static let architecture = "arm64"
     #else
-    private static let assetName = "QuotaGlass-macOS-x64.zip"
+    private static let assetName = "QuotaGlass-macos-x64.zip"
     private static let architecture = "x86_64"
     #endif
     private let queue = DispatchQueue(label: "com.quotaglass.updates")
@@ -158,7 +158,7 @@ final class Updates {
     private struct Stage { let root: URL; let candidate: URL; let trusted: Bool }
     private static func stage(_ release: UpdateRelease, authenticated: Bool) throws -> Stage {
         guard let asset = release.asset(named: assetName), let digest = asset.digest else { throw Problem("缺少适用的安装包或校验值。") }
-        let files = FileManager.default; let installed = Bundle.main.bundleURL
+        let files = FileManager.default; let installed = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL
         let root = installed.deletingLastPathComponent().appendingPathComponent(".quotaglass-update-" + UUID().uuidString, isDirectory: true)
         try files.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {
@@ -203,7 +203,7 @@ final class Updates {
         let helper = stage.root.appendingPathComponent("update-helper")
         try FileManager.default.copyItem(at: executable, to: helper)
         let task = Process(); task.executableURL = helper
-        task.arguments = ["--apply-update", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundleURL.path, stage.candidate.path]
+        task.arguments = ["--apply-update", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path, stage.candidate.path]
         task.standardInput = FileHandle.nullDevice; task.standardOutput = FileHandle.nullDevice; task.standardError = FileHandle.nullDevice
         try task.run()
         let armed = stage.root.appendingPathComponent("armed")
@@ -219,7 +219,7 @@ final class Updates {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--update-ready"), args.count > i+1 else { return }
         let marker = URL(fileURLWithPath: args[i+1]); let folder = marker.deletingLastPathComponent()
-        guard marker.lastPathComponent == "ready", folder.lastPathComponent.hasPrefix(".quotaglass-update-"), folder.deletingLastPathComponent().standardizedFileURL == Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL else { return }
+        guard marker.lastPathComponent == "ready", folder.lastPathComponent.hasPrefix(".quotaglass-update-"), folder.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == Bundle.main.bundleURL.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL else { return }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { try? Data(version.utf8).write(to: marker, options: .atomic) }
     }
@@ -228,9 +228,31 @@ final class Updates {
         guard args.count == 5, args[1] == "--apply-update", let pid = Int32(args[2]) else { return false }
         let installed = URL(fileURLWithPath: args[3]), candidate = URL(fileURLWithPath: args[4]); let root = candidate.deletingLastPathComponent()
         let files = FileManager.default; let marker = root.appendingPathComponent("ready")
-        guard pid > 1, installed.lastPathComponent == "QuotaGlass.app", candidate.lastPathComponent == "QuotaGlass.app",
-              installed != candidate, URL(fileURLWithPath: args[0]).deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL,
-              Bundle(url: installed)?.bundleIdentifier == "com.quotaglass.desktop", Bundle(url: candidate)?.bundleIdentifier == "com.quotaglass.desktop" else { return true }
+        func owned(_ url: URL, directory: Bool, privateDirectory: Bool = false) -> Bool {
+            var information = stat()
+            guard url.path.withCString({ Darwin.lstat($0, &information) }) == 0, information.st_uid == getuid(),
+                  information.st_mode & mode_t(S_IFMT) == mode_t(directory ? S_IFDIR : S_IFREG) else { return false }
+            return !privateDirectory || information.st_mode & 0o077 == 0
+        }
+        func canonical(_ url: URL) -> Bool { url.standardizedFileURL.path == url.resolvingSymlinksInPath().standardizedFileURL.path }
+        let helper = URL(fileURLWithPath: args[0]).standardizedFileURL
+        let originalExecutable = installed.appendingPathComponent("Contents/MacOS/QuotaGlass")
+        let candidateExecutable = candidate.appendingPathComponent("Contents/MacOS/QuotaGlass")
+        let prefix = ".quotaglass-update-"
+        guard pid > 1, getppid() == pid, installed.lastPathComponent == "QuotaGlass.app", candidate.lastPathComponent == "QuotaGlass.app",
+              root.lastPathComponent.hasPrefix(prefix), UUID(uuidString: String(root.lastPathComponent.dropFirst(prefix.count))) != nil,
+              root.deletingLastPathComponent().standardizedFileURL.path == installed.deletingLastPathComponent().standardizedFileURL.path,
+              installed.standardizedFileURL.path != candidate.standardizedFileURL.path,
+              helper.path == root.appendingPathComponent("update-helper").standardizedFileURL.path,
+              [root, installed, candidate, helper, originalExecutable, candidateExecutable].allSatisfy(canonical),
+              owned(root, directory: true, privateDirectory: true), owned(installed, directory: true), owned(candidate, directory: true),
+              owned(helper, directory: false), owned(originalExecutable, directory: false), owned(candidateExecutable, directory: false),
+              Bundle(url: installed)?.bundleIdentifier == "com.quotaglass.desktop", Bundle(url: candidate)?.bundleIdentifier == "com.quotaglass.desktop",
+              let helperDigest = try? hash(helper), let originalDigest = try? hash(originalExecutable), helperDigest == originalDigest else { return true }
+        var processPath = [CChar](repeating: 0, count: 4096)
+        let pathLength = processPath.withUnsafeMutableBytes { bytes in proc_pidpath(pid, bytes.baseAddress, UInt32(bytes.count)) }
+        guard pathLength > 0, let actualPath = String(validatingUTF8: processPath),
+              URL(fileURLWithPath: actualPath).resolvingSymlinksInPath().standardizedFileURL.path == originalExecutable.standardizedFileURL.path else { return true }
         func waitForExit(_ pid: Int32, seconds: Int) -> Bool {
             for _ in 0..<(seconds*5) { if kill(pid, 0) == -1 && errno == ESRCH { return true }; Thread.sleep(forTimeInterval: 0.2) }; return false
         }
