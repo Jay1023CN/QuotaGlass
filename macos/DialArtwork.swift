@@ -300,9 +300,11 @@ final class LightView: NSView {
             gradient.startPoint = CGPoint(x: 0.3, y: 1)
             gradient.endPoint = CGPoint(x: 0.7, y: 0)
         }
-        fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
+        // One deep blue for the whole card, so a pale desktop does not turn it gray.
+        fill(depth, [(NSColor(hex: 0x3450D8), 0.32), (NSColor(hex: 0x1B1F70), 0.5)], at: [0, 1])
         fill(sheen, [(.white, 0.1), (.white, 0.03), (.white, 0)], at: [0, 0.3, 0.55])
-        fill(rim, [(.white, 0.6), (.white, 0.16), (.white, 0.1), (.white, 0.3)], at: [0, 0.35, 0.7, 1])
+        // Light catches two opposite corners; along the sides the glass just ends.
+        fill(rim, [(.white, 0.7), (.white, 0.1), (.white, 0.04), (.white, 0.36)], at: [0, 0.3, 0.75, 1])
         edge.cornerCurve = .continuous
         edge.borderColor = NSColor.black.cgColor
         rim.mask = edge
@@ -333,17 +335,17 @@ final class LightView: NSView {
             lights[id] = nil
         }
         for dial in dials {
-            let light = lights[dial.provider] ?? add(dial.provider), reach = (80 + 75 * dial.spot.scale) * zoom
+            let light = lights[dial.provider] ?? add(dial.provider), reach = (64 + 66 * dial.spot.scale) * zoom
             light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
         pool.opacity = Float(spread)
-        depth.opacity = Float(1 - 0.7 * spread)
+        depth.opacity = Float(1 - 0.25 * spread)
         if let open, spread > 0, let dial = dials.first(where: { $0.provider == open }) {
             if poolColor != open {
                 poolColor = open
-                Self.shine(pool, Tint.of(open).color(0), strength: 0.62)
+                Self.shine(pool, Tint.of(open).color(0), strength: 0.36)
             }
             // Wide and low, brightest under its dial.
             pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: 330 * zoom)
@@ -352,7 +354,7 @@ final class LightView: NSView {
         CATransaction.commit()
     }
 
-    private static func shine(_ light: CAGradientLayer, _ color: NSColor, strength: Double = 0.46) {
+    private static func shine(_ light: CAGradientLayer, _ color: NSColor, strength: Double = 0.52) {
         light.type = .radial
         light.colors = [1, 0.65, 0.22, 0].map { color.withAlphaComponent($0 * strength).cgColor }
         light.locations = [0, 0.4, 0.75, 1]
