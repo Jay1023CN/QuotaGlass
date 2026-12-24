@@ -130,7 +130,8 @@ struct Flake {
         }
         let whirl = exp(-1.5 * time), rise = 0.9 * random(1)
         let sway = 0.035 * sin(time * (1 + random(2)) + random(3) * 6.3) + 0.16 * (random(4) - 0.5) * sin(time * 7) * whirl
-        x = random(5) + sway
+        // Evenly spread, where chance would leave gaps.
+        x = (Double(index) * 0.618034).truncatingRemainder(dividingBy: 1) + sway
         // It leaves the bottom at once and comes back down slowly.
         let height = rise * (1 - exp(-6 * time)) + 0.1, sunk = (0.13 + 0.16 * random(6)) * max(0, time - 0.35)
         y = min(0.985, 1.05 - height + sunk)
