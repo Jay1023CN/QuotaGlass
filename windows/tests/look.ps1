@@ -87,8 +87,8 @@ function Settings($json) { Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'sett
 function Saved { Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') -Raw | ConvertFrom-Json }
 
 # Wallpapers that show glass at its best and text at its worst.
-$bright = Join-Path $env:TEMP 'colors.bmp'; $white = Join-Path $env:TEMP 'white.bmp'; $dark = Join-Path $env:TEMP 'dark.bmp'
-foreach ($paper in $bright, $white, $dark) {
+$bright = Join-Path $env:TEMP 'colors.bmp'; $white = Join-Path $env:TEMP 'white.bmp'; $dark = Join-Path $env:TEMP 'dark.bmp'; $grey = Join-Path $env:TEMP 'grey.bmp'
+foreach ($paper in $bright, $white, $dark, $grey) {
     $image = New-Object System.Drawing.Bitmap 1024, 768, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $graphics = [System.Drawing.Graphics]::FromImage($image)
     if ($paper -eq $bright) {
@@ -98,7 +98,7 @@ foreach ($paper in $bright, $white, $dark) {
         $blend.Colors = [System.Drawing.Color[]]@('#1E3CBE', '#78AAEB', '#F0BE96', '#F5785F', '#EB5AA0', '#6E32BE' | ForEach-Object { [System.Drawing.ColorTranslator]::FromHtml($_) })
         $blend.Positions = [single[]](0, .2, .4, .6, .8, 1); $brush.InterpolationColors = $blend
         $graphics.FillRectangle($brush, $area)
-    } else { $graphics.Clear([System.Drawing.ColorTranslator]::FromHtml($(if ($paper -eq $white) { '#F4F6FA' } else { '#14151A' }))) }
+    } else { $graphics.Clear([System.Drawing.ColorTranslator]::FromHtml(@{ $white = '#F4F6FA'; $dark = '#14151A'; $grey = '#48484A' }[$paper])) }
     $image.Save($paper, [System.Drawing.Imaging.ImageFormat]::Bmp)
 }
 function Wallpaper($file) { [void][Look.User]::SystemParametersInfoW(20, 0, $file, 3); Start-Sleep 2 }
@@ -115,7 +115,7 @@ Click 262 82; Picture 'desktop colors, detail'
 $d = Card; Same 'the dials stay where they are' "$($d.Left) $($d.Top)" "$($c.Left) $($c.Top)"
 Memory $p 'card with detail'
 Click 262 82
-foreach ($paper in $white, $dark) { Wallpaper $paper; Start-Sleep 1; Picture ('desktop ' + [IO.Path]::GetFileNameWithoutExtension($paper)) }
+foreach ($paper in $white, $dark, $grey) { Wallpaper $paper; Start-Sleep 1; Picture ('desktop ' + [IO.Path]::GetFileNameWithoutExtension($paper)) }
 Wallpaper $bright
 $other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'; Stop $other
 Stop $p

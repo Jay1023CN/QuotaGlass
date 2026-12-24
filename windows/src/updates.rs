@@ -61,9 +61,12 @@ pub fn newest(releases: &[u8], installed: &str) -> Answer {
 /// What changed, as a heading and a text each, leaving out what is only about the Mac.
 pub fn items(notes: &str) -> Vec<(String, String)> {
     let mut items: Vec<(String, String)> = Vec::new();
-    for line in notes.lines().filter_map(|l| l.trim().strip_prefix("- ")) {
+    // Another heading starts what to know before the first launch, which is over by now.
+    let news = notes.lines().map(str::trim).take_while(|l| !l.starts_with("**"));
+    for line in news.filter_map(|l| l.strip_prefix("- ")) {
         let (head, body) = line.strip_prefix("**").and_then(|l| l.split_once("**")).unwrap_or(("", line));
-        if !head.starts_with("Mac") && !head.starts_with("macOS") {
+        let about = if head.is_empty() { line } else { head };
+        if !about.starts_with("Mac") && !about.starts_with("macOS") {
             let body = body.trim_start_matches(['：', ':', ' ']).replace("**", "").replace('`', "");
             items.push((head.to_owned(), body));
         }

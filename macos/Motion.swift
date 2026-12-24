@@ -40,7 +40,7 @@ struct Glow {
     var party = 0.0, partyPhase = 0.0
     /// A light going round while a refresh you asked for is running.
     var search = 0.0, searchPhase = 0.0
-    /// Three slow blinks when little is left.
+    /// One slow swell when little is left.
     var warning = 0.0
     /// A flash at the moment a ring fills up after a reset.
     var flash = 0.0
@@ -54,7 +54,7 @@ struct Glow {
 
     static func blink(_ seconds: Double) -> Double {
         guard seconds > 0, seconds < 3 else { return 0 }
-        return pow(sin(seconds * .pi), 2)
+        return pow(sin(seconds / 3 * .pi), 2)
     }
 }
 

@@ -97,6 +97,10 @@ final class GlassPanel: NSPanel {
     init(model: Model, showMenu: @escaping () -> Void) {
         view = PanelView(model: model, showMenu: showMenu)
         let holder = PaneView(frame: NSRect(origin: .zero, size: view.size * view.zoom))
+        let light = LightView(frame: holder.bounds)
+        light.autoresizingMask = [.width, .height]
+        holder.addSubview(light)
+        view.light = light
         holder.addSubview(view)
         pane = glass(around: holder, radius: Metrics.radius * view.zoom)
         super.init(

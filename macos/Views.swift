@@ -141,6 +141,7 @@ final class PanelView: NSView {
     /// The card was carried somewhere else.
     var onCarried: (() -> Void)?
     var refresh: () -> Void = {}
+    weak var light: LightView?
     /// Both are in the card's own points, before `zoom`.
     private(set) var size = NSSize.zero
     /// What the panel may need without asking the window for more.
@@ -336,9 +337,9 @@ final class PanelView: NSView {
 
     // A ring moves for one reason at a time, and the more useful reason wins:
     // 1. Its number changed. It goes from what you last saw to what is true now, and a reset gets its cheer on arrival.
-    // 2. Little is left. It blinks three times.
+    // 2. Little is left. It swells once, slowly.
     // 3. You asked for a refresh. A light goes round until the answer is in.
-    // 4. It is a festival. Six seconds after opening, or until you click.
+    // 4. It is a festival. One soft light after opening, or until you click.
     // With nothing to say, nothing moves. While something is in your hand, only that and what makes way for it does.
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -451,7 +452,7 @@ final class PanelView: NSView {
         let isWarning = isLow && !reduceMotion && now - warned < 3
         let isSearching = model.asked && !reduceMotion
         let isParty = festival != nil && !hasNews && !isSearching && !isClock && expanded == nil && cheer == nil
-            && !isPulling && !reduceMotion && now - opened < Festival.playTime - 1
+            && !isPulling && !reduceMotion && now - opened < Festival.playTime - 0.6
 
         let hadLight = glow.party > 0 || glow.search > 0
         let party = ease("party", from: 0, to: isParty ? 1 : 0, speed: 6, seconds)
@@ -625,6 +626,9 @@ final class PanelView: NSView {
     /// Draws into a picture of our own. Left to itself, the system moves a layer this busy to the GPU after a while,
     /// which costs 50 MB and a dropped frame or two.
     override func updateLayer() {
+        light?.show(dials.compactMap { dial in
+            spot(dial.provider).map { ($0, dial.provider, (dial.isStale ? 0.5 : 1) * (springs["focus " + dial.provider]?.value ?? 1)) }
+        }, size: size, zoom: zoom)
         let scale = (window?.backingScaleFactor ?? 2) * zoom
         let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
         guard width > 0, height > 0 else { return }

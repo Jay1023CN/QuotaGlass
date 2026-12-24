@@ -709,10 +709,10 @@ impl Panel {
 
     // A ring moves for one reason at a time, and the more useful reason wins:
     // 1. Its number changed. It goes from what you last saw to what is true now.
-    // 2. Little is left. It blinks three times.
+    // 2. Little is left. It swells once, slowly.
     // 3. A reset has filled it. Its marks fly off once; a short window only sends a light round.
     // 4. You asked for a refresh. A light goes round until the answer is in.
-    // 5. It is a festival. A few seconds after opening, or until you click.
+    // 5. It is a festival. One soft light after opening, or until you click.
     // With nothing to say, nothing moves.
 
     /// Move everything one frame further.
@@ -742,7 +742,7 @@ impl Panel {
         let is_warning = !still && !is_clock && !self.low.is_empty() && since_warning < 3.0;
         let is_searching = !still && content.asked;
         let is_party = !still && self.festival.is_some() && !self.has_news && !is_dragging && !is_searching && !is_clock && !self.is_open
-            && now.duration_since(self.shown_at).as_secs_f64() < PLAY_TIME;
+            && now.duration_since(self.shown_at).as_secs_f64() < PLAY_TIME - 0.6;
         moving |= is_warning || is_searching || is_party;
         moving |= self.ease("party", "", 0.0, is_party as u8 as f64, 6.0, seconds);
         moving |= self.ease("search", "", 0.0, is_searching as u8 as f64, 8.0, seconds);
@@ -752,7 +752,7 @@ impl Panel {
             party_phase: self.glow.party_phase + seconds * party,
             search,
             search_phase: if search > 0.0 { self.glow.search_phase + seconds } else { 0.0 },
-            warning: if is_warning { Glow::blink(since_warning) } else { 0.0 },
+            warning: if is_warning { Glow::swell(since_warning) } else { 0.0 },
             ..Glow::default()
         };
 
@@ -856,7 +856,7 @@ impl Panel {
         sky.picture.pixels_mut().copy_from_slice(&canvas.pixels);
         let (x, y) = self.corner();
         let at = |start: i32, points: f64, before: f64| start + (points * self.scale - before).round() as i32;
-        present(sky.window, &sky.picture, at(x, place.x + self.left_of_dials, left), at(y, place.y, up), 1.0, None);
+        present(sky.window, &sky.picture, at(x, place.x + self.left_of_dials, left), at(y, place.y, up), 1.0, Some(canvas.area()));
         if is_new {
             let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
             unsafe {

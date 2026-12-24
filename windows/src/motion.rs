@@ -68,7 +68,7 @@ pub struct Glow {
     /// A light going round while a refresh you asked for is running.
     pub search: f64,
     pub search_phase: f64,
-    /// Three slow blinks when little is left.
+    /// One slow swell when little is left.
     pub warning: f64,
     /// The moment a ring has filled up after a reset.
     pub flash: f64,
@@ -85,8 +85,8 @@ impl Glow {
         (self.search * light(behind)).max(light(once - 1.0))
     }
 
-    pub fn blink(seconds: f64) -> f64 {
-        if (0.0..3.0).contains(&seconds) { (seconds * PI).sin().powi(2) } else { 0.0 }
+    pub fn swell(seconds: f64) -> f64 {
+        if (0.0..3.0).contains(&seconds) { (seconds * PI / 3.0).sin().powi(2) } else { 0.0 }
     }
 }
 

@@ -31,7 +31,7 @@ const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// What the glass itself is tinted with.
 const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
 /// How much of it goes over what shines through: from clear to solid.
-pub const TINTS: [f64; 3] = [0.16, 0.3, 0.46];
+pub const TINTS: [f64; 3] = [0.12, 0.22, 0.4];
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
 
@@ -177,13 +177,14 @@ impl Backdrop {
         let cells = (0..width * height)
             .map(|i| {
                 let c = [red[i], green[i], blue[i]].map(|v| v as f32 / 255.0);
-                // Blurring greys colors; frosted glass on the Mac brings them back.
                 let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-                // White text must stay easy to read on a white desktop. Bright places get darker but keep their color,
-                // and white itself turns into the blue of shade rather than into grey.
+                // White text must stay easy to read on a white desktop, so bright places get darker.
                 let dim = (1.0 + (grey / 0.5).powi(3)).powf(-1.0 / 3.0);
-                let shade = [1.3, 1.05, 0.7].map(|power| dim.powf(power));
-                [0, 1, 2].map(|i| (grey + (c[i] - grey) * 1.6).clamp(0.0, 1.0) * shade[i])
+                // Colors stay what they are, only purer, since blurring greys them. White turns into the blue of shade, not into grey.
+                let chroma = c.iter().fold(0.0, |m, v| (v - grey).abs().max(m));
+                let plain = (1.0 - 5.0 * chroma).max(0.0);
+                let shade = [0.3, 0.05, -0.3].map(|cool| dim.powf(1.0 + cool * plain));
+                [0, 1, 2].map(|i| (grey + (c[i] - grey) * 1.9).clamp(0.0, 1.0) * shade[i])
             })
             .collect();
         Self { width, height, cells, offset: (0.0, 0.0), zoom: 1.0, tint: TINTS[1] }
@@ -267,6 +268,27 @@ impl Canvas {
     fn piece(&self, area: Area) -> Canvas {
         let rows = (area.top..area.bottom).flat_map(|y| &self.pixels[y * self.width + area.left..y * self.width + area.right]);
         Canvas { width: area.right - area.left, height: area.bottom - area.top, pixels: rows.copied().collect() }
+    }
+
+    /// Lay light around a point on the glass, not on its shadow. In pixels.
+    fn shine(&mut self, (x, y): (f32, f32), reach: f32, color: [f32; 3], strength: f32) {
+        let range = |middle: f32, limit: usize| ((middle - reach).max(0.0) as usize)..((middle + reach).max(0.0) as usize).min(limit);
+        let color = [color[2], color[1], color[0]].map(|c| c * 255.0);
+        for row in range(y, self.height) {
+            let line = &mut self.pixels[row * self.width..][..self.width];
+            let down = (row as f32 + 0.5 - y) / reach;
+            for column in range(x, line.len()) {
+                let across = (column as f32 + 0.5 - x) / reach;
+                let left = 1.0 - down * down - across * across;
+                let pixel = &mut line[column];
+                if left > 0.0 && pixel[3] > 150 {
+                    let alpha = 0.3 * strength * left * left;
+                    for (p, c) in pixel.iter_mut().zip(color) {
+                        *p = (*p as f32 + (c - *p as f32) * alpha + 0.5) as u8;
+                    }
+                }
+            }
+        }
     }
 
     /// Back to where it came from, in a picture `width` pixels wide.
@@ -591,13 +613,13 @@ const LIFT: f64 = 0.03;
 fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x, y): (f64, f64), zoom: f64, gauge: f64, strength: f64) {
     // Marks without anything left are a breath of the provider's own light, not grey.
     const CLEAR: f64 = 0.3;
-    let empty = mix(tints(provider)[1], WHITE, 0.4);
+    let empty = mix(tint(provider, true, 0.0), WHITE, 0.35);
     let glow = look.glow;
     for i in 0..MARKS {
         let at = i as f64;
         let share = (look.lit - at).clamp(0.0, 1.0);
         let lead = if look.lit > 0.0 { (1.0 - (at - (look.lit - 1.0)).abs()).max(0.0) } else { 0.0 };
-        let (inner, outer, left) = festival.gauge_mark(i, look.band, lead, glow.party_phase, glow.party, gauge);
+        let (inner, outer, left) = festival.gauge_mark(i, look.band, lead, glow.party_phase, gauge);
         if left < 0.01 {
             continue;
         }
@@ -609,7 +631,6 @@ fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x
             let party = festival.glow(i, glow.party_phase, glow.party);
             let bright = party.max(light).max(glow.flash).max(if look.low { glow.warning } else { 0.0 });
             color = mix(color, WHITE, bright.max(0.0) * 0.7);
-            alpha *= 1.0 + party.min(0.0) * 0.75;
         } else {
             alpha += 0.5 * light;
         }
@@ -734,6 +755,7 @@ impl Area {
 /// The bare glass, and what was last drawn on it.
 pub struct Sheet {
     glass: Canvas,
+    lights: Vec<Light>,
     grows_up: bool,
     parts: Vec<(Area, Part)>,
     /// Dials were passing over each other last time.
@@ -757,8 +779,30 @@ impl Sheet {
             }
         }
         glass(&mut fresh, missing, size, RADIUS, scale, backdrop);
-        Sheet { glass: fresh, grows_up, parts: Vec::new(), is_untidy: false }
+        Sheet { glass: fresh, lights: Vec::new(), grows_up, parts: Vec::new(), is_untidy: false }
     }
+}
+
+impl Sheet {
+    /// A piece of the glass with each provider's light on it.
+    fn lit(&self, area: Area, scale: f64) -> Canvas {
+        let mut piece = self.glass.piece(area);
+        for light in &self.lights {
+            let (x, y) = ((MARGIN + light.x) * scale - area.left as f64, (MARGIN + light.y) * scale - area.top as f64);
+            piece.shine((x as f32, y as f32), (light.reach * scale) as f32, light.color.map(|c| c as f32), light.strength as f32);
+        }
+        piece
+    }
+}
+
+/// A little of a provider's own light on the glass behind its dial. Glass over a grey window would be grey all over.
+#[derive(Clone, PartialEq)]
+struct Light {
+    x: f64,
+    y: f64,
+    reach: f64,
+    color: [f64; 3],
+    strength: f64,
 }
 
 /// Everything the panel shows at one moment.
@@ -917,6 +961,17 @@ impl Scene<'_> {
         parts
     }
 
+    fn lights(&self) -> Vec<Light> {
+        let light = |(dial, pose): (&Dial, &Pose)| Light {
+            x: pose.place.x,
+            y: pose.place.y,
+            reach: 70.0 + 60.0 * pose.place.scale,
+            color: tint(&dial.provider, false, 0.2),
+            strength: if dial.is_stale { 0.5 } else { 1.0 } * pose.presence,
+        };
+        self.dials.iter().zip(self.poses).map(light).collect()
+    }
+
     /// The number is where it belongs, not on its way there.
     fn is_still(&self, hand: &Hand, level: f64) -> bool {
         self.is_clock || hand.remaining.is_none_or(|r| r == level)
@@ -939,15 +994,17 @@ impl Scene<'_> {
         let mut touched = None;
         if sheet.as_ref().is_none_or(|s| (s.glass.width, s.glass.height) != (w, h)) {
             let fresh = Sheet::resized(sheet.take(), self.size, self.grows_up, scale, backdrop);
-            picture.copy_from_slice(&fresh.glass.pixels);
-            touched = Some(fresh.glass.area());
             *sheet = Some(fresh);
         }
         let sheet = sheet.as_mut()?;
         let parts = self.parts(ink);
+        let lights = self.lights();
+        if sheet.lights != lights {
+            (sheet.lights, sheet.is_untidy) = (lights, true);
+        }
         if self.is_loose {
             // Dials pass over each other, so everything goes down in order.
-            let mut canvas = sheet.glass.clone();
+            let mut canvas = sheet.lit(sheet.glass.area(), scale);
             for (_, part) in &parts {
                 self.draw(part, (0, 0), &mut canvas, ink);
             }
@@ -956,7 +1013,7 @@ impl Scene<'_> {
             return Some(sheet.glass.area());
         }
         if std::mem::take(&mut sheet.is_untidy) {
-            picture.copy_from_slice(&sheet.glass.pixels);
+            picture.copy_from_slice(&sheet.lit(sheet.glass.area(), scale).pixels);
             sheet.parts.clear();
             touched = Some(sheet.glass.area());
         }
@@ -965,7 +1022,7 @@ impl Scene<'_> {
         let gone = sheet.parts.iter().map(|p| p.0).filter(|area| !parts.iter().any(|(a, _)| a == area));
         let new = parts.iter().filter(|part| !sheet.parts.contains(part)).map(|p| p.0);
         for area in gone.chain(new).collect::<Vec<_>>() {
-            let mut piece = sheet.glass.piece(area);
+            let mut piece = sheet.lit(area, scale);
             for (_, part) in parts.iter().filter(|p| p.0.overlaps(area)) {
                 self.draw(part, (area.left, area.top), &mut piece, ink);
             }
