@@ -31,6 +31,10 @@ $soon = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($soon + 11000) + '},"seven_day":{"used_percentage":51,"resets_at":' + ($soon + 200000) + '}}}'
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
+# Windows Server switches animations off; most people have them on.
+Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);'
+[void][Look.User]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
+
 function Stop($process) { Stop-Process $process; $process.WaitForExit() }
 
 # Live: the panel opens by itself the first time.
@@ -76,4 +80,4 @@ Start-Sleep 2; Work $p 'festival, moving' 3; Picture 'festival'; Start-Sleep 5; 
 
 # The rings fill up in about a second, then the marks fly.
 $p = Start-Process $Program -ArgumentList '--state', (Scenario '每周到点重置') -PassThru
-Start-Sleep -Milliseconds 1200; Work $p 'confetti' 0.8; Picture 'confetti'; Start-Sleep 9; Picture 'after confetti'; Stop $p
+Start-Sleep -Milliseconds 1200; Work $p 'confetti' 0.8; Picture 'confetti'; Start-Sleep 1; Picture 'capsule'; Start-Sleep 9; Picture 'after confetti'; Stop $p

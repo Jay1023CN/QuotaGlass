@@ -816,7 +816,6 @@ pub fn run(options: Options) {
                 app.pin(true);
             }
             app.refresh(false);
-            app.announce();
             if app.still() {
                 let provider = app.state.as_ref().and_then(|s| s.provider.clone());
                 app.open_popup(provider.as_deref());
@@ -825,6 +824,7 @@ pub fn run(options: Options) {
                 app.save();
                 app.open_popup(None);
             }
+            app.announce();
             // Windows may shift this by half a minute to wake up for several things at once.
             SetCoalescableTimer(main, REFRESH, EVERY, None, 30_000);
         });
