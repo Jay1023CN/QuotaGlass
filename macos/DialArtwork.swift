@@ -416,7 +416,7 @@ final class LightView: NSView {
 
 extension NSColor {
     /// Numbers of a quota that is nearly gone.
-    static let lowText = NSColor(srgbRed: 1, green: 0.66, blue: 0.64, alpha: 1)
+    static let lowText = NSColor(srgbRed: 1, green: 0.74, blue: 0.7, alpha: 1)
 
     convenience init(hex: Int) {
         self.init(

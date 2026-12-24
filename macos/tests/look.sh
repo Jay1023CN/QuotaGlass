@@ -54,7 +54,7 @@ mouse move 20 900; film "r-tour" 18; camera=$!
 big click 262 80; sleep 1.8; big click 431 80; sleep 1.6; big click 431 80; sleep 1.2
 big click 262 203; sleep 1.4; big click 278 167; sleep 1.6; big click 246 227; sleep 1; big shake 70 195
 wait $camera; stop
-start 平时 --zoom 1.5 --date 2027-03-02 -backdrop deep; shot "r-deep-rings" 946 482; big click 262 80; sleep 1; shot "r-deep-detail" 946 624; at glide 676 336; sleep 1; shot "r-deep-button" 946 624; stop
+start 平时 --zoom 1.5 --date 2027-03-02 -backdrop deep; shot "r-deep-rings" 946 482; big click 262 80; sleep 1; shot "r-deep-detail" 946 624; at glide 704 348; sleep 1; shot "r-deep-button" 946 624; stop
 for day in 2026-12-25 2027-02-06 2027-10-31 2027-02-14; do start 平时 --zoom 1.5 --date $day; mouse move 20 900; sleep 0.5; shot "r-$day" 946 482; stop; done
 start 平时 --zoom 1.5 --date 2026-12-25; mouse move 20 900; film "r-shake" 8; camera=$!; big shake 70 195; wait $camera; stop
 left=120 top=130
