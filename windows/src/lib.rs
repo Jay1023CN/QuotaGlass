@@ -24,3 +24,6 @@ pub mod when;
 pub mod update_catalog;
 #[cfg(windows)]
 pub mod updater;
+
+#[cfg(windows)]
+pub mod glass_menu;
