@@ -153,12 +153,7 @@ func durationName(_ minutes: Int) -> String {
     return "\(minutes) 分钟"
 }
 
-private func shortDuration(_ minutes: Int) -> String {
-    if minutes % 1440 == 0 { return "\(minutes / 1440)d" }
-    return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m"
-}
-
-func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
+private func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
 /// How long until `ms`, the way a countdown reads.
 func countdown(_ ms: Double, now: Double) -> String {
@@ -172,9 +167,9 @@ func countdown(_ ms: Double, now: Double) -> String {
 /// The same to the nearest day, hour or minute, for the narrow rows under a dial.
 func shortCountdown(_ ms: Double, now: Double) -> String {
     let minutes = max(1, ((ms - now) / 60000).rounded(.up))
-    if minutes < 60 { return "\(Int(minutes))分后" }
+    if minutes < 60 { return "\(Int(minutes)) 分钟后" }
     let hours = (minutes / 60).rounded()
-    return hours < 24 ? "\(Int(hours))小时后" : "\(Int((minutes / 1440).rounded()))天后"
+    return hours < 24 ? "\(Int(hours)) 小时后" : "\(Int((minutes / 1440).rounded())) 天后"
 }
 
 func ago(_ ms: Double, now: Double) -> String {
@@ -191,8 +186,6 @@ struct Hand {
     let value: String
     let title: String
     let caption: String
-    /// Both again as short as they get, for three dials side by side.
-    var shortTitle = "", shortCaption = ""
 }
 
 /// One provider. Its longest window is the outer ring, a shorter one goes inside.
@@ -266,8 +259,7 @@ struct Reading: Identifiable {
             let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
             return Hand(
                 id: provider.id + length, remaining: min(max(window.remaining, 0), 100),
-                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now),
-                shortTitle: window.durationMinutes.map(shortDuration) ?? length, shortCaption: shortCountdown(window.resetAt, now: now)
+                value: percent(window.remaining), title: length, caption: shortCountdown(window.resetAt, now: now)
             )
         }
         let shorter = hands.dropLast().min { $0.remaining! < $1.remaining! }
@@ -368,15 +360,20 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 /// Fixed metrics, so the panel and its contents can grow together.
 enum Metrics {
     static let radius = 29.0
-    static let margin = 18.0
+    static let margin = 22.0
+    static let gap = 28.0
     static let detailHeader = 36.0
     static let line = 23.0
     static let detailBottom = 13.0
     static let failure = 28.0
 
-    static func detail(_ reading: Reading) -> Double {
-        detailHeader + Double(reading.windows.count + reading.notes.count) * line + detailBottom
+    /// Next to each other if there is room for it.
+    static func detail(_ reading: Reading, width: Double) -> Double {
+        let windows = reading.windows.count, notes = reading.notes.count
+        return detailHeader + Double(isWide(width) ? max(windows, notes) : windows + notes) * line + detailBottom
     }
+
+    static func isWide(_ width: Double) -> Bool { width > 500 }
 }
 
 /// How the rings dress up on a day worth marking. The share that is lit never changes.

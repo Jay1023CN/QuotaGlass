@@ -27,7 +27,7 @@ final class Model {
         didSet { if zoom != oldValue { onZoom?() } }
     }
     var onZoom: (() -> Void)?
-    static let zooms = 1.0...1.8
+    static let zooms = 0.75...1.8
     private var cheered: [String: Double] = [:]
     /// On unless someone turned it off: the card on the desktop is what the app is for.
     var onDesktop = UserDefaults.standard.object(forKey: "onDesktop") as? Bool ?? true {
@@ -44,7 +44,7 @@ final class Model {
     private var timer: Timer?
 
     /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>,
-    /// --zoom <1...1.8>.
+    /// --zoom <0.75...1.8>.
     init(arguments: [String]) {
         func value(_ name: String) -> String? {
             arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }

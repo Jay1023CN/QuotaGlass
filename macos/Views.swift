@@ -68,7 +68,7 @@ private struct Words {
         }
     }
 
-    private static let gap = 6.0
+    private static let gap = 8.0
 
     private typealias Line = (NSAttributedString, NSAttributedString, NSAttributedString)
 
@@ -81,7 +81,7 @@ private struct Words {
                 .foregroundColor: color,
             ])
         }
-        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, .white), line($0.caption, .medium, .white.withAlphaComponent(0.9))) }
+        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, .white), line($0.caption, .medium, .white.withAlphaComponent(0.76))) }
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0
         let captions = lines.map { $0.2.size().width }.max() ?? 0
         return (
@@ -298,13 +298,14 @@ final class PanelView: NSView {
 
     private var arrangement: Arrangement { model.look.arrangement(for: readings.count) }
     private var failureHeight: Double { model.failure == nil ? 0 : Metrics.failure }
+    private var openWidth: Double { arrangement.openWidth(readings.count) }
     private var stage: Double { springs["stage"]?.value ?? arrangement.height }
 
     private var sizeGoals: [(String, Double)] {
-        // A small card opens to the full width, which its detail needs.
-        let width = expanded == nil ? arrangement.width(readings.count) : Arrangement.fullWidth
-        let detail = readings.first { $0.id == expanded }.map(Metrics.detail) ?? 0
-        return [("stage", arrangement.height), ("fold", detail), ("width", width), ("failure", failureHeight)]
+        // A small card opens as wide as its detail needs.
+        let across = arrangement.width(readings.count), width = expanded == nil ? across : openWidth
+        let detail = readings.first { $0.id == expanded }.map { Metrics.detail($0, width: openWidth) } ?? 0
+        return [("stage", arrangement.height), ("across", across), ("fold", detail), ("width", width), ("failure", failureHeight)]
     }
 
     private func takeSize() {
@@ -317,7 +318,8 @@ final class PanelView: NSView {
         let stage = Arrangement.allCases.filter { $0 != .spotlight || readings.count > 1 }.map(\.height).max() ?? 0
         // The edge gives a little beyond its end.
         let needed = NSSize(
-            width: Arrangement.fullWidth, height: stage + (readings.map(Metrics.detail).max() ?? 0) + Metrics.failure + 10
+            width: Arrangement.fullWidth,
+            height: stage + (readings.map { Metrics.detail($0, width: 0) }.max() ?? 0) + Metrics.failure + 10
         )
         guard needed != room else { return }
         room = needed
@@ -591,14 +593,13 @@ final class PanelView: NSView {
     private func write(_ dial: Dial) {
         let rows = dial.hands.enumerated().map { index, hand in
             let tint = index == dial.hands.count - 1 ? Tint.of(dial.provider) : Tint.of(dial.provider).inner
-            let isShort = readings.count > 1 && !hand.shortTitle.isEmpty
             return (
-                color: tint.color(0.5), title: isShort ? hand.shortTitle : hand.title, value: hand.remaining == nil ? "" : value(hand),
-                caption: isShort ? hand.shortCaption : hand.caption
+                color: tint.color(0.5), title: hand.title, value: hand.remaining == nil ? "" : value(hand),
+                caption: hand.caption
             )
         }
         let key = rows.map { "\($0.title) \($0.value) \($0.caption)" }.joined(separator: "/")
-        if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: readings.count > 1 ? 100 : 146) }
+        if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: 150) }
     }
 
     override var needsDisplay: Bool { didSet { if needsDisplay { outdated = .infinite } } }
@@ -660,7 +661,7 @@ final class PanelView: NSView {
         let detail = readings.first { $0.id == shown }
         let fold = springs["fold"]?.value ?? 0
         if let detail, fold > 0 {
-            let reveal = min(1, fold / Metrics.detail(detail))
+            let reveal = min(1, fold / Metrics.detail(detail, width: openWidth))
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(rect: NSRect(x: 0, y: stage, width: size.width, height: fold)).addClip()
             NSGraphicsContext.current?.cgContext.setAlpha(reveal * (springs["detail"]?.value ?? 1))
@@ -755,7 +756,7 @@ final class PanelView: NSView {
     private var choices: [Arrangement] { Arrangement.allCases.filter { $0 != .spotlight || readings.count > 1 } }
 
     private func dot(_ index: Int) -> NSPoint {
-        NSPoint(x: arrangement.width(readings.count) / 2 + (Double(index) - Double(choices.count - 1) / 2) * 16, y: stage - 10)
+        NSPoint(x: (springs["across"]?.value ?? arrangement.width(readings.count)) / 2 + (Double(index) - Double(choices.count - 1) / 2) * 16, y: stage - 11)
     }
 
     private func isDot(_ index: Int, at point: NSPoint) -> Bool {
@@ -771,7 +772,7 @@ final class PanelView: NSView {
     }
 
     private var moreButton: NSRect {
-        NSRect(x: Arrangement.fullWidth - Metrics.margin - 20, y: stage + 4, width: 28, height: Metrics.detailHeader - 6)
+        NSRect(x: openWidth - Metrics.margin - 20, y: stage + 4, width: 28, height: Metrics.detailHeader - 6)
     }
 
     private var refreshButton: NSRect { moreButton.offsetBy(dx: -28, dy: 0) }
@@ -780,7 +781,7 @@ final class PanelView: NSView {
         .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [.white])))
 
     private func draw(_ reading: Reading, now: Double) {
-        let left = Metrics.margin, width = Arrangement.fullWidth - left * 2
+        let left = Metrics.margin, width = openWidth - left * 2
         var row = NSRect(x: left, y: stage + 2, width: width, height: Metrics.detailHeader - 2)
         NSColor.white.withAlphaComponent(0.18).setFill()
         NSRect(x: left, y: stage, width: width, height: 0.5).fill()
@@ -805,7 +806,12 @@ final class PanelView: NSView {
         }
         row.origin.y = stage + Metrics.detailHeader
         row.size.height = Metrics.line
-        draw(reading.windows + reading.notes, from: row, now: now)
+        if Metrics.isWide(openWidth) {
+            row.size.width = (width - Metrics.gap) / 2
+            draw(reading.windows, from: row, now: now)
+            row.origin.x += row.width + Metrics.gap
+            draw(reading.notes, from: row, now: now)
+        } else { draw(reading.windows + reading.notes, from: row, now: now) }
     }
 
     private func draw(_ lines: [Reading.Line], from first: NSRect, now: Double) {
@@ -927,8 +933,8 @@ final class PanelView: NSView {
         if let stretch {
             let wide = size.width * stretch.zoom + event.locationInWindow.x - stretch.from
             let zoom = min(max(wide / size.width, Model.zooms.lowerBound), min(Model.zooms.upperBound, largestZoom))
-            // It holds on to the size of a system widget for a moment.
-            model.zoom = zoom < 1.05 ? 1 : zoom
+            // It holds on to its own size for a moment.
+            model.zoom = abs(zoom - 1) < 0.04 ? 1 : zoom
             return
         }
         if let carry {
@@ -964,7 +970,7 @@ final class PanelView: NSView {
 
     private var largestZoom: Double {
         guard let screen = window?.screen?.visibleFrame else { return Model.zooms.upperBound }
-        return max(1, min(screen.width / size.width, screen.height / size.height) * 0.9)
+        return max(Model.zooms.lowerBound, min(screen.width / size.width, screen.height / size.height) * 0.9)
     }
 
     /// The card is another size, here or on the other panel.

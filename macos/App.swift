@@ -81,6 +81,13 @@ final class GlassPanel: NSPanel {
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 
     func applyGlass(_ style: GlassStyle) {
+        if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView,
+           let place = CommandLine.arguments.firstIndex(of: "--pane"), let kind = Int(CommandLine.arguments[place + 1]) {
+            glass.style = [1, 2].contains(kind) ? .clear : .regular
+            glass.tintColor = [nil, .black.withAlphaComponent(0.2), .black.withAlphaComponent(0.34), .black.withAlphaComponent(0.25), .white.withAlphaComponent(0.1), .black.withAlphaComponent(0.4)][kind]
+            if [3, 5].contains(kind) { glass.appearance = NSAppearance(named: .aqua) }
+            return
+        }
         if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
             glass.style = style == .clear ? .clear : .regular
             glass.tintColor = NSColor.black.withAlphaComponent(style == .shaded ? 0.42 : style == .regular ? 0.2 : 0.06)
@@ -539,7 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             add("显示还没连接的", #selector(toggleUnconnected), on: model.showsAll)
         }
         let sizeMenu = NSMenu()
-        for (title, zoom) in [("和系统中号组件一样", 1.0), ("大一点", 1.25), ("更大", 1.5)] {
+        for (title, zoom) in [("小", 0.8), ("标准", 1.0), ("大", 1.25), ("特大", 1.5)] {
             let entry = sizeMenu.addItem(withTitle: title, action: #selector(changeSize), keyEquivalent: "")
             entry.target = self
             entry.representedObject = zoom

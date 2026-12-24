@@ -12,19 +12,22 @@ enum Arrangement: String, Codable, CaseIterable {
         }
     }
 
-    /// In the points of a medium system widget, which the card is as large as. `Model.zoom` enlarges all of it.
+    /// `Model.zoom` enlarges or shrinks all of it.
     var height: Double {
         switch self {
-        case .rings: return 164
-        case .gauges: return 136
-        case .spotlight: return 206
+        case .rings: return 214
+        case .gauges: return 178
+        case .spotlight: return 238
         }
     }
 
-    static let fullWidth = 344.0
+    /// Three small system widgets with the gaps between them, so the card lines up with what is around it.
+    static let fullWidth = 524.0
 
-    /// One provider alone is a small widget.
-    func width(_ count: Int) -> Double { count > 1 ? Self.fullWidth : 164 }
+    func width(_ count: Int) -> Double { count > 2 || (count == 2 && self == .spotlight) ? Self.fullWidth : count == 2 ? 352 : 176 }
+
+    /// The least a detail needs under the dials.
+    func openWidth(_ count: Int) -> Double { max(352, width(count)) }
 }
 
 /// Where one provider's dial, figure, logo and words go. Changing the layout is sliding from one of these to another.
@@ -41,29 +44,29 @@ struct Spot {
         \.x, \.y, \.scale, \.opening, \.logoY, \.logoSize, \.figureY, \.figureSize, \.figureAlpha, \.wordsX, \.wordsY,
     ]
 
-    static let row = 17.5
+    static let row = 19.0
 
     init(_ arrangement: Arrangement, index: Int, count: Int, rows: Int, wordsWidth: Double, isHeart: Bool) {
         if arrangement == .spotlight, index > 0 {
-            x = 184
-            y = count < 3 ? 96 : index == 1 ? 53 : 140
-            scale = 0.52
+            x = 312
+            y = count < 3 ? 113 : index == 1 ? 66 : 160
+            scale = 0.72
             logoSize = 28
             figureSize = 20
             figureAlpha = 0
-            wordsX = 34
+            wordsX = 57
             wordsY = -Self.row * Double(rows) / 2
         } else {
             let bottom: Double
             switch arrangement {
             case .spotlight:
-                (x, y, scale, bottom) = (81, 82, 1.34, 159)
+                (x, y, scale, bottom) = (131, 95, 1.3, 180)
                 (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             case .gauges:
-                (y, scale, bottom) = (57, 0.9, 81)
+                (y, scale, bottom) = (86, 1.15, 120)
                 (opening, logoY, logoSize, figureY, figureSize) = (1, -19.5, 17, 5, 28)
             case .rings:
-                (y, scale, bottom) = (56, 0.87, 106)
+                (y, scale, bottom) = (82, 1.07, 156)
                 (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             }
             if arrangement != .spotlight { x = Self.column(index, of: count, width: arrangement.width(count)) }
@@ -83,7 +86,7 @@ struct Spot {
 
     /// Three columns stand a little apart from the edges, two and one in the middle of their share.
     private static func column(_ index: Int, of count: Int, width: Double) -> Double {
-        let inset = count > 2 ? 4.0 : 0
+        let inset = count > 2 ? 8.0 : 0
         return inset + (width - inset * 2) * (Double(index) + 0.5) / Double(count)
     }
 
@@ -124,11 +127,11 @@ struct Look: Codable, Equatable {
         let count = providers.count, now = arrangement(for: count)
         var others = providers.filter { $0 != id }
         let index: Int
-        if now == .spotlight ? x < (place == 0 ? 138 : 107) : count > 1 && x < (count > 2 ? 34 : 50) {
+        if now == .spotlight ? x < (place == 0 ? 212 : 168) : count > 1 && x < 50 {
             arrangement = .spotlight
             index = 0
         } else if now == .spotlight, place > 0 {
-            index = count < 3 || y < 97 ? 1 : 2
+            index = count < 3 || y < 113 ? 1 : 2
         } else {
             index = min(count - 1, max(0, Int(x / now.width(count) * Double(count))))
             arrangement = base
