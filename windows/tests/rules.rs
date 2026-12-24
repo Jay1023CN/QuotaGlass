@@ -130,29 +130,3 @@ fn claude_settings_are_backed_up_and_never_overwritten() {
     assert_eq!(connect_claude(&file, program), Connected::Failed);
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-#[test]
-fn routine_refills_stay_quiet() {
-    use quotaglass::view::reasons_to_cheer;
-    let mut e = Event { provider: "claude".into(), at: 1.0, to: Some(100.0), duration_minutes: Some(10080), ..Default::default() };
-    for kind in ["natural", "early", "card-likely", "announcement"] {
-        e.kind = kind.into();
-        assert!(reasons_to_cheer(std::slice::from_ref(&e), |_| 0.0).is_empty());
-    }
-    e.kind = "announced".into();
-    assert_eq!(reasons_to_cheer(std::slice::from_ref(&e), |_| 0.0).len(), 1);
-    e.duration_minutes = Some(300);
-    assert!(reasons_to_cheer(&[e], |_| 0.0).is_empty());
-}
-
-#[test]
-fn local_antigravity_status_uses_original_time() {
-    let at = 1_798_122_000_000.0;
-    let windows = parse_antigravity(&json!({"quota":{
-        "gemini-5h":{"remaining_fraction":0.4,"reset_in_seconds":1200},
-        "3p-weekly":{"remaining_fraction":0.7,"reset_in_seconds":90000}
-    }}), at);
-    assert_eq!(windows.len(), 2);
-    let short = windows.iter().find(|q| q.minutes() == 300).unwrap();
-    assert_eq!((short.remaining, short.observed_at, short.reset_at), (40.0, at, at+1_200_000.0));
-}

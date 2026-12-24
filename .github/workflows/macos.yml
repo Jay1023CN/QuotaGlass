@@ -1,0 +1,46 @@
+name: macOS
+on:
+  push:
+    paths: ['macos/**', 'CHANGELOG.md', 'src/**', 'tests/**', '.github/workflows/macos.yml']
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    # The glass needs the macOS 26 SDK.
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+      - run: ./macos/build.sh
+      - run: |
+          codesign --verify --strict build/QuotaGlass.app
+          lipo -info build/QuotaGlass.app/Contents/MacOS/QuotaGlass
+          ditto -c -k --norsrc --keepParent build/QuotaGlass.app QuotaGlass-macOS-arm64.zip
+          ls -l QuotaGlass-macOS-arm64.zip
+          shasum -a 256 QuotaGlass-macOS-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaGlass-macOS
+          path: QuotaGlass-macOS-arm64.zip
+          retention-days: 14
+  look:
+    runs-on: macos-26
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [touch, states, places]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./macos/build.sh
+      - run: ./macos/tests/look.sh out ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look-${{ matrix.part }}
+          path: out/*.*
+          retention-days: 3

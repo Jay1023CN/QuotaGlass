@@ -1,5 +1,3 @@
-#[cfg(windows)]
-mod antigravity;
 pub mod festival;
 pub mod layout;
 pub mod motion;
@@ -13,17 +11,13 @@ pub mod capsule;
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
+pub mod letter;
+#[cfg(windows)]
 pub mod panel;
 #[cfg(windows)]
 pub mod system;
 #[cfg(windows)]
 pub mod text;
+pub mod updates;
 pub mod view;
 pub mod when;
-
-pub mod update_catalog;
-#[cfg(windows)]
-pub mod updater;
-
-#[cfg(windows)]
-pub mod glass_menu;

@@ -6,8 +6,10 @@ use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 pub const MARKS: usize = 72;
-/// The movement plays for this many seconds when the panel opens, then fades out within another.
-pub const PLAY_TIME: f64 = 5.0;
+/// One light goes round softly when the panel opens, then the rings rest.
+pub const PLAY_TIME: f64 = 2.4;
+/// One mark in so many dresses up.
+const EVERY: usize = 9;
 
 /// Where a ring lies: its outer radius, and how long its marks are compared with a ring of their own.
 pub type Band = (f64, f64);
@@ -28,22 +30,11 @@ pub enum Shape {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Motion {
-    #[default]
-    Still,
-    Twinkle,
-    Chase,
-    Breathe,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Festival {
     pub name: &'static str,
-    /// Colors taken in turn, `run` marks at a time. Empty keeps each provider's own.
+    /// A few marks take these in turn, like bulbs on a string. The others keep their provider's color, which comes first.
     pub palette: &'static [u32],
-    pub run: usize,
     pub shape: Shape,
-    pub motion: Motion,
     pub reversed: bool,
 }
 
@@ -86,41 +77,41 @@ fn lunar(day: i64) -> Option<usize> {
     LUNAR.get(usize::try_from(year - 2026).ok()?)?.iter().position(|d| *d == date)
 }
 
-const fn dress(name: &'static str, palette: &'static [u32], run: usize, shape: Shape, motion: Motion) -> Option<Festival> {
-    Some(Festival { name, palette, run, shape, motion, reversed: false })
+const fn dress(name: &'static str, palette: &'static [u32], shape: Shape) -> Option<Festival> {
+    Some(Festival { name, palette, shape, reversed: false })
 }
 
 pub fn on(now: Local, all_full: bool) -> Option<Festival> {
-    use {Motion::*, Shape::*};
+    use Shape::*;
     if lunar(now.day + 1) == Some(0) {
-        return dress("除夕", &[0xFFD24D, 0xFF5B4A, 0xFF8FC0], 1, Rays(3), Twinkle);
+        return dress("除夕", &[0xFFD24D, 0xFF5B4A, 0xFF8FC0], Rays(3));
     }
     match lunar(now.day) {
-        Some(0) => return dress("春节", &[0xFFD24D, 0xFF3B30, 0xFF3B30, 0xFF3B30], 1, Rays(4), Chase),
-        Some(1) => return dress("元宵", &[0xFFD27A, 0xFFF0C8], 3, Ring, Breathe),
-        Some(2) => return dress("端午", &[0x3FCF7F, 0x8BE8A8], 2, Wave, Still),
-        Some(3) => return dress("七夕", &[0xFF7AB8, 0xC89BFF], 4, Heart, Breathe),
-        Some(4) => return dress("中秋", &[0xFFE08A, 0xFFF1C2], 6, Crescent, Breathe),
-        Some(_) => return dress("重阳", &[0xFFB52E, 0xFFDD66], 1, Rays(2), Still),
+        Some(0) => return dress("春节", &[0xFFD24D, 0xFF3B30, 0xFF3B30, 0xFF3B30], Rays(4)),
+        Some(1) => return dress("元宵", &[0xFFD27A, 0xFFF0C8], Ring),
+        Some(2) => return dress("端午", &[0x3FCF7F, 0x8BE8A8], Wave),
+        Some(3) => return dress("七夕", &[0xFF7AB8, 0xC89BFF], Heart),
+        Some(4) => return dress("中秋", &[0xFFE08A, 0xFFF1C2], Crescent),
+        Some(_) => return dress("重阳", &[0xFFB52E, 0xFFDD66], Rays(2)),
         None => {}
     }
     const RED: u32 = 0xFF3B30;
     match date(now.day).1 {
-        101 => dress("元旦", &[0xFFD96B, 0xFFFFFF], 6, Rays(6), Chase),
-        214 => dress("情人节", &[0xFF4D7D, 0xFF9DB8], 3, Heart, Breathe),
-        314 => dress("π 日", &[], 1, Digits(DIGITS), Chase),
-        401 => Some(Festival { name: "愚人节", run: 1, reversed: true, ..Default::default() }),
-        501 => dress("劳动节", &[0xFFC02E, 0xFFE27A], 3, Rays(6), Chase),
-        601 => dress("儿童节", &[0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], 4, Wave, Still),
-        1001 => dress("国庆", &[0xFFD84A, RED, RED, RED, RED, RED, RED, RED, RED], 1, Rays(9), Twinkle),
-        1024 => dress("10 月 24 日", &[0x3BE37E], 1, Digits(BITS), Chase),
-        1031 => dress("万圣节", &[0xFF8A1F, 0xA45BFF], 6, Ring, Twinkle),
-        1224 | 1225 => dress("圣诞", &[0xF3D9A5], 72, Ring, Twinkle),
-        1231 => dress("12 月 31 日", &[0xFFE3A0], 1, Ring, Chase),
+        101 => dress("元旦", &[0xFFD96B, 0xFFFFFF], Rays(6)),
+        214 => dress("情人节", &[0xFF4D7D, 0xFF9DB8], Heart),
+        314 => dress("π 日", &[], Digits(DIGITS)),
+        401 => Some(Festival { name: "愚人节", reversed: true, ..Default::default() }),
+        501 => dress("劳动节", &[0xFFC02E, 0xFFE27A], Rays(6)),
+        601 => dress("儿童节", &[0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], Wave),
+        1001 => dress("国庆", &[0xFFD84A, RED], Rays(9)),
+        1024 => dress("10 月 24 日", &[0x3BE37E], Digits(BITS)),
+        1031 => dress("万圣节", &[0xFF8A1F, 0xA45BFF], Ring),
+        1224 | 1225 => dress("圣诞", &[0xFF4B4B, 0x3DDC7C, 0xFFD24D, 0x5AA9FF], Ring),
+        1231 => dress("12 月 31 日", &[0xFFE3A0], Ring),
         _ if all_full => {
-            dress("三家都满格", &[0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], 12, Ring, Chase)
+            dress("三家都满格", &[0xFF6B6B, 0xFFB04D, 0xFFE45C, 0x5FE08C, 0x5CC8FF, 0xB58CFF], Ring)
         }
-        _ if (2..5).contains(&now.hour) => dress("深夜", &[0x8FA0FF, 0xC4CCFF], 6, Ring, Breathe),
+        _ if (2..5).contains(&now.hour) => dress("深夜", &[0x8FA0FF, 0xC4CCFF], Ring),
         _ => None,
     }
 }
@@ -152,37 +143,30 @@ fn heart() -> &'static [(f64, f64)] {
 }
 
 impl Festival {
-    /// Christmas is a restrained accent while moving, never a static recoloring.
-    pub fn is_christmas(&self) -> bool { self.name == "圣诞" }
-
     pub fn color(&self, i: usize) -> Option<[f64; 3]> {
-        let hex = self.palette.get(i / self.run.max(1) % self.palette.len().max(1))?;
+        if i % EVERY != EVERY / 2 {
+            return None;
+        }
+        let hex = self.palette.get(i / EVERY % self.palette.len().max(1))?;
         Some([16, 8, 0].map(|shift| (hex >> shift & 0xFF) as f64 / 255.0))
     }
 
-    /// How much brighter (up to 1) or fainter (down to -1) a mark is. `strength` fades the movement in and out,
-    /// and `phase` slows down with it, so everything comes to rest gently.
+    /// How much brighter a mark is while the light passes it. `strength` fades it in and out.
     pub fn glow(&self, i: usize, phase: f64, strength: f64) -> f64 {
-        let group = i / self.run.max(1);
-        strength
-            * match self.motion {
-                Motion::Still => 0.0,
-                Motion::Twinkle => 0.7 * (phase * 5.0 + (group % 4) as f64 * 1.9 + group as f64 * 0.7).sin(),
-                Motion::Breathe => 0.55 * (phase * 2.6).sin(),
-                Motion::Chase => (1.0 - (phase * 40.0 - i as f64).rem_euclid(MARKS as f64) / 16.0).max(0.0),
-            }
+        let behind = phase * 44.0 - i as f64;
+        if behind < 0.0 { 0.0 } else { strength * 0.6 * (1.0 - behind / 20.0).max(0.0) }
     }
 
     /// The inner and outer end of a mark, from the ring's center with y pointing down.
     /// `lead` is 1 for the leading mark, which reaches a little further in, and 0 for all others.
-    pub fn mark(&self, i: usize, band: Band, lead: f64, phase: f64, strength: f64) -> ((f64, f64), (f64, f64)) {
+    pub fn mark(&self, i: usize, band: Band, lead: f64, phase: f64) -> ((f64, f64), (f64, f64)) {
         let (radius, long) = band;
         if self.shape == Shape::Heart {
             let point = (heart()[i].0 * radius / 42.0, heart()[i].1 * radius / 42.0);
             let scale = 1.0 - (7.0 + 2.5 * lead) * long / point.0.hypot(point.1);
             return ((point.0 * scale, point.1 * scale), point);
         }
-        let (outer, length) = self.reach(i, band, lead, phase, strength);
+        let (outer, length) = self.reach(i, band, lead, phase);
         let (sin, cos) = self.turn(i).sin_cos();
         (((outer - length) * sin, -(outer - length) * cos), (outer * sin, -outer * cos))
     }
@@ -192,13 +176,13 @@ impl Festival {
     }
 
     /// How far out a mark ends, and how long it is.
-    fn reach(&self, i: usize, (radius, long): Band, lead: f64, phase: f64, strength: f64) -> (f64, f64) {
+    fn reach(&self, i: usize, (radius, long): Band, lead: f64, phase: f64) -> (f64, f64) {
         let turn = self.turn(i);
         let (mut outer, mut length) = (radius, 8.5 + 2.5 * lead);
         match self.shape {
             Shape::Ring | Shape::Heart => {}
             Shape::Crescent => length = 4.0 + 9.0 * (1.0 + (turn - 1.25 * PI).cos()) / 2.0 + 2.5 * lead,
-            Shape::Wave => outer += long * (1.0 + 1.2 * strength) * (turn * 6.0 - phase * 5.0).sin(),
+            Shape::Wave => outer += long * (turn * 6.0 - phase).sin(),
             Shape::Rays(every) => {
                 if i % every == 0 {
                     outer += 3.0 * long;
@@ -215,8 +199,8 @@ impl Festival {
 
     /// The same mark on its way to a half dial, and how much of it is still there. Neighbors merge,
     /// since half a dial has room for fewer, and marks crossing the bottom fade so they never touch the text.
-    pub fn gauge_mark(&self, i: usize, band: Band, lead: f64, phase: f64, strength: f64, gauge: f64) -> ((f64, f64), (f64, f64), f64) {
-        let round = self.mark(i, band, lead, phase, strength);
+    pub fn gauge_mark(&self, i: usize, band: Band, lead: f64, phase: f64, gauge: f64) -> ((f64, f64), (f64, f64), f64) {
+        let round = self.mark(i, band, lead, phase);
         if gauge <= 0.0 {
             return (round.0, round.1, 1.0);
         }
@@ -225,7 +209,7 @@ impl Festival {
         let j = i - i / every - merges as usize;
         let to = (-105.0 + 210.0 * j as f64 / (count - 1) as f64).to_radians();
         let turn = self.turn(i) + (to - self.turn(i)) * gauge;
-        let (outer, length) = self.reach(i, band, lead, phase, strength);
+        let (outer, length) = self.reach(i, band, lead, phase);
         let outer = outer + (radius - band.0) * gauge;
         let (sin, cos) = turn.sin_cos();
         let mut ends = (((outer - length) * sin, -(outer - length) * cos), (outer * sin, -outer * cos));
@@ -268,10 +252,10 @@ mod tests {
         for festival in days.filter_map(|d| on(d, true)) {
             for i in 0..MARKS {
                 for (phase, strength) in [(0.0, 0.0), (0.4, 0.8), (3.0, 1.0), (PLAY_TIME, 0.0)] {
-                    let (inner, outer) = festival.mark(i, OUTER, 1.0, phase, strength);
+                    let (inner, outer) = festival.mark(i, OUTER, 1.0, phase);
                     let glow = festival.glow(i, phase, strength);
                     assert!(inner.0.hypot(inner.1) < outer.0.hypot(outer.1) && outer.0.hypot(outer.1) < 63.0, "{}", festival.name);
-                    assert!(outer.0.abs() < 57.0 && (-1.0..=1.0).contains(&glow), "{}", festival.name);
+                    assert!(outer.0.abs() < 57.0 && (0.0..=1.0).contains(&glow), "{}", festival.name);
                 }
                 assert_eq!(festival.glow(i, PLAY_TIME, 0.0), 0.0);
             }

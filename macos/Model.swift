@@ -1,5 +1,4 @@
 import Foundation
-import WidgetKit
 
 final class Model {
     var onChange: (() -> Void)?
@@ -23,8 +22,15 @@ final class Model {
     var showsAll = UserDefaults.standard.bool(forKey: "showsAll") {
         didSet { UserDefaults.standard.set(showsAll, forKey: "showsAll") }
     }
+    /// How much larger than a system widget the card is.
+    var zoom = 1.0 {
+        didSet { if zoom != oldValue { onZoom?() } }
+    }
+    var onZoom: (() -> Void)?
+    static let zooms = 0.75...1.8
     private var cheered: [String: Double] = [:]
-    var onDesktop = UserDefaults.standard.bool(forKey: "onDesktop") {
+    /// On unless someone turned it off: the card on the desktop is what the app is for.
+    var onDesktop = UserDefaults.standard.object(forKey: "onDesktop") as? Bool ?? true {
         didSet { UserDefaults.standard.set(onDesktop, forKey: "onDesktop") }
     }
 
@@ -37,7 +43,8 @@ final class Model {
     private var task: Process?
     private var timer: Timer?
 
-    /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>.
+    /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>,
+    /// --zoom <0.75...1.8>.
     init(arguments: [String]) {
         func value(_ name: String) -> String? {
             arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
@@ -57,9 +64,12 @@ final class Model {
             if let data = UserDefaults.standard.data(forKey: "look"), let saved = try? JSONDecoder().decode(Look.self, from: data) {
                 look = saved
             }
+            let saved = UserDefaults.standard.double(forKey: "zoom")
+            if Self.zooms.contains(saved) { zoom = saved }
         }
         if let name = value("--arrange"), let arrangement = Arrangement(rawValue: name) { look.choose(arrangement) }
-        if !demo || still { load() }
+        if let size = value("--zoom").flatMap(Double.init), Self.zooms.contains(size) { zoom = size }
+        load()
     }
 
     func readings(now: Double) -> [Reading] {
@@ -84,12 +94,7 @@ final class Model {
 
     /// A reset that has not had its cheer yet. It waits until a panel is there to show it.
     func uncheered(_ provider: String) -> QuotaEvent? {
-        guard let event = snapshot?.events?.last(where: { $0.provider == provider && $0.to != nil }),
-              event.isReset, event.at > (cheered[provider] ?? 0),
-              snapshot?.providers.first(where: { $0.id == provider })?.windows.contains(where: {
-                  $0.durationMinutes == event.durationMinutes && $0.remaining >= 95 && $0.resetAt > Date().timeIntervalSince1970 * 1000
-              }) == true else { return nil }
-        return event
+        snapshot?.events?.last { $0.provider == provider && $0.isReset && $0.at > cheered[provider] ?? 0 }
     }
 
     func didCheer(_ event: QuotaEvent) {
@@ -99,6 +104,10 @@ final class Model {
 
     func keepLook() {
         if !demo { UserDefaults.standard.set(try? JSONEncoder().encode(look), forKey: "look") }
+    }
+
+    func keepZoom() {
+        if !demo { UserDefaults.standard.set(zoom, forKey: "zoom") }
     }
 
     func start() {
@@ -127,6 +136,11 @@ final class Model {
         process.arguments = [resources.appendingPathComponent("src/refresh.mjs").path] + (demo ? ["--demo"] : [])
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin:\(home)/.gemini/bin:"
+            + (environment["PATH"] ?? "/usr/bin:/bin")
+        process.environment = environment
         process.terminationHandler = { [weak self] process in
             DispatchQueue.main.async { self?.finish(succeeded: process.terminationStatus == 0) }
         }
@@ -138,19 +152,11 @@ final class Model {
     }
 
     private func finish(succeeded: Bool) {
-        let reloadWidget = !demo && (asked || snapshot == nil)
         refreshing = false
         asked = false
         task = nil
         if succeeded {
-            let previous = snapshot
             load()
-            let changed = previous?.providers.map(\.status) != snapshot?.providers.map(\.status)
-                || previous?.providers.map { $0.windows.map(\.remaining) } != snapshot?.providers.map { $0.windows.map(\.remaining) }
-                || previous?.events?.last?.id != snapshot?.events?.last?.id
-            if reloadWidget || (!demo && changed) {
-                WidgetCenter.shared.reloadTimelines(ofKind: "QuotaGlass")
-            }
         } else { failure = "更新失败，右键面板可以重新刷新" }
         onChange?()
     }

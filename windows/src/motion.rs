@@ -68,7 +68,7 @@ pub struct Glow {
     /// A light going round while a refresh you asked for is running.
     pub search: f64,
     pub search_phase: f64,
-    /// Three slow blinks when little is left.
+    /// One slow swell when little is left.
     pub warning: f64,
     /// The moment a ring has filled up after a reset.
     pub flash: f64,
@@ -85,16 +85,14 @@ impl Glow {
         (self.search * light(behind)).max(light(once - 1.0))
     }
 
-    pub fn blink(seconds: f64) -> f64 {
-        if (0.0..3.0).contains(&seconds) { (seconds * PI).sin().powi(2) } else { 0.0 }
+    pub fn swell(seconds: f64) -> f64 {
+        if (0.0..3.0).contains(&seconds) { (seconds * PI / 3.0).sin().powi(2) } else { 0.0 }
     }
 }
 
 /// The marks of a dial flying off once, when a week's allowance is full again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Confetti {
-    /// Which dial.
-    pub dial: usize,
     /// Seconds since it began. The time alone says where everything is, whatever the frame rate.
     pub time: f64,
 }
@@ -164,7 +162,7 @@ mod tests {
 
     #[test]
     fn confetti_ends_in_time() {
-        let left = |time| Confetti { dial: 0, time }.scraps().count();
+        let left = |time| Confetti { time }.scraps().count();
         assert_eq!((left(0.0), left(1.4), left(Confetti::TIME)), (144, 144, 0));
     }
 }

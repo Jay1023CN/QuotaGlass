@@ -1,18 +1,20 @@
-//! Read local files and the running Antigravity desktop hub.
+//! Reading quota from the tools already signed in on this computer. No tokens, prompts or model calls.
 
 use crate::plan::{epoch_ms, Banked, Quota};
 use crate::resets::Provider;
-use crate::when::{days_from_civil, local, now, parse_iso, DAY, MINUTE};
+use crate::when::{days_from_civil, local, now, parse_iso, HOUR, MINUTE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 const STALE: f64 = 15.0 * MINUTE;
-const DESKTOP_INTERVAL: f64 = 30.0 * MINUTE;
 
 pub fn home() -> PathBuf {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
@@ -90,16 +92,6 @@ fn pick<'a>(value: &'a Value, keys: &[&str]) -> &'a Value {
 }
 
 pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
-    if let Some(quota) = raw["quota"].as_object() {
-        let rows: Vec<Value> = quota.iter().filter_map(|(key, w)| {
-            let (pool, period) = key.split_once('-')?;
-            let group = match pool { "gemini" => "Gemini Models", "3p" => "Claude and GPT Models", "argon" => "Argon", _ => return None };
-            if !matches!(period, "5h" | "weekly") { return None }
-            let seconds = w["reset_in_seconds"].as_f64().filter(|s| *s > 0.0)?;
-            Some(json!({"group":group, "window":period, "remainingFraction":w["remaining_fraction"], "resetAt":at+seconds*1000.0}))
-        }).collect();
-        return parse_antigravity(&Value::Array(rows), at);
-    }
     let inner = if raw["command"]["name"] == "usage" { &raw["command"]["data"] } else { pick(raw, &["response", "result"]) };
     let inner = if inner.is_null() { raw } else { inner };
     let parsed: Value;
@@ -146,7 +138,7 @@ pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
         .collect()
 }
 
-/// Optional on-disk quota_snapshot.json from Usage.
+/// The optional, separately installed `usage` tool fills in a source that cannot be read directly.
 pub fn parse_usage_status(raw: &Value, now: f64) -> HashMap<&'static str, Provider> {
     let mut out = HashMap::new();
     if raw["schema_version"] != 1 {
@@ -194,19 +186,132 @@ pub fn provider(id: &str, status: &str, windows: Vec<Quota>) -> Provider {
     Provider { id: id.into(), name: name.into(), status: status.into(), windows, ..Default::default() }
 }
 
-// ---- Files already written on this computer ----
+// ---- Tools ----
 
+fn find(name: &str, variable: &str, places: &[PathBuf]) -> Option<PathBuf> {
+    let set = env::var_os(variable).map(PathBuf::from);
+    if let Some(found) = set.iter().chain(places).find(|p| p.is_file()) {
+        return Some(found.clone());
+    }
+    let extensions: &[&str] = if cfg!(windows) { &["exe", "cmd"] } else { &[""] };
+    env::split_paths(&env::var_os("PATH")?)
+        .flat_map(|dir| extensions.iter().map(move |e| dir.join(name).with_extension(e)))
+        .find(|p| p.is_file())
+}
+
+fn quiet(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+    command
+}
+
+/// Run a tool and hand each line it prints to `on_line` until that returns a value or time is up.
+fn ask<T: Send + 'static>(
+    mut command: Command,
+    first: Option<Value>,
+    limit: Duration,
+    mut on_line: impl FnMut(&str, &mut dyn FnMut(Value)) -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
+    let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut send = |message: Value| drop(writeln!(stdin, "{message}"));
+        if let Some(message) = first {
+            send(message);
+        }
+        let mut reader = BufReader::new(stdout.take(4 << 20));
+        let mut line = String::new();
+        let mut answer = None;
+        while answer.is_none() && matches!({ line.clear(); reader.read_line(&mut line) }, Ok(n) if n > 0) {
+            answer = on_line(&line, &mut send);
+        }
+        let _ = sender.send(answer);
+    });
+    let answer = receiver.recv_timeout(limit).ok().flatten();
+    let _ = child.kill();
+    let _ = child.wait();
+    answer
+}
+
+fn ask_json(command: Command, limit: Duration) -> Option<Value> {
+    let mut text = String::new();
+    // The answer may span lines, so try again as each one arrives.
+    ask(command, None, limit, move |line, _| {
+        text.push_str(line);
+        serde_json::from_str(&text).ok()
+    })
+}
+
+fn read_codex() -> Option<Provider> {
+    #[allow(unused_mut)]
+    let mut places = vec![home().join(".local/bin/codex.exe")];
+    #[cfg(windows)]
+    places.extend(crate::system::program_folder("ChatGPT.exe").map(|dir| dir.join("resources").join("codex.exe")));
+    let mut command = quiet(&find("codex", "QUOTAGLASS_CODEX", &places)?);
+    command.args(["app-server", "--listen", "stdio://"]);
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "clientInfo": { "name": "quotaglass", "title": "QuotaGlass", "version": env!("CARGO_PKG_VERSION") },
+        "capabilities": { "experimentalApi": true },
+    } });
+    let raw = ask(command, Some(hello), Duration::from_secs(12), |line, send| {
+        let message: Value = serde_json::from_str(line).ok()?;
+        let failed = !message["error"].is_null();
+        match message["id"].as_i64()? {
+            1 if failed => Some(Value::Null),
+            1 => {
+                send(json!({ "method": "initialized", "params": {} }));
+                send(json!({ "jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {} }));
+                None
+            }
+            2 => Some(message["result"].clone()),
+            _ => None,
+        }
+    })?;
+    let windows = parse_codex(&raw, now());
+    (!windows.is_empty()).then(|| Provider { banked: parse_banked(&raw), ..provider("codex", "live", windows) })
+}
+
+/// What the Claude Code status line last reported.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct LocalStatus {
+struct ClaudeStatus {
     observed_at: f64,
     windows: Vec<Quota>,
 }
 
-fn status_file(agy: bool) -> PathBuf {
-    data_dir().join(if agy { "antigravity-status.json" } else { "claude-status.json" })
+fn claude_file() -> PathBuf {
+    data_dir().join("claude-status.json")
 }
 
+fn read_claude() -> Option<Provider> {
+    let now = now();
+    let saved: ClaudeStatus = read_json(&claude_file())?;
+    let windows: Vec<Quota> = saved.windows.into_iter().filter(|w| w.reset_at > now).collect();
+    let status = if now - saved.observed_at > STALE { "stale" } else { "live" };
+    (!windows.is_empty()).then(|| provider("claude", status, windows))
+}
+
+fn read_antigravity() -> Option<Provider> {
+    let places = [data_dir().join("bin"), home().join(".local/bin"), home().join(".gemini/bin")].map(|dir| dir.join("agy.exe"));
+    let mut command = quiet(&find("agy", "QUOTAGLASS_AGY", &places)?);
+    command.args(["usage", "--json"]).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    let windows = parse_antigravity(&ask_json(command, Duration::from_secs(12))?, now());
+    (!windows.is_empty()).then(|| provider("antigravity", "live", windows))
+}
+
+fn read_usage_tool() -> HashMap<&'static str, Provider> {
+    let places = [home().join(".local/bin/usage.exe"), data_dir().join("usage-cli-venv/Scripts/usage.exe")];
+    let Some(program) = find("usage", "QUOTAGLASS_USAGE", &places) else { return HashMap::new() };
+    let mut command = quiet(&program);
+    command.args(["status", "--json"]);
+    ask_json(command, Duration::from_secs(8)).map(|raw| parse_usage_status(&raw, now())).unwrap_or_default()
+}
+
+/// Where the Claude app keeps its files, installed from the Store or not.
+#[cfg(windows)]
 fn claude_desktop_dirs() -> Vec<PathBuf> {
     let roaming = env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home().join("AppData/Roaming"));
     let local = env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home().join("AppData/Local"));
@@ -223,10 +328,11 @@ fn claude_desktop_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-// Address only the active organization's usage entries in Chromium Simple Cache.
+/// One answer the Claude app got from its usage page and kept. The name of the file follows from the address,
+/// so nothing else in there is looked at.
+#[cfg(windows)]
 fn desktop_entry(dir: &Path, key: &str) -> Option<Vec<Quota>> {
-    use sha1::{Digest, Sha1};
-    let hash = Sha1::digest(key.as_bytes());
+    let hash = crate::system::sha1(key.as_bytes())?;
     let name = format!("{:016x}_0", u64::from_le_bytes(hash[..8].try_into().ok()?));
     let path = dir.join("Cache/Cache_Data").join(name);
     let info = fs::metadata(&path).ok().filter(|m| m.len() <= 1 << 20)?;
@@ -249,6 +355,7 @@ fn desktop_entry(dir: &Path, key: &str) -> Option<Vec<Quota>> {
     }).collect())
 }
 
+#[cfg(windows)]
 fn claude_desktop(dir: &Path) -> Vec<Vec<Quota>> {
     let Some(history) = read_json::<Value>(&dir.join("plan-usage-history.json")) else { return vec![] };
     let Some(org) = history["samples"].as_array().and_then(|rows| rows.last()).and_then(|s| s["org"].as_str()) else { return vec![] };
@@ -260,7 +367,8 @@ fn claude_desktop(dir: &Path) -> Vec<Vec<Quota>> {
         .collect()
 }
 
-fn agy_cache(raw: &Value) -> Vec<Quota> {
+/// What the usage tool saved for Antigravity.
+pub fn agy_cache(raw: &Value) -> Vec<Quota> {
     let Some(at) = epoch_ms(&raw["fetched_at"]) else { return vec![] };
     let contains = |list: &Value, item: &str| list.as_array().is_some_and(|rows| rows.iter().any(|v| v == item));
     let mut out = Vec::new();
@@ -284,95 +392,77 @@ fn agy_cache(raw: &Value) -> Vec<Quota> {
     out
 }
 
-fn select(id: &str, mut sources: Vec<Vec<Quota>>, now: f64) -> Provider {
-    let mut windows = Vec::new();
-    let mut time = 0.0;
-    for rows in &mut sources {
+/// The newest of these readings that is still about the present.
+fn newest(id: &str, sources: Vec<Vec<Quota>>, now: f64) -> Provider {
+    let (mut windows, mut time) = (Vec::new(), 0.0);
+    for mut rows in sources {
         rows.retain(|w| w.reset_at > now && w.observed_at > 0.0 && w.observed_at <= now + MINUTE);
-        let updated = rows.iter().map(|w| w.observed_at).fold(0.0, f64::max);
-        if updated > time {
-            windows = std::mem::take(rows);
-            time = updated;
+        let read = read_at(&rows);
+        if read > time {
+            (windows, time) = (rows, read);
         }
     }
-    let freshness = if id == "antigravity" { DESKTOP_INTERVAL } else { STALE };
-    let status = if windows.is_empty() { "unavailable" } else if windows.iter().any(|w| now-w.observed_at >= freshness) { "stale" } else { "live" };
-    provider(id, status, windows)
+    provider(id, if windows.is_empty() { "unavailable" } else if now - time > STALE { "stale" } else { "live" }, windows)
 }
 
-#[derive(Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DesktopQuota {
-    attempted_at: f64,
-    windows: Vec<Quota>,
+fn read_at(windows: &[Quota]) -> f64 {
+    windows.iter().map(|w| w.observed_at).fold(0.0, f64::max)
 }
 
-fn read_antigravity(
-    mut sources: Vec<Vec<Quota>>, file: &Path, now: f64,
-    query: impl FnOnce(&mut dyn FnMut() -> bool) -> Option<Value>,
-) -> Provider {
-    let mut cached = read_json::<DesktopQuota>(file).unwrap_or_default();
-    sources.push(cached.windows.clone());
-    let current = select("antigravity", sources, now);
-    if current.status == "live" || now - cached.attempted_at < DESKTOP_INTERVAL { return current }
-    cached.attempted_at = now;
-    // Only a running hub consumes the attempt. Save it before sending, including on failure.
-    let Some(raw) = query(&mut || write_json(file, &cached).is_ok()) else { return current };
-    let mut windows = parse_antigravity(&raw, now);
-    windows.retain(|w| w.reset_at > now);
-    if windows.is_empty() { return current }
-    cached.windows = windows;
-    let _ = write_json(file, &cached);
-    provider("antigravity", "live", cached.windows)
-}
-
-pub fn read_providers(recent: &[Quota], now: f64) -> Vec<Provider> {
-    let usage = home().join(".usage");
+/// What the providers' own apps left on this disk. It stands in for a provider that cannot be asked right now.
+fn read_local(recent: &[Quota], now: f64) -> Vec<Provider> {
     let file = |path: PathBuf| read_json::<Value>(&path).unwrap_or_default();
-    let mut snapshots = parse_usage_status(&file(usage.join("quota_snapshot.json")), now);
-    let mut snapshot = |id: &str| snapshots.remove(id).map(|p| p.windows).unwrap_or_default();
-    let latest = recent.iter().map(|w| w.observed_at).fold(0.0, f64::max);
+    let usage = home().join(".usage");
+    let mut saved = parse_usage_status(&file(usage.join("quota_snapshot.json")), now);
+    let mut saved = |id: &str| saved.remove(id).map(|p| p.windows).unwrap_or_default();
+    let latest = read_at(recent);
     let mut logged: Vec<Quota> = Vec::new();
     for w in recent.iter().filter(|w| w.observed_at == latest) {
         logged.retain(|old| old.id != w.id);
         logged.push(w.clone());
     }
-    let raw = file(data_dir().join("codex-status.json"));
-    let at = epoch_ms(&raw["observedAt"]).unwrap_or_default();
-    let mut codex = select("codex", vec![logged, parse_codex(&raw, at), snapshot("codex")], now);
-    if codex.status == "live" && codex.windows[0].observed_at == at {
-        codex.banked = parse_banked(&raw);
-    }
-
-    let saved = read_json::<LocalStatus>(&status_file(false)).map(|s| s.windows).unwrap_or_default();
     let hook = file(claude_settings().with_file_name("usage-status.json"));
-    let mut claude = vec![saved, parse_claude(&hook, epoch_ms(&hook["_received_at_ts"]).unwrap_or_default())];
-    for dir in claude_desktop_dirs() {
-        claude.extend(claude_desktop(&dir));
-    }
-    claude.push(snapshot("claude"));
-    let anti = vec![
-        read_json::<LocalStatus>(&status_file(true)).map(|s| s.windows).unwrap_or_default(),
-        agy_cache(&file(usage.join("agy_quota_cache.json"))),
-        snapshot("antigravity"),
-    ];
-    let antigravity = read_antigravity(anti, &data_dir().join("antigravity-desktop.json"), now, |_mark| {
-        #[cfg(windows)]
-        { crate::antigravity::desktop_quota(_mark) }
-        #[cfg(not(windows))]
-        { None }
-    });
-    vec![codex, select("claude", claude, now), antigravity]
+    #[allow(unused_mut)]
+    let mut claude = vec![parse_claude(&hook, epoch_ms(&hook["_received_at_ts"]).unwrap_or_default()), saved("claude")];
+    #[cfg(windows)]
+    claude.extend(claude_desktop_dirs().iter().flat_map(|dir| claude_desktop(dir)));
+    let antigravity = vec![agy_cache(&file(usage.join("agy_quota_cache.json"))), saved("antigravity")];
+    vec![newest("codex", vec![logged, saved("codex")], now), newest("claude", claude, now), newest("antigravity", antigravity, now)]
 }
 
-/// Recent quota readings Codex already logged here. Only the past week is checked,
+/// Ask every provider. `recent` is what Codex logged lately.
+pub fn read_providers(recent: &[Quota]) -> Vec<Provider> {
+    let (codex, antigravity) = (std::thread::spawn(read_codex), std::thread::spawn(read_antigravity));
+    let mut all: Vec<Provider> = [
+        ("codex", codex.join().ok().flatten()),
+        ("claude", read_claude()),
+        ("antigravity", antigravity.join().ok().flatten()),
+    ]
+    .into_iter()
+    .map(|(id, found)| found.unwrap_or_else(|| provider(id, "unavailable", Vec::new())))
+    .collect();
+    // Whoever did not answer is read from what its own app saved here, then from the optional usage tool.
+    let tool = || read_usage_tool().into_values().collect();
+    for spare in [&(|| read_local(recent, now())) as &dyn Fn() -> Vec<Provider>, &tool] {
+        if all.iter().all(|p| p.status == "live") {
+            break;
+        }
+        for other in spare() {
+            if let Some(p) = all.iter_mut().find(|p| p.id == other.id && p.status != "live" && read_at(&other.windows) > read_at(&p.windows)) {
+                *p = other;
+            }
+        }
+    }
+    all
+}
+
+/// Recent quota readings Codex already logged here. Only today's and yesterday's folders are looked at,
 /// at most twelve files and the last 512 KiB of each, and no conversation text is kept.
 pub fn recent_codex_history(root: &Path, now: f64) -> Vec<Quota> {
-    let cutoff = now - 7.0 * DAY;
+    let cutoff = now - 6.0 * HOUR;
     let mut folders = Vec::new();
-    for offset in 0..=7 {
-        let t = now - offset as f64 * DAY;
-        for day in [(t / DAY).floor() as i64, local(t).day] {
+    for t in [cutoff, now] {
+        for day in [(t / (24.0 * HOUR)).floor() as i64, local(t).day] {
             let (year, month, date) = crate::when::civil(day);
             debug_assert_eq!(days_from_civil(year, month, date), day);
             let folder = root.join(year.to_string()).join(format!("{month:02}")).join(format!("{date:02}"));
@@ -434,32 +524,27 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, out: &mut Vec<Quota>) -> i
     Ok(())
 }
 
-// ---- Status lines ----
+// ---- Claude Code status line ----
 
-pub fn status_line(agy: bool) -> String {
+/// Claude Code runs this after a reply and shows the line it prints.
+pub fn claude_status_line() -> String {
     let mut text = String::new();
     let unavailable = || "Quota unavailable".to_owned();
     if io::stdin().take(1 << 20).read_to_string(&mut text).is_err() {
         return unavailable();
     }
-    let at = now();
-    let parse = if agy { parse_antigravity } else { parse_claude };
-    let mut windows = parse(&serde_json::from_str(&text).unwrap_or_default(), at);
-    windows.retain(|w| w.reset_at > at);
+    let windows = parse_claude(&serde_json::from_str(&text).unwrap_or_default(), now());
     if windows.is_empty() {
         return unavailable();
     }
-    let line = windows.iter().map(|w| {
-        let group = w.group.as_ref().map(|name| format!("{name} ")).unwrap_or_default();
-        format!("{group}{} {}% left", w.label, w.remaining.round())
-    }).collect::<Vec<_>>().join(" · ");
+    let line = windows.iter().map(|w| format!("{} {}% left", w.label, w.remaining.round())).collect::<Vec<_>>().join(" · ");
     // Rewriting on every reply would be wasteful, but an unchanged reading must still count as fresh.
-    let fresh = |old: &LocalStatus| {
+    let fresh = |old: &ClaudeStatus| {
         now() - old.observed_at < 5.0 * MINUTE
             && old.windows.iter().map(|w| (&w.id, w.used, w.reset_at)).eq(windows.iter().map(|w| (&w.id, w.used, w.reset_at)))
     };
-    if !read_json(&status_file(agy)).as_ref().is_some_and(fresh) {
-        let _ = write_json(&status_file(agy), &LocalStatus { observed_at: at, windows });
+    if !read_json(&claude_file()).as_ref().is_some_and(fresh) {
+        let _ = write_json(&claude_file(), &ClaudeStatus { observed_at: now(), windows });
     }
     line
 }
@@ -477,8 +562,8 @@ pub fn claude_settings() -> PathBuf {
     env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude")).join("settings.json")
 }
 
-fn status_command(program: &Path, option: &str) -> String {
-    format!("\"{}\" {option}", program.display().to_string().replace('\\', "/"))
+fn status_command(program: &Path) -> String {
+    format!("\"{}\" --claude-status", program.display().to_string().replace('\\', "/"))
 }
 
 pub fn claude_connected(settings: &Path) -> bool {
@@ -490,10 +575,6 @@ pub fn claude_connected(settings: &Path) -> bool {
 /// Add the status line to Claude Code's settings, after backing them up. An existing one is never replaced,
 /// except our own from another folder.
 pub fn connect_claude(settings: &Path, program: &Path) -> Connected {
-    connect_status(settings, program, false)
-}
-
-pub fn connect_status(settings: &Path, program: &Path, agy: bool) -> Connected {
     let original = match fs::read_to_string(settings) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => "{}\n".into(),
@@ -502,20 +583,17 @@ pub fn connect_status(settings: &Path, program: &Path, agy: bool) -> Connected {
     let Ok(Value::Object(mut all)) = serde_json::from_str(original.trim_start_matches('\u{feff}')) else {
         return Connected::Failed;
     };
-    let option = if agy { "--antigravity-status" } else { "--claude-status" };
-    let command = status_command(program, option);
+    let command = status_command(program);
     let current = all.get("statusLine").filter(|s| !s.is_null()).map(|s| s["command"].as_str().unwrap_or(""));
     match current {
         Some(c) if c == command => return Connected::Already,
-        Some(c) if !(c.ends_with(option) && c.contains("QuotaGlass")) => return Connected::Occupied,
+        Some(c) if !(c.ends_with("--claude-status") && c.contains("QuotaGlass")) => return Connected::Occupied,
         _ => {}
     }
     if all.get("disableAllHooks") == Some(&Value::Bool(true)) {
         return Connected::Occupied;
     }
-    let mut line = json!({ "type": "command", "command": command });
-    if agy { line["enabled"] = true.into() }
-    all.insert("statusLine".into(), line);
+    all.insert("statusLine".into(), json!({ "type": "command", "command": command }));
     let save = || -> io::Result<()> {
         if let Some(dir) = settings.parent() {
             fs::create_dir_all(dir)?;
@@ -534,32 +612,51 @@ pub fn connect_status(settings: &Path, program: &Path, agy: bool) -> Connected {
 }
 
 #[cfg(test)]
-mod desktop_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn desktop_and_cli_share_a_cooldown_and_one_reading() {
-        let dir = env::temp_dir().join(format!("quota-hub-test-{}",std::process::id()));
-        let file = dir.join("antigravity-desktop.json");
-        let start = now();
-        let read = |minutes: f64, cli: Vec<Quota>, success: bool| {
-            read_antigravity(vec![cli], &file, start+minutes*MINUTE, |mark| {
-                assert!(mark());
-                if !success { return None }
-                Some(json!({"response":{"groups":[{"displayName":"Gemini Models","buckets":[
-                    {"window":"weekly","remainingFraction":0.58,"resetTime":start+DAY}
-                ]}]}}))
-            })
-        };
-        let first = read(0.0,vec![],true);
-        assert_eq!(first.windows[0].id,"antigravity:Gemini Models:7d");
-        assert_eq!(first.windows[0].remaining.round(),58.0);
-        let cli = parse_antigravity(&json!({"quota":{"gemini-weekly":{"remaining_fraction":0.5,"reset_in_seconds":85000}}}),start+29.0*MINUTE);
-        let cached = |minutes: f64| read_antigravity(vec![cli.clone()], &file, start+minutes*MINUTE, |_| panic!("unexpected hub request"));
-        assert_eq!(cached(31.0).windows[0].remaining,50.0);
-        assert_eq!(read(60.0,cli.clone(),false).status,"stale");
-        assert_eq!(cached(89.0).windows[0].observed_at,start+29.0*MINUTE);
-        assert_eq!(read(90.0,cli.clone(),true).status,"live");
-        fs::remove_dir_all(dir).unwrap();
+    fn a_saved_antigravity_reading_leaves_out_what_it_does_not_know() {
+        let at = "2026-12-24T12:00:00Z";
+        let raw = json!({ "fetched_at": at, "carried_groups": ["Old"], "groups": [
+            { "name": "Gemini", "five_hour": { "remaining_percent": 60, "resets_at": "2026-12-24T14:00:00Z" },
+              "weekly": { "remaining_percent": 30, "resets_at": "2026-12-28T12:00:00Z" }, "unknown_periods": ["weekly"] },
+            { "name": "Old", "five_hour": { "remaining_percent": 1, "resets_at": "2026-12-24T14:00:00Z" } },
+        ] });
+        let windows = agy_cache(&raw);
+        assert_eq!(windows.len(), 1);
+        assert_eq!((windows[0].remaining, windows[0].minutes(), windows[0].observed_at), (60.0, 300, parse_iso(at).unwrap()));
+    }
+
+    #[test]
+    fn the_newest_reading_that_still_counts_wins() {
+        let now = 1_798_122_000_000.0;
+        let window = |used, reset, at| vec![Quota::new("claude:seven_day".into(), "7d", Some(used), Some(reset), Some(10080), at).unwrap()];
+        let (old, new) = (window(10.0, now + 9e6, now - 60.0 * MINUTE), window(20.0, now + 9e6, now - MINUTE));
+        let over = window(30.0, now - 1.0, now);
+        let p = newest("claude", vec![old.clone(), over.clone(), new], now);
+        assert_eq!((&*p.status, p.windows[0].used), ("live", 20.0));
+        assert_eq!(newest("claude", vec![over.clone(), old], now).status, "stale");
+        assert_eq!(newest("claude", vec![over], now).status, "unavailable");
+    }
+
+    /// The Claude app is a browser, and this is how it keeps one answer.
+    #[cfg(windows)]
+    #[test]
+    fn the_claude_app_left_its_last_answer() {
+        let dir = env::temp_dir().join(format!("quotaglass-claude-{}", std::process::id()));
+        fs::create_dir_all(dir.join("Cache/Cache_Data")).unwrap();
+        let org = "00000000-0000-4000-8000-000000000000";
+        fs::write(dir.join("plan-usage-history.json"), json!({ "samples": [{ "org": org }] }).to_string()).unwrap();
+        let key = format!("1/0/https://claude.ai/api/organizations/{org}/usage");
+        let hash = crate::system::sha1(key.as_bytes()).unwrap();
+        let mut entry = vec![0u8; 24];
+        entry[12..16].copy_from_slice(&(key.len() as u32).to_le_bytes());
+        entry.extend(key.as_bytes());
+        entry.extend(br#"{"five_hour":{"utilization":22,"resets_at":"2026-12-24T14:00:00Z"},"seven_day":null}more"#);
+        fs::write(dir.join(format!("Cache/Cache_Data/{:016x}_0", u64::from_le_bytes(hash[..8].try_into().unwrap()))), entry).unwrap();
+        let found = claude_desktop(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((found.len(), found[0].len(), found[0][0].remaining), (1, 1, 78.0));
     }
 }

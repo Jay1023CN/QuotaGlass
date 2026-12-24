@@ -4,9 +4,9 @@ const DAY = 24 * HOUR;
 
 /** Small status pages that follow the official accounts. Only posts from the official hosts below count. */
 const SOURCES = {
-  codex: { post: /^https:\/\/x\.com\/thsottiaux\/status\/\d+$/ },
-  claude: { post: /^https:\/\/(x\.com|([a-z]+\.)?(claude|anthropic)\.com)\// },
-  antigravity: { post: /^https:\/\/x\.com\/(_mohansolo|antigravity)\/status\/\d+$/i },
+  codex: { url: 'https://codex-resets.com/api/v1/status', post: /^https:\/\/x\.com\/thsottiaux\/status\/\d+$/ },
+  claude: { url: 'https://claude-reset.com/api/v1/status', post: /^https:\/\/(x\.com|([a-z]+\.)?(claude|anthropic)\.com)\// },
+  antigravity: { url: 'https://antigravity-resets.com/api/v1/status', post: /^https:\/\/x\.com\/(_mohansolo|antigravity)\/status\/\d+$/i },
 };
 
 /** Both API shapes in one: what was posted last, a public credit still usable, and a reset announced for later. */
@@ -29,8 +29,8 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
     : [latest?.type === 'banked' ? latest : null, previous?.card].find(c => c?.expiresAt > now) ?? null;
 
   const next = d.scheduled_reset ?? d.upcomingReset;
-  const when = epochMs(next?.scheduled_for ?? next?.expectedBy ?? next?.scheduled_at ?? next?.expected_at ?? next?.reset_at);
-  const said = epochMs(next?.announced_at ?? next?.observed_at ?? next?.announcedAt ?? body?.meta?.generated_at) ?? now;
+  const when = epochMs(next?.scheduled_for ?? next?.expectedBy ?? next?.scheduled_at ?? next?.expected_at);
+  const said = epochMs(next?.announced_at ?? next?.observed_at ?? next?.announcedAt) ?? now;
   const link = next?.source?.url ?? next?.tweet_url ?? next?.url;
   // Only a dated, official and recent promise of a real reset is worth planning around.
   const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && next.status !== 'possible'
@@ -40,13 +40,24 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   return { latest, card, scheduled };
 }
 
-// Retain only previously saved notices while they are applicable.
-export function readAnnouncements(previous, now = Date.now()) {
-  return Object.fromEntries(Object.entries(previous ?? {}).map(([id, old]) => [id, {
-    latest: null,
-    card: old?.card?.expiresAt > now ? old.card : null,
-    scheduled: old?.scheduled?.at > now ? old.scheduled : undefined,
-  }]));
+/** `scheduled` is left undefined for a source that could not be read, unless its last promise still stands. */
+export async function readAnnouncements(previous, now = Date.now()) {
+  if (process.env.QUOTAGLASS_DISABLE_RESET_FEED === '1') return {};
+  const read = async ([id, { url }]) => {
+    const old = previous?.[id];
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+      if (!response.ok) throw Error();
+      return [id, parseAnnouncement(id, await response.json(), old, now)];
+    } catch {
+      return [id, {
+        latest: old?.latest ?? null,
+        card: old?.card?.expiresAt > now ? old.card : null,
+        scheduled: old?.scheduled?.at > now ? old.scheduled : undefined,
+      }];
+    }
+  };
+  return Object.fromEntries(await Promise.all(Object.entries(SOURCES).map(read)));
 }
 
 const longest = windows => windows.reduce((a, b) => ((b.durationMinutes ?? 0) > (a?.durationMinutes ?? -1) ? b : a), null);
@@ -69,7 +80,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     const live = p.status === 'live';
     const count = live && p.banked ? p.banked.availableCount : null;
 
-    // Treat rounded deadlines and a refresh straddling the boundary as routine.
+    // Deadlines are rounded, and a reading may fall just before one.
     const onTime = before => before.resetAt <= now + 60000;
     const risen = live && old
       ? p.windows.filter(w => {
@@ -83,12 +94,12 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
 
     if (w) {
       const before = old.windows[w.id];
-      const announced = latest?.type === 'regular' && latest.id !== old.seen && latest.at > now - 15 * 60000
-        && latest.at <= w.observedAt && old.explainedBy !== latest.id && w.durationMinutes === 10080 && w.resetAt > before.resetAt;
+      const announced = latest?.type === 'regular' && latest.at > now - 3 * DAY && old.explainedBy !== latest.id;
       let kind = 'early';
       if (onTime(before)) kind = 'natural';
       else if (count !== null && old.cards > count) kind = 'card';
       else if (announced) { kind = 'announced'; current.explainedBy = latest.id; }
+      else if (card && old.usedCard !== card.id) { kind = 'card-likely'; current.usedCard = card.id; }
       add(kind, {
         durationMinutes: w.durationMinutes, from: before.remaining, to: w.remaining,
         budgetFrom: before.budget, budgetTo: budgetOf(w),
