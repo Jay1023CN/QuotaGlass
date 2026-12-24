@@ -42,13 +42,13 @@ enum Widgets {
 
 /// Moves the card with the pointer and catches it where it lines up with a widget.
 final class Carry {
-    private let window: NSWindow, start: NSRect, card: NSRect, grip: NSPoint, widgets: [NSRect]
+    private let window: NSWindow, start: NSPoint, card: NSRect, grip: NSPoint, widgets: [NSRect]
     private static let reach = 8.0
     private(set) var hasMoved = false
 
     init(_ window: NSWindow) {
         self.window = window
-        start = window.frame
+        start = GlassPanel.corner(of: window)
         card = (window as? GlassPanel)?.visibleFrame ?? window.frame
         grip = NSEvent.mouseLocation
         widgets = Widgets.frames()
@@ -61,14 +61,17 @@ final class Carry {
         var place = card.offsetBy(dx: mouse.x - grip.x, dy: mouse.y - grip.y)
         let near = widgets.filter { $0.insetBy(dx: -gap * 2, dy: -gap * 2).intersects(place) }
         func nearest(_ offsets: [Double]) -> Double { offsets.min { abs($0) < abs($1) }.map { abs($0) <= Self.reach ? $0 : 0 } ?? 0 }
-        place.origin.x += nearest(near.flatMap {
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) }?.visibleFrame.insetBy(dx: gap, dy: gap)
+        let sides = screen.map { [$0.minX - place.minX, $0.maxX - place.maxX] } ?? []
+        let ends = screen.map { [$0.minY - place.minY, $0.maxY - place.maxY] } ?? []
+        place.origin.x += nearest(sides + near.flatMap {
             [$0.minX - place.minX, $0.maxX - place.maxX, $0.maxX + gap - place.minX, $0.minX - gap - place.maxX]
         })
-        place.origin.y += nearest(near.flatMap {
+        place.origin.y += nearest(ends + near.flatMap {
             [$0.maxY - place.maxY, $0.minY - place.minY, $0.minY - gap - place.maxY, $0.maxY + gap - place.minY]
         })
-        window.setFrameTopLeftPoint(NSPoint(x: place.minX, y: place.maxY))
+        (window as? GlassPanel)?.place(at: NSPoint(x: place.minX, y: place.maxY))
     }
 
-    func goBack() { window.setFrameTopLeftPoint(NSPoint(x: start.minX, y: start.maxY)) }
+    func goBack() { (window as? GlassPanel)?.place(at: start) }
 }

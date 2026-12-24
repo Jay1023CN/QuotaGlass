@@ -94,18 +94,17 @@ private struct Words {
     static let margin = 6.0
 }
 
-/// The marks of a dial, flying. It exists only while they do, so the panel under it need not be redrawn.
+/// The marks of a dial, flying off the card and across what is around it.
 private final class ConfettiView: NSView {
     private let middle: NSPoint, scale: Double
     private let colors: [NSColor]
     var time = 0.0 { didSet { needsDisplay = true } }
 
-    init(frame: NSRect, middle: NSPoint, scale: Double, tint: Tint) {
+    init(size: NSSize, middle: NSPoint, scale: Double, tint: Tint) {
         self.middle = middle
         self.scale = scale
         colors = [tint.color(0), tint.color(1), .white, NSColor(hex: 0xFFD66B)]
-        super.init(frame: frame)
-        autoresizingMask = [.width, .height]
+        super.init(frame: NSRect(origin: .zero, size: size))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -117,11 +116,11 @@ private final class ConfettiView: NSView {
         for index in 0..<Piece.count {
             guard let piece = Piece(index, at: time) else { continue }
             let x = middle.x + piece.x * scale, y = middle.y + piece.y * scale
-            let dx = sin(piece.turn) * piece.length, dy = -cos(piece.turn) * piece.length
+            let dx = sin(piece.turn) * piece.length * scale, dy = -cos(piece.turn) * piece.length * scale
             let path = NSBezierPath()
             path.move(to: NSPoint(x: x - dx, y: y - dy))
             path.line(to: NSPoint(x: x + dx, y: y + dy))
-            path.lineWidth = 2.2
+            path.lineWidth = 2.6 * scale
             path.lineCapStyle = .round
             colors[piece.color].withAlphaComponent(piece.opacity).setStroke()
             path.stroke()
@@ -135,6 +134,9 @@ final class PanelView: NSView {
     private let showMenu: () -> Void
     /// Called for each step of the way when the panel grows or shrinks.
     var onSize: (() -> Void)?
+    /// The card was carried somewhere else.
+    var onCarried: (() -> Void)?
+    var refresh: () -> Void = {}
     /// Both are in the card's own points, before `zoom`.
     private(set) var size = NSSize.zero
     /// What the panel may need without asking the window for more.
@@ -186,7 +188,7 @@ final class PanelView: NSView {
     /// The last few places of the pointer, for how fast it was going when let go.
     private var trail: [(time: Double, point: NSPoint)] = []
     private var lookBefore: Look?
-    private var isAtEdge = false, isAtCorner = false
+    private var isInside = false, isAtEdge = false, isAtCorner = false
     /// The corner under the pointer's button: where it was taken, and the size before.
     private var stretch: (from: Double, zoom: Double)?
     /// The card under the pointer's button, on its way across the desktop.
@@ -499,7 +501,7 @@ final class PanelView: NSView {
             moving = true
             setNeedsDisplay(NSRect(x: 0, y: size.height - 12, width: size.width, height: 12))
         }
-        if ease("corner", from: 0, to: stretch != nil ? 1 : isAtCorner ? 0.7 : 0, speed: 16, seconds) {
+        if ease("corner", from: 0, to: stretch != nil ? 1 : isAtCorner ? 0.8 : isInside && !isPulling ? 0.35 : 0, speed: 16, seconds) {
             moving = true
             setNeedsDisplay(NSRect(x: size.width - 24, y: size.height - 24, width: 24, height: 24))
         }
@@ -530,16 +532,38 @@ final class PanelView: NSView {
         guard !reduceMotion else { return }
         cheer = Cheer(provider: dial.provider, hand: hand.id, isBig: reset != nil, start: now)
         if reset != nil {
-            let view = ConfettiView(frame: bounds, middle: NSPoint(x: spot.x, y: spot.y), scale: max(0.75, spot.scale), tint: .of(dial.provider))
-            addSubview(view)
-            confetti = view
+            throwConfetti(from: spot, tint: .of(dial.provider))
         }
+    }
+
+    /// The pieces get a window of their own, for as long as they fly, so the card need not be redrawn under them.
+    private func throwConfetti(from spot: Spot, tint: Tint) {
+        guard let panel = window as? GlassPanel else { return }
+        let reach = 190.0, card = panel.visibleFrame
+        let sky = NSPanel(
+            contentRect: card.insetBy(dx: -reach, dy: -reach), styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false
+        )
+        sky.makeClear()
+        sky.ignoresMouseEvents = true
+        sky.collectionBehavior = panel.collectionBehavior
+        let view = ConfettiView(
+            size: sky.frame.size, middle: NSPoint(x: reach + spot.x * zoom, y: reach + spot.y * zoom),
+            scale: max(0.8, spot.scale) * zoom, tint: tint
+        )
+        sky.contentView = view
+        panel.addChildWindow(sky, ordered: .above)
+        sky.level = panel.level
+        confetti = view
     }
 
     private func endCheer() {
         guard cheer != nil else { return }
         cheer = nil
-        confetti?.removeFromSuperview()
+        if let sky = confetti?.window {
+            sky.parent?.removeChildWindow(sky)
+            sky.orderOut(nil)
+        }
         confetti = nil
         needsDisplay = true
     }
@@ -654,9 +678,9 @@ final class PanelView: NSView {
             let path = NSBezierPath()
             path.appendArc(
                 withCenter: NSPoint(x: size.width - Metrics.radius, y: size.height - Metrics.radius), radius: Metrics.radius - 6,
-                startAngle: 15, endAngle: 75
+                startAngle: 20, endAngle: 70
             )
-            path.lineWidth = 3
+            path.lineWidth = 2.5
             path.lineCapStyle = .round
             NSColor.white.withAlphaComponent(0.8 * corner).setStroke()
             path.stroke()
@@ -711,8 +735,8 @@ final class PanelView: NSView {
             )
             if spot.figureAlpha > 0.01 {
                 let value = value(dial.tightest)
-                // Three digits do not fit inside the inner ring at full size.
-                let fitting = value.count > 3 && dial.hands.count > 1 ? 0.78 : 1
+                // Inside a second ring there is less room, and least for three digits.
+                let fitting = dial.hands.count < 2 ? 1 : value.count > 3 ? 0.75 : 0.91
                 figure(
                     value, center: NSPoint(x: center.x, y: center.y + spot.figureY * scale),
                     size: spot.figureSize * scale * fitting, opacity: spot.figureAlpha
@@ -736,6 +760,10 @@ final class PanelView: NSView {
         NSPoint(x: arrangement.width(readings.count) / 2 + (Double(index) - Double(choices.count - 1) / 2) * 16, y: stage - 10)
     }
 
+    private func isDot(_ index: Int, at point: NSPoint) -> Bool {
+        abs(point.x - dot(index).x) <= 8 && abs(point.y - dot(index).y) < 9
+    }
+
     private func drawDots() {
         for (index, choice) in choices.enumerated() {
             let center = dot(index), chosen = springs["dot \(choice)"]?.value ?? 0, side = 5 + 0.8 * chosen
@@ -745,8 +773,13 @@ final class PanelView: NSView {
     }
 
     private var moreButton: NSRect {
-        NSRect(x: Arrangement.fullWidth - Metrics.margin - 22, y: stage, width: 32, height: Metrics.detailHeader)
+        NSRect(x: Arrangement.fullWidth - Metrics.margin - 20, y: stage + 4, width: 28, height: Metrics.detailHeader - 6)
     }
+
+    private var refreshButton: NSRect { moreButton.offsetBy(dx: -28, dy: 0) }
+
+    private static let refreshMark: NSImage? = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [.white])))
 
     private func draw(_ reading: Reading, now: Double) {
         let left = Metrics.margin, width = Arrangement.fullWidth - left * 2
@@ -756,11 +789,20 @@ final class PanelView: NSView {
         text(reading.name, in: row, size: 15, weight: .bold)
         text(
             model.refreshing ? "正在更新" : updatedText(model.snapshot, now: now),
-            in: NSRect(x: left, y: row.minY, width: width - 26, height: row.height), size: 12, side: .right, opacity: 0.76
+            in: NSRect(x: left, y: row.minY, width: width - 48, height: row.height), size: 12, side: .right, opacity: 0.76
         )
-        NSColor.white.setFill()
+        if let mark = Self.refreshMark {
+            let place = NSRect(
+                x: refreshButton.midX - mark.size.width / 2, y: row.midY - mark.size.height / 2 - 0.5,
+                width: mark.size.width, height: mark.size.height
+            )
+            mark.draw(
+                in: place, from: .zero, operation: .sourceOver, fraction: model.refreshing ? 0.4 : 0.9, respectFlipped: true, hints: nil
+            )
+        }
+        NSColor.white.withAlphaComponent(0.9).setFill()
         for dot in 0..<3 {
-            let x = left + width - 14 + Double(dot) * 5.5
+            let x = moreButton.midX - 7 + Double(dot) * 5.5
             NSBezierPath(ovalIn: NSRect(x: x, y: row.midY - 1.5, width: 3, height: 3)).fill()
         }
         row.origin.y = stage + Metrics.detailHeader
@@ -799,8 +841,8 @@ final class PanelView: NSView {
     /// Where the pointer is, measured from the panel's top left corner, which never moves while it changes size.
     private var pointerNow: NSPoint {
         guard let window else { return .zero }
-        let mouse = NSEvent.mouseLocation
-        return NSPoint(x: (mouse.x - window.frame.minX) / zoom, y: (window.frame.maxY - mouse.y) / zoom)
+        let mouse = NSEvent.mouseLocation, corner = GlassPanel.corner(of: window)
+        return NSPoint(x: (mouse.x - corner.x) / zoom, y: (corner.y - mouse.y) / zoom)
     }
 
     private func dial(at point: NSPoint) -> String? {
@@ -823,9 +865,21 @@ final class PanelView: NSView {
         return x > -4 && y > -4 && x < 22 && y < 22
     }
 
+    private func help(at point: NSPoint) -> String? {
+        if let index = choices.indices.first(where: { isDot($0, at: point) }) { return choices[index].title }
+        if isCorner(point) { return "拖动调整大小" }
+        if isEdge(point) { return "上下拖动，换成半圆或整圆" }
+        guard expanded != nil else { return nil }
+        return refreshButton.contains(point) ? "刷新额度" : moreButton.contains(point) ? "更多" : nil
+    }
+
     private func hover(at point: NSPoint?) {
         let id = point.flatMap { dial(at: $0) ?? words(at: $0) }, edge = point.map(isEdge) ?? false, corner = point.map(isCorner) ?? false
-        guard hovered != id || isAtEdge != edge || isAtCorner != corner else { return }
+        let inside = point.map(NSRect(origin: .zero, size: size).contains) ?? false
+        let help = point.flatMap(help(at:))
+        if toolTip != help { toolTip = help }
+        guard hovered != id || isAtEdge != edge || isAtCorner != corner || isInside != inside else { return }
+        isInside = inside
         if isAtEdge != edge || isAtCorner != corner { (corner ? Self.cornerCursor : edge ? .resizeUpDown : .arrow).set() }
         hovered = id
         isAtEdge = edge
@@ -847,7 +901,7 @@ final class PanelView: NSView {
         let point = pointerNow
         pointer = point
         trail = [(event.timestamp, point)]
-        if let index = choices.indices.first(where: { abs(point.x - dot($0).x) <= 8 && abs(point.y - dot($0).y) < 9 }) {
+        if let index = choices.indices.first(where: { isDot($0, at: point) }) {
             choose(choices[index])
         } else if isCorner(point) {
             window?.makeKey()
@@ -861,6 +915,8 @@ final class PanelView: NSView {
             hold = Hold(id: id, from: point, grip: NSPoint(x: spot.x - point.x, y: spot.y - point.y))
         } else if expanded != nil, moreButton.contains(point) {
             showMenu()
+        } else if expanded != nil, refreshButton.contains(point) {
+            refresh()
         } else if window?.isMovableByWindowBackground == true {
             window?.makeKey()
             carry = window.map(Carry.init)
@@ -933,6 +989,7 @@ final class PanelView: NSView {
         // The words open their dial's detail, and carry the card when dragged.
         if let carry {
             self.carry = nil
+            if carry.hasMoved { onCarried?() }
             if !carry.hasMoved, !isClock, let id = words(at: pointerNow) { toggle(id) }
         } else if stretch != nil {
             stretch = nil

@@ -75,7 +75,7 @@ func figure(_ value: String, center: NSPoint, size: Double, opacity: Double) {
     let full = 32.0, font = NSFont.monospacedDigitSystemFont(ofSize: full, weight: .bold)
     let line = NSMutableAttributedString(string: value, attributes: [.font: font])
     if value.hasSuffix("%") {
-        let small = NSFont.systemFont(ofSize: full * 0.52, weight: .bold)
+        let small = NSFont.systemFont(ofSize: full * 0.5, weight: .bold)
         line.addAttribute(.font, value: small, range: NSRange(location: line.length - 1, length: 1))
     }
     let bounds = line.size()

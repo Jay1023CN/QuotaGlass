@@ -6,13 +6,13 @@ out="$1"; mkdir -p "$out/states"
 app="$PWD/build/QuotaGlass.app/Contents/MacOS/QuotaGlass"
 node tests/scenarios.mjs "$out/states" >/dev/null
 swiftc -O macos/tests/mouse.swift -o "$out/mouse"
-left=60 top=90
+left=120 top=130
 height=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).frame.size.height')
 place() { defaults write com.quotaglass.desktop cardLeft -float $left; defaults write com.quotaglass.desktop cardTop -float $((height - top)); }
 wallpaper() { osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(\$.NSURL.fileURLWithPath('$1'), \$.NSScreen.mainScreen, \$(), null)" >/dev/null; sleep 2; }
 start() { place; "$app" --state "$out/states/$1.json" "${@:2}" & pid=$!; sleep 2.5; }
 stop() { kill $pid; wait $pid 2>/dev/null; }
-shot() { screencapture -x -R"$((left - 40)),$((top - 40)),${2:-640},${3:-520}" "$out/$1.png"; }
+shot() { screencapture -x -R"$((left - 80)),$((top - 80)),${2:-640},${3:-520}" "$out/$1.png"; }
 mouse() { "$out/mouse" "$@"; }
 at() { mouse "$1" $((left + $2)) $((top + $3)) ${4:+$((left + $4)) $((top + $5))}; }
 
@@ -40,14 +40,14 @@ at drag 172 190 230 240; sleep 1; shot moved
 ps -o rss=,%cpu= -p $pid > "$out/usage.txt"; footprint $pid 2>/dev/null | head -5 >> "$out/usage.txt"
 stop
 place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
-for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 430 260; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
+for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 560 420; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
 stop
 defaults read com.apple.universalaccess > "$out/access.txt" 2>&1
 system_profiler SPDisplaysDataType >> "$out/access.txt"
 else
 for name in "$out"/states/*.json; do
-  name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 430 420; stop
+  name=$(basename "$name" .json); start "$name"; sleep 1.5; shot "s-$name" 500 460; stop
 done
-for day in 2026-12-25 2027-02-14 2027-02-06; do start 平时 --date $day; shot "d-$day" 430 260; stop; done
+for day in 2026-12-25 2027-02-14 2027-02-06; do start 平时 --date $day; shot "d-$day" 500 330; stop; done
 fi
 exit 0

@@ -364,7 +364,7 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 
 /// Fixed metrics, so the panel and its contents can grow together.
 enum Metrics {
-    static let radius = 24.0
+    static let radius = 29.0
     static let margin = 18.0
     static let detailHeader = 36.0
     static let line = 23.0
