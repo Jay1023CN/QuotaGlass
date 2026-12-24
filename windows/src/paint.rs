@@ -15,6 +15,8 @@ pub const RINGS: f64 = 222.0;
 const CENTER: f64 = 76.0;
 const FACE: f64 = 138.0;
 const RADIUS: f64 = 38.0;
+/// How much further than a circle's a continuous corner reaches along the edges.
+const REACH: f64 = 1.528665;
 const LINE: f64 = 26.0;
 const HEADER: f64 = 30.0;
 const BOTTOM: f64 = 14.0;
@@ -295,10 +297,36 @@ fn blurred(mut data: Vec<u8>, width: usize, height: usize, radius: usize) -> Vec
     data
 }
 
-/// How far a point of the glass lies from its rim; negative outside.
-fn depth(x: f64, y: f64, (width, height): (f64, f64), radius: f64) -> f64 {
-    let (qx, qy) = ((x - width / 2.0).abs() - width / 2.0 + radius, (y - height / 2.0).abs() - height / 2.0 + radius);
-    radius - qx.max(0.0).hypot(qy.max(0.0)) - qx.max(qy).min(0.0)
+/// A rounded rectangle whose straight edges bend gradually into the corners, like Apple's continuous ones.
+struct Outline {
+    half: (f64, f64),
+    /// How far along each edge the bend begins.
+    reach: f64,
+    /// Two is a circle; more is squarer.
+    power: f64,
+}
+
+impl Outline {
+    fn new((width, height): (f64, f64), radius: f64) -> Self {
+        let reach = (radius * REACH).min(width / 2.0).min(height / 2.0);
+        // As much is cut from the corner as a circle of this radius would cut.
+        let kept = 1.0 - (2f64.sqrt() - 1.0) * radius / (reach * 2f64.sqrt());
+        Self { half: (width / 2.0, height / 2.0), reach, power: -1.0 / kept.log2() }
+    }
+
+    /// How far a point lies inside the rim, negative outside, and which way the rim faces there.
+    fn at(&self, x: f64, y: f64) -> (f64, (f64, f64)) {
+        let (px, py) = (x - self.half.0, y - self.half.1);
+        let (qx, qy) = (px.abs() - self.half.0 + self.reach, py.abs() - self.half.1 + self.reach);
+        if qx <= 0.0 || qy <= 0.0 {
+            let normal = if qx > qy { (px.signum(), 0.0) } else { (0.0, py.signum()) };
+            return (self.reach - qx.max(qy), normal);
+        }
+        let size = (qx.powf(self.power) + qy.powf(self.power)).powf(1.0 / self.power);
+        let (gx, gy) = ((qx / size).powf(self.power - 1.0), (qy / size).powf(self.power - 1.0));
+        let slope = gx.hypot(gy);
+        ((self.reach - size) / slope, (gx / slope * px.signum(), gy / slope * py.signum()))
+    }
 }
 
 /// A sheet of frosted glass: the blurred picture behind it under a trace of deep blue, bent and lit at the rim.
@@ -307,15 +335,13 @@ fn depth(x: f64, y: f64, (width, height): (f64, f64), radius: f64) -> f64 {
 fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), radius: f64, scale: f64, backdrop: Option<&Backdrop>) {
     const RIM: f64 = 16.0;
     const DEEP: [f64; 3] = [0.05, 0.09, 0.24];
-    let (half_w, half_h) = (width / 2.0, height / 2.0);
+    let half_h = height / 2.0;
+    let outline = Outline::new((width, height), radius);
     for y in rows {
         for x in 0..canvas.width {
             let (cx, cy) = ((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale);
-            let (px, py) = (cx - MARGIN - half_w, cy - MARGIN - half_h);
-            let (qx, qy) = (px.abs() - half_w + radius, py.abs() - half_h + radius);
-            let (ox, oy) = (qx.max(0.0), qy.max(0.0));
-            let corner = ox.hypot(oy);
-            let inside = radius - corner - qx.max(qy).min(0.0);
+            let py = cy - MARGIN - half_h;
+            let (inside, normal) = outline.at(cx - MARGIN, cy - MARGIN);
             let cover = (inside * scale + 0.5).clamp(0.0, 1.0);
             if cover < 1.0 {
                 // Shadow, a little stronger below the glass.
@@ -329,15 +355,7 @@ fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), r
             }
             // Outward normal, needed only near the rim.
             let t = (1.0 - inside / RIM).clamp(0.0, 1.0);
-            let (nx, ny) = if t == 0.0 {
-                (0.0, 0.0)
-            } else if corner > 0.0 {
-                (ox / corner * px.signum(), oy / corner * py.signum())
-            } else if qx > qy {
-                (px.signum(), 0.0)
-            } else {
-                (0.0, py.signum())
-            };
+            let (nx, ny) = if t == 0.0 { (0.0, 0.0) } else { normal };
             match backdrop {
                 Some(b) => {
                     let bend = 30.0 * t * t;
@@ -529,7 +547,7 @@ impl Sheet {
         let mut fresh = Canvas::new(w, h);
         let mut missing = 0..h;
         if let Some(old) = old.filter(|o| o.glass.width == w && o.grows_up == grows_up).map(|o| o.glass) {
-            let kept = old.height.min(h).saturating_sub(((MARGIN + RADIUS) * scale).ceil() as usize);
+            let kept = old.height.min(h).saturating_sub(((MARGIN + RADIUS * REACH) * scale).ceil() as usize);
             if grows_up {
                 fresh.pixels[(h - kept) * w..].copy_from_slice(&old.pixels[(old.height - kept) * w..]);
                 missing = 0..h - kept;
@@ -696,10 +714,11 @@ impl Scene<'_> {
         let [deep, light] = tints(&self.dials[confetti.dial].provider);
         let colors = [deep, light, WHITE, [1.0, 0.84, 0.42]];
         let (x, y) = ((left + right) / 2.0, CENTER);
+        let outline = Outline::new(self.size, RADIUS);
         for scrap in confetti.scraps() {
             let (a, b) = scrap.ends;
             // It stays under the glass, so it fades toward the edge.
-            let edge = depth(x + (a.0 + b.0) / 2.0, y + (a.1 + b.1) / 2.0, self.size, RADIUS);
+            let edge = outline.at(x + (a.0 + b.0) / 2.0, y + (a.1 + b.1) / 2.0).0;
             let alpha = scrap.alpha * ((edge - 5.0) / 6.0).clamp(0.0, 1.0);
             if alpha > 0.0 {
                 let point = |p: (f64, f64)| ((MARGIN + x + p.0) * scale, (MARGIN + y + p.1) * scale);
@@ -841,6 +860,7 @@ pub fn capsule(text: &str, lowest: Option<f64>, width: f64, right: bool, clarity
     marks(&mut canvas, (end * scale, y * scale), 18.0 * scale, 20, lowest, WHITE);
     if clarity > 0.0 {
         let bare = canvas.clone();
+        let outline = Outline::new(size, size.1 / 2.0);
         let mut pen = Pen::new(ink);
         let (x, align) = if right { (MARGIN + size.0 - NUB, 1.0) } else { (MARGIN + NUB, 0.0) };
         pen.text(text, Font::Strong, 12.5, x, y, align, clarity, f64::MAX);
@@ -848,7 +868,7 @@ pub fn capsule(text: &str, lowest: Option<f64>, width: f64, right: bool, clarity
         // While the glass is still growing, the words end where it does.
         for (i, (p, bare)) in canvas.pixels.iter_mut().zip(&bare.pixels).enumerate() {
             let at = |i: usize| (i as f64 + 0.5) / scale - MARGIN;
-            let keep = ((depth(at(i % w), at(i / w), size, size.1 / 2.0) - 2.0) / 6.0).clamp(0.0, 1.0);
+            let keep = ((outline.at(at(i % w), at(i / w)).0 - 2.0) / 6.0).clamp(0.0, 1.0);
             if keep < 1.0 {
                 *p = std::array::from_fn(|c| (p[c] as f64 * keep + bare[c] as f64 * (1.0 - keep) + 0.5) as u8);
             }
@@ -1050,4 +1070,20 @@ fn fill(shapes: &[Vec<Point>], size: usize) -> Mask {
         }
     }
     Mask { width: size, height: size, data: cover.iter().map(|c| (c.min(1.0) * 255.0 + 0.5) as u8).collect() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corners_are_continuous() {
+        let panel = Outline::new((552.0, 222.0), RADIUS);
+        // The same corner cut as a circle, but the edge starts to bend earlier.
+        let cut = RADIUS * (1.0 - 0.5f64.sqrt());
+        assert!(panel.at(cut, cut).0.abs() < 1e-6);
+        assert!(panel.at(RADIUS + 5.0, 0.0).0 < -0.01 && panel.at(RADIUS * REACH + 1.0, 0.0).0 == 0.0);
+        // A capsule has no room for that and stays round.
+        assert!((Outline::new((200.0, 34.0), 17.0).power - 2.0).abs() < 1e-6);
+    }
 }
