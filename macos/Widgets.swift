@@ -62,7 +62,7 @@ final class Carry {
         guard hasMoved || hypot(mouse.x - grip.x, mouse.y - grip.y) >= 3 else { return }
         hasMoved = true
         // The event knows where the hand was, even if it comes late.
-        if sense.moved(to: event.cgEvent?.location.x ?? mouse.x, at: event.timestamp) { onShake() }
+        if sense.moved(to: event.cgEvent.map { Double($0.location.x) } ?? mouse.x, at: event.timestamp) { onShake() }
         var place = card.offsetBy(dx: mouse.x - grip.x, dy: mouse.y - grip.y)
         let near = widgets.filter { $0.insetBy(dx: -gap * 2, dy: -gap * 2).intersects(place) }
         func nearest(_ offsets: [Double]) -> Double { offsets.min { abs($0) < abs($1) }.map { abs($0) <= Self.reach ? $0 : 0 } ?? 0 }
