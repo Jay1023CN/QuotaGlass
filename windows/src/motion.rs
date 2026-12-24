@@ -23,7 +23,12 @@ impl Spring {
     }
 
     pub fn is_resting(&self) -> bool {
-        self.value == self.target
+        self.value == self.target && self.velocity == 0.0
+    }
+
+    /// Move on from here at this speed.
+    pub fn push(&mut self, velocity: f64) {
+        self.velocity = velocity;
     }
 
     pub fn settle(&mut self) {

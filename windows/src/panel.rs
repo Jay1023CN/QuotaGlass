@@ -1,6 +1,7 @@
 //! One glass panel on screen: where it sits, what is moving on it, and its pixels.
 
-use crate::festival::{Festival, MARKS, PLAY_TIME};
+use crate::festival::{Festival, Shape, MARKS, PLAY_TIME};
+use crate::layout::{self, Arrangement, Layout, Mover, SPEED};
 use crate::motion::{Confetti, Glow, Spring};
 use crate::paint::*;
 use crate::refresh::State;
@@ -11,7 +12,7 @@ use crate::when::{local, now};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const MINUTES: usize = 2;
@@ -38,6 +39,57 @@ impl Cheer {
     }
 }
 
+/// A dial under a pressed button. It is only a drag once the pointer has moved a little.
+struct Grab {
+    provider: String,
+    start: POINT,
+    /// From the pointer to the dial's middle, in points.
+    offset: (f64, f64),
+    is_drag: bool,
+    /// What Escape goes back to.
+    before: Arrangement,
+    trail: Trail,
+}
+
+/// The free edge in the hand.
+struct Pull {
+    start: POINT,
+    height: f64,
+    /// Between half dials at 0 and full ones at 1.
+    to: Option<f64>,
+    trail: Trail,
+}
+
+/// Where the pointer has been lately, in screen pixels.
+struct Trail(VecDeque<(Instant, POINT)>);
+
+impl Trail {
+    fn new(at: POINT) -> Self {
+        Self([(Instant::now(), at)].into())
+    }
+
+    fn add(&mut self, at: POINT) {
+        self.0.push_back((Instant::now(), at));
+        if self.0.len() > 5 {
+            self.0.pop_front();
+        }
+    }
+
+    fn last(&self) -> POINT {
+        self.0[self.0.len() - 1].1
+    }
+
+    /// Pixels a second when let go now. A pause before that means no speed at all.
+    fn speed(&self) -> (f64, f64) {
+        let ((first, a), (last, b)) = (self.0[0], self.0[self.0.len() - 1]);
+        if last.elapsed().as_millis() > 60 {
+            return (0.0, 0.0);
+        }
+        let seconds = first.elapsed().as_secs_f64().max(0.016);
+        ((b.x - a.x) as f64 / seconds, (b.y - a.y) as f64 / seconds)
+    }
+}
+
 /// What a spring moves: something, of one dial or provider.
 type Key = (&'static str, String);
 
@@ -52,8 +104,18 @@ pub struct Panel {
     /// The provider whose detail shows, also while it closes.
     detail: Option<usize>,
     is_open: bool,
-    /// How far the glass reaches below the rings.
+    /// How far down the dials' part reaches, how far the glass goes on below it, and how wide it is.
+    stage: Spring,
     extra: Spring,
+    width: Spring,
+    /// The right side stays put while the width changes.
+    from_right: bool,
+    movers: HashMap<String, Mover>,
+    grab: Option<Grab>,
+    pull: Option<Pull>,
+    /// The dials are not at rest where they belong.
+    is_loose: bool,
+    on_edge: bool,
     hovered: Option<usize>,
     pub focus: Option<usize>,
     springs: HashMap<Key, Spring>,
@@ -87,6 +149,12 @@ pub struct Content<'a> {
     pub failure: Option<&'a str>,
     /// What each ring showed last, so the next opening starts from there.
     pub seen: &'a RefCell<HashMap<String, f64>>,
+    pub look: &'a RefCell<Arrangement>,
+}
+
+/// The widest layout for this many dials.
+pub fn widest(count: usize) -> f64 {
+    if count > 1 { Layout::Hero } else { Layout::Ring }.width(count)
 }
 
 impl Content<'_> {
@@ -94,9 +162,26 @@ impl Content<'_> {
         if self.failure.is_some() { FAILURE } else { 0.0 }
     }
 
+    fn layout(&self) -> Layout {
+        self.look.borrow().layout(self.readings.len())
+    }
+
+    fn width(&self) -> f64 {
+        self.layout().width(self.readings.len())
+    }
+
+    /// The providers shown, in the order they are laid out.
+    fn shown(&self) -> Vec<String> {
+        let mut shown: Vec<String> = self.readings.iter().map(|r| r.id.clone()).collect();
+        self.look.borrow().sort(&mut shown, |p| p);
+        shown
+    }
+
+    /// The most room any layout may take.
     fn largest(&self, scale: f64) -> (f64, f64) {
-        let detail = self.readings.iter().map(detail_height).fold(0.0, f64::max);
-        (whole(panel_width(self.readings), scale), whole(RINGS + FAILURE + detail, scale))
+        let is_narrow = self.readings.len() < 3;
+        let detail = self.readings.iter().map(|r| detail_height(r, is_narrow)).fold(0.0, f64::max);
+        (whole(widest(self.readings.len()), scale), whole(Layout::Hero.height() + FAILURE + detail, scale))
     }
 }
 
@@ -110,7 +195,9 @@ impl Panel {
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
             window, pinned, left: 0, edge: 0, grows_up: false, scale: screen.scale, detail: None, is_open: false,
-            extra: Spring::new(content.failure_height(), 16.0), hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
+            stage: Spring::new(content.layout().height(), SPEED), extra: Spring::new(content.failure_height(), 16.0),
+            width: Spring::new(content.width(), SPEED), from_right: false, movers: HashMap::new(), grab: None, pull: None,
+            is_loose: false, on_edge: false, hovered: None, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
             clock_until: None, festival: None, ink: None, backdrop: None, sheet: None,
             picture: None, shown: (0, 0, 0.0),
@@ -118,6 +205,7 @@ impl Panel {
         panel.notice(content);
         let seen = content.seen.borrow();
         let more = |h: &Hand| h.remaining.unwrap_or(0.0) - seen.get(&h.id).unwrap_or(&100.0) >= 5.0;
+        panel.arrange(content, 0.0);
         panel.has_news = !panel.low.is_empty() || panel.dials(content).iter().flat_map(|d| &d.hands).any(more);
         panel
     }
@@ -166,18 +254,22 @@ impl Panel {
         self.move_on();
     }
 
-    /// How far below the rings the glass should go.
+    /// How far below the dials the glass should go.
     fn reach(&self, content: &Content) -> f64 {
-        let detail = self.detail.filter(|_| self.is_open).map_or(0.0, |i| detail_height(&content.readings[i]));
+        let detail = self.detail.filter(|_| self.is_open).map_or(0.0, |i| {
+            detail_height(&content.readings[i], content.readings.len() < 3 && content.layout() != Layout::Hero)
+        });
         detail + content.failure_height()
     }
 
+    /// The dials from left to right.
     fn dials(&self, content: &Content) -> Vec<Dial> {
         if self.clock_until.is_some() {
-            clock_dials(local(now()))
-        } else {
-            content.readings.iter().map(|r| r.dial.clone()).collect()
+            return clock_dials(local(now()), &content.shown());
         }
+        let mut dials: Vec<Dial> = content.readings.iter().map(|r| r.dial.clone()).collect();
+        content.look.borrow().sort(&mut dials, |d| &d.provider);
+        dials
     }
 
     pub fn dial_count(&self, content: &Content) -> usize {
@@ -192,11 +284,172 @@ impl Panel {
         self.turn((!closing).then_some(i), content, false);
     }
 
-    pub fn hover(&mut self, dial: Option<usize>) {
-        if self.hovered != dial {
-            self.hovered = dial;
+    pub fn hover(&mut self, over: Hit) {
+        let dial = if let Hit::Dial(i) = over { Some(i) } else { None };
+        if (self.hovered, self.on_edge) != (dial, over == Hit::Edge) {
+            (self.hovered, self.on_edge) = (dial, over == Hit::Edge);
             self.move_on();
         }
+    }
+
+    // ---- Dragging ----
+
+    /// The button went down on a dial.
+    pub fn grab(&mut self, i: usize, at: POINT, content: &Content) {
+        let Some(dial) = self.dials(content).into_iter().nth(i).filter(|_| self.clock_until.is_none()) else { return };
+        let Some(place) = self.movers.get(&dial.provider).map(Mover::place) else { return };
+        let (x, y) = self.on_glass(at, content);
+        self.grab = Some(Grab {
+            provider: dial.provider,
+            start: at,
+            offset: (place.x - x, place.y - y),
+            is_drag: false,
+            before: content.look.borrow().clone(),
+            trail: Trail::new(at),
+        });
+    }
+
+    /// The button went down on the free edge.
+    pub fn pull(&mut self, at: POINT) {
+        self.pull = Some(Pull { start: at, height: self.stage.value, to: None, trail: Trail::new(at) });
+    }
+
+    /// Something follows the pointer, or will once it moves.
+    pub fn is_held(&self) -> bool {
+        self.grab.is_some() || self.pull.is_some()
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.pull.is_some() || self.grab.as_ref().is_some_and(|g| g.is_drag)
+    }
+
+    pub fn drag_to(&mut self, at: POINT) {
+        if let Some(g) = &mut self.grab {
+            g.trail.add(at);
+            let far = ((at.x - g.start.x) as f64).hypot((at.y - g.start.y) as f64);
+            if !g.is_drag && far >= 5.0 * self.scale {
+                g.is_drag = true;
+                self.hovered = None;
+            }
+        }
+        if let Some(p) = &mut self.pull {
+            p.trail.add(at);
+            // An edge that is above the dials opens upward.
+            let down = (at.y - p.start.y) as f64 / self.scale * if self.grows_up { -1.0 } else { 1.0 };
+            p.to = Some(layout::pulled(p.height + down));
+        }
+        self.move_on();
+    }
+
+    /// Let go. What was moving goes on from there. Returns the dial that was only clicked.
+    pub fn release(&mut self, content: &Content) -> Option<usize> {
+        self.move_on();
+        if let Some(p) = self.pull.take() {
+            if let Some(to) = p.to {
+                let speed = p.trail.speed().1 / self.scale * if self.grows_up { -1.0 } else { 1.0 };
+                content.look.borrow_mut().choose(layout::released(to, speed), |_| 0.0);
+            }
+        }
+        let g = self.grab.take()?;
+        if g.is_drag {
+            let speed = g.trail.speed();
+            let points = |v: f64| (v / self.scale).clamp(-1500.0, 1500.0);
+            if let Some(mover) = self.movers.get_mut(&g.provider) {
+                mover.throw(points(speed.0), points(speed.1));
+            }
+            return None;
+        }
+        self.dials(content).iter().position(|d| d.provider == g.provider)
+    }
+
+    /// Put everything back as it was before the button went down.
+    pub fn cancel(&mut self, content: &Content) {
+        if let Some(g) = self.grab.take() {
+            *content.look.borrow_mut() = g.before;
+        }
+        self.pull = None;
+        self.move_on();
+    }
+
+    /// Move a dial one place from the keyboard. Returns where it is now.
+    pub fn shift(&mut self, i: usize, left: bool, content: &Content) -> usize {
+        let shown = content.shown();
+        let Some(provider) = shown.get(i) else { return i };
+        content.look.borrow_mut().shift(provider, left, &shown);
+        content.shown().iter().position(|p| p == provider).unwrap_or(i)
+    }
+
+    /// A point on the screen, in points from the glass' upper left corner.
+    fn on_glass(&self, at: POINT, content: &Content) -> (f64, f64) {
+        let (left, top) = self.corner(content);
+        ((at.x - left) as f64 / self.scale, (at.y - top) as f64 / self.scale)
+    }
+
+    /// The glass' upper left corner on the screen.
+    fn corner(&self, content: &Content) -> (i32, i32) {
+        let size = self.size();
+        let pixels = |points: f64| (points * self.scale).round() as i32;
+        let left = self.left + if self.from_right { pixels(content.largest(self.scale).0 - size.0) } else { 0 };
+        (left, if self.grows_up { self.edge - pixels(size.1) } else { self.edge })
+    }
+
+    /// Bring every dial closer to its place. Returns whether anything still moves.
+    fn arrange(&mut self, content: &Content, seconds: f64) -> bool {
+        let still = reduce_motion();
+        let dials = self.dials(content);
+        let count = dials.len();
+        let held = self.grab.as_ref().filter(|g| g.is_drag).map(|g| (g.provider.clone(), g.trail.last(), g.offset));
+        if let Some((provider, at, offset)) = &held {
+            let (x, y) = self.on_glass(*at, content);
+            content.look.borrow_mut().drag(provider, (x + offset.0, y + offset.1), &content.shown());
+        }
+        let layout = content.layout();
+        let pull = self.pull.as_ref().and_then(|p| p.to);
+        let (low, high) = (Layout::Gauge.height(), Layout::Ring.height());
+        self.stage.target = pull.map_or(layout.height(), |t| low + (high - low) * t);
+        self.width.target = content.width();
+        if still || pull.is_some() {
+            self.stage.settle();
+        }
+        if still {
+            self.width.settle();
+        }
+        let mut moving = !self.stage.is_resting() || !self.width.is_resting();
+        self.stage.step(seconds);
+        self.width.step(seconds);
+
+        let in_heart = self.clock_until.is_none() && self.festival.is_some_and(|f| f.shape == Shape::Heart);
+        let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
+        // The order may just have changed.
+        let mut dials = dials;
+        content.look.borrow().sort(&mut dials, |d| &d.provider);
+        for (i, dial) in dials.iter().enumerate() {
+            let rows = rows_width(dial, &mut ink);
+            let place = |layout| layout::place(layout, i, count, dial.hands.len(), rows, in_heart);
+            let to = pull.map_or_else(|| place(layout), |t| place(Layout::Gauge).toward(place(Layout::Ring), t));
+            let mover = self.movers.entry(dial.provider.clone()).or_insert_with(|| Mover::new(to));
+            if pull.is_some() {
+                *mover = Mover::new(to);
+            }
+            mover.aim(to);
+            if still {
+                mover.settle();
+            }
+            moving |= mover.step(seconds);
+        }
+        self.ink = Some(ink);
+        if let Some((provider, at, offset)) = held {
+            let (x, y) = self.on_glass(at, content);
+            let (width, height) = (self.width.value, self.stage.value);
+            if let Some(mover) = self.movers.get_mut(&provider) {
+                let reach = 52.0 * mover.place().scale + 9.0;
+                let within = |v: f64, limit: f64| v.clamp(reach, (limit - reach).max(reach));
+                mover.hold(within(x + offset.0, width), within(y + offset.1, height));
+            }
+            moving = true;
+        }
+        self.is_loose = moving || pull.is_some();
+        moving
     }
 
     /// Alt-click a ring and the dials tell the time for a moment.
@@ -285,6 +538,8 @@ impl Panel {
         }
         let is_clock = self.clock_until.is_some();
         let mut moving = is_clock || self.alpha() < 1.0;
+        moving |= self.arrange(content, seconds);
+        let is_dragging = self.is_dragging();
 
         self.extra.target = self.reach(content);
         if still {
@@ -296,7 +551,7 @@ impl Panel {
         let since_warning = now.duration_since(self.warned).as_secs_f64();
         let is_warning = !still && !is_clock && !self.low.is_empty() && since_warning < 3.0;
         let is_searching = !still && content.asked;
-        let is_party = !still && self.festival.is_some() && !self.has_news && !is_searching && !is_clock && !self.is_open
+        let is_party = !still && self.festival.is_some() && !self.has_news && !is_dragging && !is_searching && !is_clock && !self.is_open
             && now.duration_since(self.shown_at).as_secs_f64() < PLAY_TIME;
         moving |= is_warning || is_searching || is_party;
         moving |= self.ease("party", "", 0.0, is_party as u8 as f64, 6.0, seconds);
@@ -329,14 +584,18 @@ impl Panel {
                     content.seen.borrow_mut().insert(hand.id.clone(), target);
                 }
             }
-            if near && !is_clock {
+            if near && !is_clock && !is_dragging {
                 arrived.push((dial.provider.clone(), dial.hands.iter().any(is_full)));
             }
             let presence = if chosen.as_ref().is_none_or(|c| *c == dial.provider) { 1.0 } else { 0.64 };
             moving |= self.ease("presence", &dial.provider, 1.0, presence, 16.0, seconds);
-            moving |= self.ease("lift", &dial.provider, 0.0, (self.hovered == Some(i)) as u8 as f64, 20.0, seconds);
+            moving |= self.ease("lift", &dial.provider, 0.0, (self.hovered == Some(i) && !is_dragging) as u8 as f64, 20.0, seconds);
+            let is_held = self.grab.as_ref().is_some_and(|g| g.is_drag && g.provider == dial.provider);
+            moving |= self.ease("held", &dial.provider, 0.0, is_held as u8 as f64, 20.0, seconds);
         }
         moving |= self.celebrate(&arrived, still);
+        let handle = (self.on_edge || self.pull.is_some()) as u8 as f64;
+        moving |= self.ease("handle", "", 0.0, handle, 16.0, seconds);
         moving |= self.ease("detail", "", 1.0, 1.0, 16.0, seconds);
         self.is_moving = moving;
     }
@@ -372,8 +631,8 @@ impl Panel {
         if self.pinned || reduce_motion() { 1.0 } else { (0.1 + self.shown_at.elapsed().as_secs_f64() / FADE).min(1.0) }
     }
 
-    fn size(&self, content: &Content) -> (f64, f64) {
-        (whole(panel_width(content.readings), self.scale), whole(RINGS + self.extra.value, self.scale))
+    fn size(&self) -> (f64, f64) {
+        (whole(self.width.value, self.scale), whole(self.stage.value + self.extra.value, self.scale))
     }
 
     fn cheering(&self) -> Option<&Cheer> {
@@ -405,14 +664,24 @@ impl Panel {
         let pose = |d: &Dial| Pose {
             levels: d.hands.iter().map(|h| self.value("level", &h.id).or(h.remaining).unwrap_or(0.0)).collect(),
             presence: self.value("presence", &d.provider).unwrap_or(1.0),
-            lift: self.value("lift", &d.provider).unwrap_or(0.0),
+            // A dial in the hand comes a little closer still.
+            lift: self.value("lift", &d.provider).unwrap_or(0.0) + 1.7 * self.value("held", &d.provider).unwrap_or(0.0),
+            rows: 1.0 - self.value("held", &d.provider).unwrap_or(0.0),
             glows: self.glows(d),
+            place: self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, false), Mover::place),
         };
+        let held = self.grab.as_ref().filter(|g| g.is_drag);
         use_scene(Scene {
             readings: content.readings,
             poses: &dials.iter().map(pose).collect::<Vec<_>>(),
             dials: &dials,
-            size: self.size(content),
+            size: self.size(),
+            stage: self.stage.value,
+            layout: content.layout(),
+            is_loose: self.is_loose,
+            held: held.and_then(|g| dials.iter().position(|d| d.provider == g.provider)),
+            handle: self.value("handle", "").unwrap_or(0.0).max(0.0),
+            grows_up: self.grows_up,
             detail: self.detail,
             clarity: self.value("detail", "").unwrap_or(1.0),
             is_open: self.is_open,
@@ -427,10 +696,11 @@ impl Panel {
 
     /// Put the present moment on screen, drawing only what changed.
     pub fn draw(&mut self, content: &Content) {
-        let size = self.size(content);
+        let size = self.size();
         let (width, height) = pixel_size(size, self.scale);
         if let Some(b) = &mut self.backdrop {
-            b.offset.1 = if self.grows_up { content.largest(self.scale).1 - size.1 } else { 0.0 };
+            let largest = content.largest(self.scale);
+            b.offset = (if self.from_right { largest.0 - size.0 } else { 0.0 }, if self.grows_up { largest.1 - size.1 } else { 0.0 });
         }
         if self.picture.as_ref().is_none_or(|p| (p.width, p.height) != (width, height)) {
             self.picture = Picture::new(width, height);
@@ -440,13 +710,13 @@ impl Panel {
         let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
         let mut sheet = self.sheet.take();
         let touched = self.scene(content, |s| {
-            s.paint(&mut ink, self.backdrop.as_ref(), self.grows_up, &mut sheet, picture.pixels_mut())
+            s.paint(&mut ink, self.backdrop.as_ref(), &mut sheet, picture.pixels_mut())
         });
         (self.ink, self.sheet) = (Some(ink), sheet);
 
         let margin = (MARGIN * self.scale).round() as i32;
-        let top = if self.grows_up { self.edge - (size.1 * self.scale).round() as i32 } else { self.edge };
-        let place = (self.left - margin, top - margin, self.alpha());
+        let (left, top) = self.corner(content);
+        let place = (left - margin, top - margin, self.alpha());
         if touched.is_some() || place != self.shown {
             present(self.window, &picture, place.0, place.1, place.2, touched);
             self.shown = place;
@@ -471,6 +741,12 @@ impl Panel {
         frame.bottom - (MARGIN * self.scale).round() as i32
     }
 
+    /// A narrow panel grows away from the nearer side of the screen.
+    pub fn lean(&mut self, screen: &Screen) {
+        let middle = self.left + (self.size().0 * self.scale / 2.0) as i32;
+        self.from_right = middle > (screen.work.left + screen.work.right) / 2;
+    }
+
     /// Keep a pinned panel on its screen, and pick the direction with room to grow.
     pub fn fit_on(&mut self, screen: &Screen, content: &Content) {
         if self.scale != screen.scale {
@@ -481,7 +757,10 @@ impl Panel {
         let (width, height) = content.largest(screen.scale);
         let pixels = |points: f64| (points * screen.scale).round() as i32;
         let work = screen.work;
-        self.left = self.left.min(work.right - pixels(width)).max(work.left);
+        let gap = pixels(width - self.size().0);
+        let seen = self.left + if self.from_right { gap } else { 0 };
+        self.lean(screen);
+        self.left = (seen - if self.from_right { gap } else { 0 }).min(work.right - pixels(width)).max(work.left);
         self.edge = self.edge.min(work.bottom - pixels(height)).max(work.top);
     }
 }

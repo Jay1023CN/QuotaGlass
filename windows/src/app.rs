@@ -3,11 +3,12 @@
 use crate::festival::{self, Festival};
 use crate::capsule::Capsule;
 use crate::paint::{tray, Hit, CAPSULE};
-use crate::panel::{Content, Panel, MINUTES};
+use crate::layout::{Arrangement, Layout, LAYOUTS};
+use crate::panel::{widest, Content, Panel, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
 use crate::system::{self, wide, Screen};
-use crate::view::{event_line, readings, reasons_to_cheer, summary, Reading};
+use crate::view::{event_line, reasons_to_cheer, shown, summary, Reading};
 use crate::when::{self, local, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -62,6 +63,9 @@ struct Settings {
     opened: bool,
     pinned: Option<(i32, i32)>,
     in_front: bool,
+    look: RefCell<Arrangement>,
+    /// Also show providers that were never connected.
+    show_all: bool,
 }
 
 struct Note {
@@ -75,6 +79,7 @@ pub struct Options {
     pub state: Option<PathBuf>,
     /// Pretend it is this moment, to look at a festival.
     pub date: Option<f64>,
+    pub layout: Option<Layout>,
 }
 
 struct App {
@@ -121,6 +126,7 @@ macro_rules! content {
             refreshing: $app.refresh.is_some(),
             asked: $app.asked && $app.refresh.is_some(),
             seen: &$app.seen,
+            look: &$app.settings.look,
             failure: $app.failure.as_deref(),
         }
     };
@@ -131,6 +137,11 @@ fn create_window(extra: WINDOW_EX_STYLE, title: *const u16) -> HWND {
         let style = if extra == 0 { 0 } else { WS_POPUP };
         CreateWindowExW(extra, CLASS, title, style, 0, 0, 0, 0, null_mut(), null_mut(), GetModuleHandleW(null()), null())
     }
+}
+
+fn current_readings(state: Option<&State>, show_all: bool) -> Vec<Reading> {
+    let all = crate::view::readings(state, when::now());
+    if show_all { all } else { shown(all) }
 }
 
 fn corner(rect: RECT) -> POINT {
@@ -148,8 +159,8 @@ impl App {
         };
         Self {
             main,
-            settings: if still { Settings { opened: true, ..Default::default() } } else { read_json(&settings_file()).unwrap_or_default() },
-            readings: readings(state.as_ref(), now),
+            settings: if still { sample_settings(options.layout) } else { read_json(&settings_file()).unwrap_or_default() },
+            readings: Vec::new(),
             failure: state.as_ref().and_then(|s: &State| s.failure.clone()),
             state,
             options,
@@ -227,7 +238,10 @@ impl App {
     }
 
     fn reload(&mut self) {
-        self.readings = readings(self.state.as_ref(), when::now());
+        self.readings = current_readings(self.state.as_ref(), self.settings.show_all);
+        if ![&self.popup, &self.pinned].into_iter().flatten().any(Panel::is_held) {
+            self.settings.look.borrow_mut().follow(|p| self.left(p));
+        }
         self.update_icon(NIM_MODIFY);
         if let Some(p) = &mut self.pinned {
             p.fit_on(&system::screen_at(POINT { x: p.left, y: p.edge }), &content!(self));
@@ -325,12 +339,13 @@ impl App {
         self.capsule = None;
         self.popup = None;
         system::wait_for_screen();
-        self.readings = readings(self.state.as_ref(), when::now());
+        self.readings = current_readings(self.state.as_ref(), self.settings.show_all);
 
-        let (left, edge, grows_up, screen) = self.place(crate::paint::panel_width(&self.readings));
+        let (left, edge, grows_up, screen) = self.place(widest(self.readings.len()));
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("QuotaGlass"));
         let mut panel = Panel::new(window, false, &screen, &content!(self));
         (panel.left, panel.edge, panel.grows_up) = (left, edge, grows_up);
+        panel.lean(&screen);
         panel.look_behind(&content!(self), false);
         panel.turn(provider.and_then(|id| self.readings.iter().position(|r| r.id == id)), &content!(self), true);
         panel.wear(self.festival());
@@ -456,8 +471,9 @@ impl App {
         if self.capsule.is_some() || self.waiting.is_empty() {
             return;
         }
-        if system::is_busy() && self.popup.is_none() {
-            unsafe { SetTimer(self.main, CAPSULE_WAITS, 60_000, None) };
+        let is_dragging = [&self.popup, &self.pinned].into_iter().flatten().any(Panel::is_dragging);
+        if is_dragging || (system::is_busy() && self.popup.is_none()) {
+            unsafe { SetTimer(self.main, CAPSULE_WAITS, if is_dragging { 500 } else { 60_000 }, None) };
             return;
         }
         let note = self.waiting.remove(0);
@@ -496,7 +512,7 @@ impl App {
                 self.show_capsule();
             }
             MINUTES => {
-                self.readings = readings(self.state.as_ref(), when::now());
+                self.readings = current_readings(self.state.as_ref(), self.settings.show_all);
                 let festival = self.festival();
                 if let Some(p) = self.panel(window) {
                     p.wear(festival);
@@ -525,8 +541,14 @@ impl App {
         match self.hit(window, at) {
             Hit::Dial(i) => {
                 let alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
-                self.press(window, i, alt);
+                if alt {
+                    self.press(window, i, true);
+                } else {
+                    self.hold(window, |p, at, content| p.grab(i, at, content));
+                }
             }
+            Hit::Edge => self.hold(window, |p, at, _| p.pull(at)),
+            Hit::Dot(layout) => self.lay_out(layout),
             Hit::More => return After::Menu(window),
             Hit::Glass if self.pinned.as_ref().is_some_and(|p| p.window == window) => {
                 unsafe { SetCapture(window) };
@@ -535,6 +557,56 @@ impl App {
             _ => {}
         }
         After::Nothing
+    }
+
+    /// Something is held until the button comes up, wherever that is.
+    fn hold(&mut self, window: HWND, take: impl FnOnce(&mut Panel, POINT, &Content)) {
+        let content = content!(self);
+        let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window) else { return };
+        let mut at = POINT::default();
+        unsafe {
+            GetCursorPos(&mut at);
+            SetCapture(window);
+        }
+        take(p, at, &content);
+    }
+
+    fn let_go(&mut self) {
+        self.drop_panel();
+        let content = content!(self);
+        let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.is_held()) else { return };
+        if let Some(clicked) = p.release(&content) {
+            p.toggle(clicked, &content);
+        }
+        unsafe { ReleaseCapture() };
+        self.laid_out();
+    }
+
+    /// Give up what is being dragged. Returns whether there was anything.
+    fn cancel(&mut self) -> bool {
+        let content = content!(self);
+        let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.is_held()) else { return false };
+        p.cancel(&content);
+        unsafe { ReleaseCapture() };
+        self.laid_out();
+        true
+    }
+
+    /// What this provider has left, in its tighter window.
+    fn left(&self, provider: &str) -> f64 {
+        let dial = self.readings.iter().find(|r| r.id == provider).map(|r| &r.dial);
+        dial.and_then(|d| d.hands[d.tightest()].remaining).unwrap_or(f64::MAX)
+    }
+
+    fn lay_out(&mut self, layout: Layout) {
+        self.settings.look.borrow_mut().choose(layout, |p| self.left(p));
+        self.laid_out();
+    }
+
+    /// Both panels follow the same layout, now and next time.
+    fn laid_out(&mut self) {
+        self.save();
+        [&mut self.popup, &mut self.pinned].into_iter().flatten().for_each(Panel::move_on);
     }
 
     fn press(&mut self, window: HWND, ring: usize, alt: bool) {
@@ -555,20 +627,33 @@ impl App {
             p.draw(&content!(self));
             return;
         }
+        if let Some(p) = self.popup.iter_mut().chain(&mut self.pinned).find(|p| p.is_held()) {
+            let mut at = POINT::default();
+            unsafe { GetCursorPos(&mut at) };
+            p.drag_to(at);
+            // The other panel, if there is one, follows along.
+            self.popup.iter_mut().chain(&mut self.pinned).for_each(Panel::move_on);
+            return;
+        }
         let hit = self.hit(window, at);
         let is_capsule = self.capsule.as_ref().is_some_and(|b| b.window == window);
         unsafe {
-            let hand = is_capsule || matches!(hit, Hit::Dial(_) | Hit::More);
-            SetCursor(LoadCursorW(null_mut(), if hand { IDC_HAND } else { IDC_ARROW }));
+            let cursor = match hit {
+                Hit::Edge => IDC_SIZENS,
+                Hit::Dial(_) | Hit::Dot(_) | Hit::More => IDC_HAND,
+                _ if is_capsule => IDC_HAND,
+                _ => IDC_ARROW,
+            };
+            SetCursor(LoadCursorW(null_mut(), cursor));
             let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
             TrackMouseEvent(&mut leave);
         }
-        self.hover(window, if let Hit::Dial(i) = hit { Some(i) } else { None });
+        self.hover(window, hit);
     }
 
-    fn hover(&mut self, window: HWND, ring: Option<usize>) {
+    fn hover(&mut self, window: HWND, over: Hit) {
         if let Some(p) = self.panel(window) {
-            p.hover(ring);
+            p.hover(over);
         }
     }
 
@@ -589,14 +674,27 @@ impl App {
 
     fn key(&mut self, window: HWND, key: VIRTUAL_KEY) -> After {
         match key {
-            VK_ESCAPE => self.close_popup(),
+            VK_ESCAPE => {
+                if !self.cancel() {
+                    self.close_popup();
+                }
+            }
             VK_F5 => self.refresh(true),
             VK_APPS => return After::Menu(window),
             VK_LEFT | VK_RIGHT | VK_TAB => {
                 let back = key == VK_LEFT || (key == VK_TAB && unsafe { GetKeyState(VK_SHIFT as i32) } < 0);
                 let content = content!(self);
+                let arrange = key != VK_TAB && unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
                 if let Some(p) = &mut self.popup {
                     let count = p.dial_count(&content);
+                    if arrange {
+                        // Move the chosen dial itself.
+                        if let Some(focus) = p.focus.filter(|f| *f < count) {
+                            p.focus = Some(p.shift(focus, back, &content));
+                            self.laid_out();
+                        }
+                        return After::Nothing;
+                    }
                     p.focus = Some(match p.focus.filter(|f| *f < count) {
                         None if back => count - 1,
                         None => 0,
@@ -667,9 +765,21 @@ impl App {
             7 => system::open_link("https://claude-reset.com/"),
             8 => system::open_link("https://antigravity-resets.com/"),
             9 => unsafe { PostQuitMessage(0) },
+            13 => {
+                self.settings.show_all = !self.settings.show_all;
+                self.save();
+                self.reload();
+            }
+            10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             _ => {}
         }
     }
+}
+
+fn sample_settings(layout: Option<Layout>) -> Settings {
+    let settings = Settings { opened: true, ..Default::default() };
+    settings.look.borrow_mut().choose(layout.unwrap_or_default(), |_| 0.0);
+    settings
 }
 
 fn settings_file() -> PathBuf {
@@ -677,9 +787,10 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
-    let Some((busy, pinned, in_front)) =
-        with_app(|app| (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front))
-    else {
+    let Some((busy, pinned, in_front, count, layout, show_all)) = with_app(|app| {
+        let count = app.readings.len();
+        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all)
+    }) else {
         return;
     };
     unsafe {
@@ -691,8 +802,13 @@ fn show_menu(owner: HWND) {
         let line = || AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add(1, "刷新额度\tF5", false, !busy);
         line();
+        for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
+            add(10 + i, name, each == layout, each != Layout::Hero || count > 1);
+        }
+        line();
         add(2, "固定在桌面", pinned, true);
         add(3, "桌面面板保持在最前", in_front, pinned);
+        add(13, "显示未连接的", show_all, true);
         add(4, "开机自动启动", system::starts_with_windows().is_some(), true);
         if !claude_connected(&claude_settings()) {
             add(5, "接上 Claude Code 状态栏", false, true);
@@ -738,9 +854,14 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
             None
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => with_app(|app| app.click(window, point(lparam))),
-        WM_LBUTTONUP | WM_CAPTURECHANGED => with_app(|app| app.drop_panel()).map(|_| After::Nothing),
+        WM_LBUTTONUP => with_app(|app| app.let_go()).map(|_| After::Nothing),
+        WM_CAPTURECHANGED => with_app(|app| {
+            app.drop_panel();
+            app.cancel();
+        })
+        .map(|_| After::Nothing),
         WM_MOUSEMOVE => with_app(|app| app.pointer(window, point(lparam))).map(|_| After::Nothing),
-        WM_MOUSELEAVE => with_app(|app| app.hover(window, None)).map(|_| After::Nothing),
+        WM_MOUSELEAVE => with_app(|app| app.hover(window, Hit::Outside)).map(|_| After::Nothing),
         WM_RBUTTONUP if !main => with_app(|app| if app.panel(window).is_some() { After::Menu(window) } else { After::Nothing }),
         WM_KEYDOWN => with_app(|app| app.key(window, wparam as VIRTUAL_KEY)),
         WM_MOUSEACTIVATE if unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE != 0 => {
@@ -811,6 +932,8 @@ pub fn run(options: Options) {
             repair_claude(&me);
         }
         with_app(|app| {
+            app.readings = current_readings(app.state.as_ref(), app.settings.show_all);
+            app.settings.look.borrow_mut().follow(|p| app.left(p));
             app.update_icon(NIM_ADD);
             if app.settings.pinned.is_some() {
                 app.pin(true);

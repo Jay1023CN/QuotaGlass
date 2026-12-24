@@ -1,4 +1,5 @@
 pub mod festival;
+pub mod layout;
 pub mod motion;
 pub mod paint;
 pub mod plan;

@@ -20,7 +20,7 @@ pub enum Line {
     Group(String),
 }
 
-/// One allowance: a ring, and three lines of text under the dial.
+/// One allowance: a ring, and a line of small text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hand {
     pub id: String,
@@ -38,22 +38,30 @@ pub struct Dial {
     pub is_stale: bool,
 }
 
-/// Hours, minutes and seconds, for the hidden clock.
-pub fn clock_dials(now: Local) -> Vec<Dial> {
+impl Dial {
+    /// The hand with the least left, which the large number shows.
+    pub fn tightest(&self) -> usize {
+        let left = |i: &usize| self.hands[*i].remaining.unwrap_or(0.0);
+        (0..self.hands.len()).min_by(|a, b| left(a).total_cmp(&left(b))).unwrap_or(0)
+    }
+}
+
+/// Hours, minutes and seconds on these providers' dials, for the hidden clock.
+pub fn clock_dials(now: Local, providers: &[String]) -> Vec<Dial> {
     let (h, m, s) = (now.hour, now.minute, now.second);
-    [("codex", "时", h, (h % 12 * 60 + m) as f64 / 7.2), ("claude", "分", m, m as f64 / 0.6), ("antigravity", "秒", s, s as f64 / 0.6)]
-        .map(|(provider, title, digits, share)| Dial {
-            provider: provider.into(),
-            hands: vec![Hand {
-                id: format!("{provider}-clock"),
-                remaining: Some(share),
-                value: format!("{digits:02}"),
-                title: title.into(),
-                caption: String::new(),
-            }],
-            is_stale: false,
-        })
-        .into()
+    let hands = [("时", h, (h % 12 * 60 + m) as f64 / 7.2), ("分", m, m as f64 / 0.6), ("秒", s, s as f64 / 0.6)];
+    let dial = |(provider, (title, digits, share)): (&String, (&str, _, f64))| Dial {
+        provider: provider.clone(),
+        hands: vec![Hand {
+            id: format!("{title}-clock"),
+            remaining: Some(share),
+            value: format!("{digits:02}"),
+            title: title.into(),
+            caption: String::new(),
+        }],
+        is_stale: false,
+    };
+    providers.iter().zip(hands).map(dial).collect()
 }
 
 /// What one provider's rings show, and the lines under them once opened.
@@ -178,7 +186,7 @@ impl Reading {
                 remaining: Some(w.remaining),
                 value: percent(w.remaining),
                 title,
-                caption: countdown(w.reset_at, now) + "重置",
+                caption: countdown(w.reset_at, now),
             };
             // Separate pools of the same length share a ring, which follows the tighter one.
             match hands.iter_mut().find(|h| h.id == hand.id) {
@@ -203,6 +211,15 @@ impl Reading {
         let dial = Dial { provider: p.id.clone(), hands, is_stale };
         Self { id: p.id.clone(), name, headline: headline.map(|w| w.remaining), dial, windows, notes: lines }
     }
+}
+
+/// A provider that was never connected takes no room, unless there is nothing else to show.
+pub fn shown(mut readings: Vec<Reading>) -> Vec<Reading> {
+    let is_known = |r: &Reading| r.dial.is_stale || r.dial.hands[0].remaining.is_some() || r.dial.hands[0].caption != "未连接";
+    if readings.iter().any(is_known) {
+        readings.retain(is_known);
+    }
+    readings
 }
 
 pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {

@@ -7,12 +7,13 @@ fn main() {}
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
     use quotaglass::festival::{self, Festival};
+    use quotaglass::layout::{place, Layout, LAYOUTS};
     use quotaglass::motion::{Confetti, Glow};
     use quotaglass::paint::*;
     use quotaglass::refresh::State;
     use quotaglass::sources::read_json;
     use quotaglass::text::Fonts;
-    use quotaglass::view::{event_line, readings, updated_text};
+    use quotaglass::view::{event_line, readings, shown, updated_text};
     use quotaglass::when::{days_from_civil, Local};
     use std::path::PathBuf;
     use std::time::Instant;
@@ -45,18 +46,27 @@ fn main() -> std::io::Result<()> {
     for (file, name, festival) in jobs {
         let Some(state) = read_json::<State>(&file) else { continue };
         let now = state.providers.iter().flat_map(|p| &p.windows).map(|w| w.observed_at).fold(0.0, f64::max);
-        let readings = readings(Some(&state), now);
+        let readings = shown(readings(Some(&state), now));
+        let count = readings.len();
         let dials: Vec<_> = readings.iter().map(|r| r.dial.clone()).collect();
-        let mut poses: Vec<Pose> = dials.iter().map(Pose::resting).collect();
+        let laid_out = |layout: Layout, ink: &mut Ink| -> Vec<Pose> {
+            let in_heart = festival.is_some_and(|f| f.shape == festival::Shape::Heart);
+            let pose = |(i, d): (usize, &quotaglass::view::Dial)| {
+                Pose::resting(d, place(layout, i, count, d.hands.len(), rows_width(d, ink), in_heart))
+            };
+            dials.iter().enumerate().map(pose).collect()
+        };
+        let mut poses = laid_out(Layout::Ring, &mut ink);
         let detail = state.provider.as_ref().and_then(|id| readings.iter().position(|r| r.id == *id));
         let updated = updated_text(Some(&state), now);
         if let Some(chosen) = &state.provider {
             dials.iter().zip(&mut poses).filter(|(d, _)| d.provider != *chosen).for_each(|(_, p)| p.presence = 0.64);
         }
-        let below = detail.map_or(0.0, |i| detail_height(&readings[i])) + if state.failure.is_some() { FAILURE } else { 0.0 };
+        let below = detail.map_or(0.0, |i| detail_height(&readings[i], count < 3)) + if state.failure.is_some() { FAILURE } else { 0.0 };
         let mut scene = Scene {
             readings: &readings, dials: &dials, poses: &poses,
-            size: (whole(panel_width(&readings), scale), whole(RINGS + below, scale)),
+            size: (whole(Layout::Ring.width(count), scale), whole(Layout::Ring.height() + below, scale)),
+            stage: Layout::Ring.height(), layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, grows_up: false,
             detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated,
             failure: state.failure.as_deref(), is_clock: false, festival, confetti: None,
         };
@@ -74,7 +84,7 @@ fn main() -> std::io::Result<()> {
         let (w, h) = pixel_size(scene.size, scale);
         let (mut panel, mut sheet) = (Canvas::new(w, h), None);
         let start = Instant::now();
-        scene.paint(&mut ink, Some(&behind), false, &mut sheet, &mut panel.pixels);
+        scene.paint(&mut ink, Some(&behind), &mut sheet, &mut panel.pixels);
         let mut canvases = Vec::new();
         if name == "平时" {
             println!("whole panel {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
@@ -84,7 +94,7 @@ fn main() -> std::io::Result<()> {
                 for i in 1..=60 {
                     change(scene, i as f64 / 60.0);
                     let scene = Scene { poses: &poses[i % poses.len()], ..*scene };
-                    scene.paint(&mut ink, Some(&behind), false, &mut sheet, &mut moving);
+                    scene.paint(&mut ink, Some(&behind), &mut sheet, &mut moving);
                 }
                 println!("{what} {:.2} ms a frame", start.elapsed().as_secs_f64() * 1000.0 / 60.0);
             };
@@ -102,11 +112,38 @@ fn main() -> std::io::Result<()> {
             time("confetti", &mut scene, &rest, &|s, t| s.confetti = Some(Confetti { dial: 0, time: t * Confetti::TIME }));
         }
         canvases.insert(0, panel);
+        if name == "平时" || name == "节日-情人节" {
+            for (layout, _) in LAYOUTS {
+                let poses = laid_out(layout, &mut ink);
+                let size = (whole(layout.width(count), scale), whole(layout.height(), scale));
+                let (w, h) = pixel_size(size, scale);
+                let mut picture = Canvas::new(w, h);
+                let scene = Scene { poses: &poses, size, stage: layout.height(), layout, ..scene };
+                scene.paint(&mut ink, Some(&backdrop(size)), &mut None, &mut picture.pixels);
+                canvases.push(picture);
+            }
+        }
+        if name == "平时" {
+            // Halfway from one layout to another, at the size of the larger one.
+            let (from, to) = (laid_out(Layout::Ring, &mut ink), laid_out(Layout::Gauge, &mut ink));
+            let start = Instant::now();
+            for i in 1..=20 {
+                let t = i as f64 / 21.0;
+                let halfway: Vec<Pose> = from.iter().zip(&to).map(|(a, b)| Pose { place: a.place.toward(b.place, t), ..a.clone() }).collect();
+                let mut picture = Canvas::new(w, h);
+                let scene = Scene { poses: &halfway, is_loose: true, handle: 1.0, ..scene };
+                scene.paint(&mut ink, Some(&behind), &mut sheet, &mut picture.pixels);
+                if i == 10 {
+                    canvases.push(picture);
+                }
+            }
+            println!("changing layout {:.2} ms a frame", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
+        }
         if name == "每周到点重置" {
             for t in [0.1, 0.4, 0.9, 1.6] {
                 let mut picture = Canvas::new(w, h);
                 scene.confetti = Some(Confetti { dial: 1, time: t });
-                scene.paint(&mut ink, Some(&behind), false, &mut None, &mut picture.pixels);
+                scene.paint(&mut ink, Some(&behind), &mut None, &mut picture.pixels);
                 canvases.push(picture);
             }
         }

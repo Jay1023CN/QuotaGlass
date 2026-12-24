@@ -32,7 +32,7 @@ $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($so
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
 # Windows Server switches animations off; most people have them on.
-Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);'
+Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);'
 [void][Look.User]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
 
 function Stop($process) { Stop-Process $process; $process.WaitForExit() }
@@ -54,6 +54,23 @@ $left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object
 if ($left.Count) { throw 'A refresh left its tools running' }
 Stop $live
 
+# A pinned panel's glass starts at 300, 60. Everything here is in points from its corner.
+function Point($x, $y) { [void][Look.User]::SetCursorPos(300 + $x, 60 + $y); Start-Sleep -Milliseconds 16 }
+function Press { [Look.User]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+function Release { [Look.User]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+function Drag($x1, $y1, $x2, $y2) { Point $x1 $y1; Press; 1..25 | ForEach-Object { Point ($x1 + ($x2 - $x1) * $_ / 25) ($y1 + ($y2 - $y1) * $_ / 25) } }
+Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true}'
+$p = Start-Process $Program -PassThru
+Start-Sleep 4; Point 10 100; Picture 'layout ring'
+Drag 290 92 40 92; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 10 100; Picture 'layout hero'; Memory $p 'after dragging'
+Drag 138 108 300 108; Release; Start-Sleep 1; Point 10 100; Picture 'dragged back'
+Drag 200 233 200 180; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 10 100; Picture 'layout gauge'
+Point 290 100; Press; Release; Start-Sleep 1; Picture 'clicked'; Point 290 100; Press; Release; Start-Sleep 1
+$p.Refresh(); $line = 'after dragging and opening: peak private {0:N1} MB, peak working set {1:N1} MB' -f ($p.PeakPagedMemorySize64 / 1MB), ($p.PeakWorkingSet64 / 1MB)
+$line; Add-Content (Join-Path $Out 'memory.txt') $line
+Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') | Tee-Object (Join-Path $Out 'settings.json')
+Stop $p
+
 # Pinned, in front so the runner's own window does not hide it.
 Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') '{"pinned":[420,40],"inFront":true,"opened":true}'
 $p = Start-Process $Program -PassThru
@@ -74,6 +91,10 @@ function Work($process, $name, $seconds) {
         (100 * ($process.TotalProcessorTime - $before).TotalSeconds / $clock.Elapsed.TotalSeconds), ($process.PrivateMemorySize64 / 1MB)
     Write-Output $line
     Add-Content (Join-Path $Out 'memory.txt') $line
+}
+foreach ($layout in 'gauge', 'hero') {
+    $p = Start-Process $Program -ArgumentList '--demo', '--layout', $layout, '--date', '2027-06-23' -PassThru
+    Start-Sleep 3; Picture "popup $layout"; Stop $p
 }
 $p = Start-Process $Program -ArgumentList '--demo', '--date', '2026-12-25' -PassThru
 Start-Sleep 2; Work $p 'festival, moving' 3; Picture 'festival'; Start-Sleep 5; Work $p 'festival, at rest' 5; Stop $p

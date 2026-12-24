@@ -172,16 +172,28 @@ impl Festival {
 
     /// The inner and outer end of a mark, from the ring's center with y pointing down.
     /// `lead` is 1 for the leading mark, which reaches a little further in, and 0 for all others.
-    pub fn mark(&self, i: usize, (radius, long): Band, lead: f64, phase: f64, strength: f64) -> ((f64, f64), (f64, f64)) {
-        let turn = i as f64 / MARKS as f64 * TAU * if self.reversed { -1.0 } else { 1.0 };
+    pub fn mark(&self, i: usize, band: Band, lead: f64, phase: f64, strength: f64) -> ((f64, f64), (f64, f64)) {
+        let (radius, long) = band;
+        if self.shape == Shape::Heart {
+            let point = (heart()[i].0 * radius / 42.0, heart()[i].1 * radius / 42.0);
+            let scale = 1.0 - (7.0 + 2.5 * lead) * long / point.0.hypot(point.1);
+            return ((point.0 * scale, point.1 * scale), point);
+        }
+        let (outer, length) = self.reach(i, band, lead, phase, strength);
+        let (sin, cos) = self.turn(i).sin_cos();
+        (((outer - length) * sin, -(outer - length) * cos), (outer * sin, -outer * cos))
+    }
+
+    fn turn(&self, i: usize) -> f64 {
+        i as f64 / MARKS as f64 * TAU * if self.reversed { -1.0 } else { 1.0 }
+    }
+
+    /// How far out a mark ends, and how long it is.
+    fn reach(&self, i: usize, (radius, long): Band, lead: f64, phase: f64, strength: f64) -> (f64, f64) {
+        let turn = self.turn(i);
         let (mut outer, mut length) = (radius, 8.5 + 2.5 * lead);
         match self.shape {
-            Shape::Ring => {}
-            Shape::Heart => {
-                let point = (heart()[i].0 * radius / 42.0, heart()[i].1 * radius / 42.0);
-                let scale = 1.0 - (7.0 + 2.5 * lead) * long / point.0.hypot(point.1);
-                return ((point.0 * scale, point.1 * scale), point);
-            }
+            Shape::Ring | Shape::Heart => {}
             Shape::Crescent => length = 4.0 + 9.0 * (1.0 + (turn - 1.25 * PI).cos()) / 2.0 + 2.5 * lead,
             Shape::Wave => outer += long * (1.0 + 1.2 * strength) * (turn * 6.0 - phase * 5.0).sin(),
             Shape::Rays(every) => {
@@ -195,9 +207,33 @@ impl Festival {
                 length = 4.0 + (digits[i % digits.len()] - b'0') as f64 + 1.5 * lead;
             }
         }
+        (outer, length * long)
+    }
+
+    /// The same mark on its way to a half dial, and how much of it is still there. Neighbors merge,
+    /// since half a dial has room for fewer, and marks crossing the bottom fade so they never touch the text.
+    pub fn gauge_mark(&self, i: usize, band: Band, lead: f64, phase: f64, strength: f64, gauge: f64) -> ((f64, f64), (f64, f64), f64) {
+        let round = self.mark(i, band, lead, phase, strength);
+        if gauge <= 0.0 {
+            return (round.0, round.1, 1.0);
+        }
+        let (every, count, radius) = if band == INNER { (2, 36, 40.5) } else { (3, 48, OUTER.0) };
+        let merges = i % every == every - 1;
+        let j = i - i / every - merges as usize;
+        let to = (-105.0 + 210.0 * j as f64 / (count - 1) as f64).to_radians();
+        let turn = self.turn(i) + (to - self.turn(i)) * gauge;
+        let (outer, length) = self.reach(i, band, lead, phase, strength);
+        let outer = outer + (radius - band.0) * gauge;
         let (sin, cos) = turn.sin_cos();
-        let inner = outer - length * long;
-        ((inner * sin, -inner * cos), (outer * sin, -outer * cos))
+        let mut ends = (((outer - length) * sin, -(outer - length) * cos), (outer * sin, -outer * cos));
+        if self.shape == Shape::Heart {
+            let mix = |a: (f64, f64), b: (f64, f64)| (a.0 + (b.0 - a.0) * gauge, a.1 + (b.1 - a.1) * gauge);
+            ends = (mix(round.0, ends.0), mix(round.1, ends.1));
+        }
+        let degrees = turn.to_degrees().rem_euclid(360.0);
+        let low = ((degrees - 104.0) / 18.0).min((256.0 - degrees) / 18.0).clamp(0.0, 1.0);
+        let left = (1.0 - if merges { gauge } else { 0.0 }) * (1.0 - low * (gauge * 4.0).min(1.0));
+        (ends.0, ends.1, left.clamp(0.0, 1.0))
     }
 }
 
