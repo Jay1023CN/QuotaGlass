@@ -471,13 +471,13 @@ struct Festival {
     }()
 
     func color(_ index: Int) -> Int? {
-        palette.isEmpty || index % every != 0 ? nil : palette[index / every / run % palette.count]
+        palette.isEmpty || index % every != every / 2 ? nil : palette[index / every / run % palette.count]
     }
 
     /// How much brighter (up to 1) or fainter (down to -1) a mark is. `strength` fades the movement in and out,
     /// and `phase` slows down with it, so everything comes to rest gently.
     func glow(_ index: Int, phase: Double, strength: Double) -> Double {
-        guard strength > 0, index % every == 0 else { return 0 }
+        guard strength > 0, index % every == every / 2 else { return 0 }
         let index = index / every
         switch motion {
         case .still: return 0

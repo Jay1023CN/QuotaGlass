@@ -25,7 +25,13 @@ private func text(
 }
 
 /// A name on the left and its value on the right; a long name gives way.
-private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium) {
+/// `isClose` puts the value right after its name.
+private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium, isClose: Bool = false) {
+    if isClose, !value.isEmpty {
+        let used = text(name, in: rect, size: 13.5, weight: weight, opacity: 0.86) + 10
+        text(value, in: NSRect(x: rect.minX + used, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: .bold)
+        return
+    }
     let used = value.isEmpty ? 0 : text(value, in: rect, size: 13.5, weight: .bold, side: .right) + 8
     text(
         name, in: NSRect(x: rect.minX, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: weight,
@@ -819,14 +825,18 @@ final class PanelView: NSView {
         for line in lines {
             switch line {
             case .window(let quota):
-                let name = text(quota.name, in: row, size: 13.5, opacity: 0.86) + 8
+                let name = max(48, text(quota.name, in: row, size: 13.5, opacity: 0.86) + 8)
                 text(
                     percent(quota.remaining), in: NSRect(x: row.minX + name, y: row.minY, width: row.width - name, height: row.height),
                     size: 13.5, weight: .bold
                 )
-                text(countdown(quota.resetAt, now: now) + "重置", in: row, size: 13.5, side: .right)
+                let caption = countdown(quota.resetAt, now: now) + "重置"
+                // Next to its number where the row ends far away.
+                if Metrics.isWide(openWidth) {
+                    text(caption, in: NSRect(x: row.minX + name + 46, y: row.minY, width: row.width - name - 46, height: row.height), size: 13.5)
+                } else { text(caption, in: row, size: 13.5, side: .right) }
             case .group(let name): pair(name, "", in: row, weight: .semibold)
-            case .note(let title, let value): pair(title, value, in: row)
+            case .note(let title, let value): pair(title, value, in: row, isClose: Metrics.isWide(openWidth))
             }
             row.origin.y += Metrics.line
         }

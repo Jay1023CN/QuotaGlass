@@ -81,16 +81,10 @@ final class GlassPanel: NSPanel {
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 
     func applyGlass(_ style: GlassStyle) {
-        if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView,
-           let place = CommandLine.arguments.firstIndex(of: "--pane"), let kind = Int(CommandLine.arguments[place + 1]) {
-            glass.style = [1, 2].contains(kind) ? .clear : .regular
-            glass.tintColor = [nil, .black.withAlphaComponent(0.2), .black.withAlphaComponent(0.34), .black.withAlphaComponent(0.25), .white.withAlphaComponent(0.1), .black.withAlphaComponent(0.4)][kind]
-            if [3, 5].contains(kind) { glass.appearance = NSAppearance(named: .aqua) }
-            return
-        }
         if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
             glass.style = style == .clear ? .clear : .regular
-            glass.tintColor = NSColor.black.withAlphaComponent(style == .shaded ? 0.42 : style == .regular ? 0.2 : 0.06)
+            // The system's own dark glass is right as it is; only the ends of the range need help.
+            glass.tintColor = style == .regular ? nil : .black.withAlphaComponent(style == .shaded ? 0.3 : 0.2)
         } else if let blur = pane.subviews.first as? NSVisualEffectView {
             switch style {
             case .clear: blur.alphaValue = 0.45

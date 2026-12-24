@@ -45,7 +45,8 @@ stop
 elif [ "$2" = places ]; then
 for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name "$name.heic")"
-  for pane in 0 1 2 3 4 5; do start 平时 --pane $pane; at click 262 80; sleep 0.8; shot "p-$name-$pane" 684 460; stop; done
+  start 平时; at click 262 80; sleep 1; shot "w-$name" 684 460; stop
+done
 done
 start 平时; at right 180 170; sleep 1.5; screencapture -x "$out/menu.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
