@@ -797,6 +797,10 @@ impl App {
     fn let_go(&mut self) {
         let content = content!(self);
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.is_held()) else { return };
+        // The button may come up before Windows has told of the last bit of the way.
+        let mut at = POINT::default();
+        unsafe { GetCursorPos(&mut at) };
+        p.drag_to(at, &system::screen_at(at), &content);
         let zoom = p.zoom();
         let clicked = p.release(&content);
         let is_stretched = zoom != content.zoom_on(&system::screen_at(corner(p.frame())), self.settings.zoom());
@@ -1098,6 +1102,7 @@ fn show_menu(owner: HWND) {
         for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
             add(10 + i, name, each == layout, each != Layout::Hero || count > 1);
         }
+        line();
         add(13, "显示还没连接的", show_all, true);
         let choices = |name: &str, first: usize, names: &[&str], chosen: Option<usize>| {
             let part = CreatePopupMenu();
