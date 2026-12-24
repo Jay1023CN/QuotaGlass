@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 /// Room around the glass for its soft shadow.
 pub const MARGIN: f64 = 16.0;
-const RADIUS: f64 = 34.0;
+const RADIUS: f64 = 24.0;
 /// How much further than a circle's a continuous corner reaches along the edges.
 const REACH: f64 = 1.528665;
 const LINE: f64 = 26.0;
@@ -20,7 +20,10 @@ const BOTTOM: f64 = 14.0;
 const SIDE: f64 = 24.0;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// What the glass itself is tinted with.
-const DEEP: [f64; 3] = [0.05, 0.09, 0.24];
+const DEEP: [f64; 3] = [0.055, 0.075, 0.11];
+/// A bright desktop must never wash out the white typography.
+const GLASS_TINT: f64 = 0.80;
+fn glass_base(behind: [f64; 3]) -> [f64; 3] { mix(behind, DEEP, GLASS_TINT) }
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
 
@@ -195,9 +198,9 @@ fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
 /// Each provider's deep color and its lighter one.
 fn tints(id: &str) -> [[f64; 3]; 2] {
     match id {
-        "codex" => [[0.18, 0.55, 1.0], [0.56, 0.89, 1.0]],
-        "claude" => [[1.0, 0.35, 0.18], [1.0, 0.75, 0.54]],
-        _ => [[0.54, 0.30, 1.0], [0.88, 0.72, 1.0]],
+        "codex" => [[0.37, 0.68, 0.91], [0.63, 0.85, 0.98]],
+        "claude" => [[0.88, 0.54, 0.37], [0.98, 0.74, 0.58]],
+        _ => [[0.56, 0.63, 0.90], [0.78, 0.81, 0.98]],
     }
 }
 
@@ -357,11 +360,11 @@ impl Outline {
 /// Without a picture it falls back to a plain dark sheet that lets some of the desktop through.
 /// Rows further than `radius` from the top and bottom do not depend on the height.
 fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), radius: f64, scale: f64, backdrop: Option<&Backdrop>) {
-    const RIM: f64 = 16.0;
+    const RIM: f64 = 9.0;
     let outline = Outline::new((width, height), radius);
     let turned = |inside: f64| (1.0 - inside / RIM).clamp(0.0, 1.0);
     // Glass bends what lies behind it near its rim.
-    let bend = |inside: f64| 30.0 * turned(inside).powi(2);
+    let bend = |inside: f64| 12.0 * turned(inside).powi(2);
 
     // Red, green, blue and opacity of one pixel, given the color that comes through there.
     let finish = |inside: f64, (nx, ny): (f64, f64), y: f64, behind: [f64; 3]| {
@@ -375,15 +378,15 @@ fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), r
             let away = ((-inside).max(0.0) / MARGIN).min(1.0);
             let near = |edge: f64| (1.0 - edge / radius).clamp(0.0, 1.0);
             let below = 0.6 + 0.4 * (near(height - y) - near(y));
-            lay([0.0; 3], 0.22 * below * (1.0 - away).powi(2) * (1.0 - cover));
+            lay([0.0; 3], 0.16 * below * (1.0 - away).powi(2) * (1.0 - cover));
         }
         if cover > 0.0 {
-            lay(mix(behind, DEEP, if backdrop.is_some() { 0.24 } else { 1.0 }), if backdrop.is_some() { cover } else { 0.62 * cover });
+            lay(if backdrop.is_some() { glass_base(behind) } else { DEEP }, if backdrop.is_some() { cover } else { 0.90 * cover });
             // Light from the upper left, answered at the lower right.
             let facing = nx * -0.55 + ny * -0.84;
             let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
-            lay(WHITE, 0.14 * turned(inside).powi(4) * shine * cover);
-            lay(WHITE, 0.62 * (1.0 - (inside - 0.6).abs()).max(0.0) * shine * cover);
+            lay(WHITE, 0.06 * turned(inside).powi(4) * shine * cover);
+            lay(WHITE, 0.24 * (1.0 - (inside - 0.6).abs()).max(0.0) * shine * cover);
         }
         pixel
     };
@@ -493,9 +496,19 @@ struct Look {
 /// How much a dial grows under the pointer.
 const LIFT: f64 = 0.03;
 
+/// The Christmas glint returns to the provider hue when its animation finishes.
+fn festive_tint(own: [f64; 3], festival: Festival, i: usize, motion: f64) -> [f64; 3] {
+    if festival.is_christmas() {
+        // Single warm accent, fading back to the brand color. No rainbow, no permanent repaint.
+        mix(own, festival.color(i).unwrap_or(own), 0.24 * motion.clamp(0.0, 1.0))
+    } else {
+        festival.color(i).unwrap_or(own)
+    }
+}
+
 /// One ring around a point given in pixels. `zoom` is the size of a point, `gauge` how far it is a half dial.
 fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x, y): (f64, f64), zoom: f64, gauge: f64, strength: f64) {
-    const CLEAR: f64 = 0.34;
+    const CLEAR: f64 = 0.20;
     let glow = look.glow;
     for i in 0..MARKS {
         let at = i as f64;
@@ -509,8 +522,8 @@ fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x
         let (mut color, mut alpha) = (WHITE, CLEAR + (1.0 - CLEAR) * share);
         if share > 0.0 {
             let own = tint(provider, look.band == INNER, (at / (look.lit - 1.0).max(1.0)).min(1.0));
-            color = if look.low { LOW } else { festival.color(i).unwrap_or(own) };
-            let party = festival.glow(i, glow.party_phase, glow.party);
+            color = if look.low { LOW } else { festive_tint(own, festival, i, glow.party) };
+            let party = festival.glow(i, glow.party_phase, glow.party) * if festival.is_christmas() { 0.35 } else { 1.0 };
             let bright = party.max(light).max(glow.flash).max(if look.low { glow.warning } else { 0.0 });
             color = mix(color, WHITE, bright.max(0.0) * 0.7);
             alpha *= 1.0 + party.min(0.0) * 0.75;
@@ -585,7 +598,7 @@ impl<'a> Pen<'a> {
             let room = print.room as f64;
             // Too soft to show a fraction of a pixel.
             let corner = ((left - x - room).round(), (top - y - room + drop).round());
-            canvas.mask(&print.shadow, corner, [0.0; 3], 0.42 * alpha);
+            canvas.mask(&print.shadow, corner, [0.0; 3], 0.12 * alpha);
         }
         for (print, left, top, alpha) in self.prints.iter().filter(|p| p.3 > 0.004) {
             canvas.mask(&print.ink, (left - x, top - y), WHITE, *alpha);
@@ -895,7 +908,7 @@ impl Scene<'_> {
                     let right = left + title_width + GAP + value_width;
                     pen.text(title, Font::Text, SMALL, left, y, 0.0, 0.88 * alpha, f64::MAX);
                     pen.text(value, Font::Strong, SMALL, right, y, 1.0, *alpha, f64::MAX);
-                    pen.text(caption, Font::Text, SMALL, right + GAP, y, 0.0, 0.7 * alpha, f64::MAX);
+                    pen.text(caption, Font::Text, SMALL, right + GAP, y, 0.0, 0.82 * alpha, f64::MAX);
                 }
                 if *focus {
                     let (y, x) = (top + ROW * lines.len() as f64 + 3.0, left + (KEY + title_width + GAP + value_width) / 2.0);
@@ -1244,6 +1257,32 @@ fn fill(shapes: &[Vec<Point>], size: usize) -> Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn christmas_keeps_brand_color_at_rest_and_has_one_accent() {
+        let now = crate::when::Local { day: crate::when::days_from_civil(2026, 12, 24), hour: 12, minute: 0, second: 0 };
+        let festival = crate::festival::on(now, false).unwrap();
+        let own = tint("codex", false, 0.5);
+        assert!(festival.is_christmas());
+        assert_eq!(festival.palette.len(), 1);
+        for i in 0..MARKS {
+            assert_eq!(festive_tint(own, festival, i, 0.0), own);
+            assert_eq!(festive_tint(own, festival, i, 1.0), festive_tint(own, festival, 0, 1.0));
+        }
+    }
+
+    #[test]
+    fn bright_desktop_keeps_caption_contrast() {
+        let luminance = |rgb: [f64; 3]| {
+            let c = rgb.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+            0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        };
+        for bg in [[0.0; 3], [1.0; 3], [0.7, 0.8, 1.0]] {
+            let base = glass_base(bg);
+            let caption = mix(base, WHITE, 0.82);
+            assert!((luminance(caption) + 0.05) / (luminance(base) + 0.05) >= 4.5);
+        }
+    }
 
     #[test]
     fn corners_are_continuous() {

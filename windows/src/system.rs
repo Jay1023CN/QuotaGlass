@@ -28,14 +28,26 @@ pub fn wide(text: &str) -> Vec<u16> {
 
 /// GET over HTTPS without following redirects. Uses the proxy set in Windows, if any.
 pub fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
-    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_NEVER)
+    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_NEVER, 4 << 20, false, 5_000, 25)
 }
 
-pub fn fetch_release_asset(host: &str, path: &str) -> Option<Vec<u8>> {
-    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP)
+/// Anonymous updater transport. The normal quota fetcher is unaffected.
+/// Only fixed official GitHub endpoints are accepted; HTTPS asset redirects are verified.
+pub fn fetch_public_update(path: &str, limit: usize, asset: bool) -> Option<Vec<u8>> {
+    let (host, policy, timeout, total) = if asset {
+        ("github.com", WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, 10_000, 90)
+    } else {
+        ("api.github.com", WINHTTP_OPTION_REDIRECT_POLICY_NEVER, 5_000, 25)
+    };
+    fetch_https(host, path, policy, limit, asset, timeout, total)
 }
 
-fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> {
+fn official_asset_url(url: &str) -> bool {
+    ["https://github.com/", "https://release-assets.githubusercontent.com/", "https://objects.githubusercontent.com/"]
+        .into_iter().any(|prefix| url.starts_with(prefix))
+}
+
+fn fetch_https(host: &str, path: &str, redirect_policy: u32, limit: usize, asset: bool, timeout: i32, total: u64) -> Option<Vec<u8>> {
     struct Handle(*mut c_void);
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -45,12 +57,12 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> 
     let handle = |h: *mut c_void| (!h.is_null()).then_some(Handle(h));
     unsafe {
         let session = handle(WinHttpOpen(w!("QuotaGlass"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
-        WinHttpSetTimeouts(session.0, 5000, 5000, 5000, 5000);
+        WinHttpSetTimeouts(session.0, timeout, timeout, timeout, timeout);
         let connection = handle(WinHttpConnect(session.0, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
         let request = handle(WinHttpOpenRequest(
             connection.0, w!("GET"), wide(path).as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE,
         ))?;
-        WinHttpSetOption(request.0, WINHTTP_OPTION_REDIRECT_POLICY, (&raw const redirect_policy).cast(), 4);
+        if WinHttpSetOption(request.0, WINHTTP_OPTION_REDIRECT_POLICY, (&raw const redirect_policy).cast(), 4) == 0 { return None; }
         if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
             return None;
         }
@@ -60,9 +72,21 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> 
         if status != 200 {
             return None;
         }
+        if asset {
+            // Inspect the final URL without recording its signed query or redirect address.
+            let mut url = [0u16;8192];
+            let mut bytes = std::mem::size_of_val(&url) as u32;
+            if WinHttpQueryOption(request.0, WINHTTP_OPTION_URL, url.as_mut_ptr().cast(), &mut bytes) == 0 {
+                return None;
+            }
+            let end=url.iter().position(|c|*c==0).unwrap_or(url.len());
+            if !official_asset_url(&String::from_utf16_lossy(&url[..end])) { return None; }
+        }
+        let started = std::time::Instant::now();
         let mut body = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
+            if started.elapsed() > std::time::Duration::from_secs(total) { return None; }
             let mut read = 0;
             if WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read) == 0 {
                 return None;
@@ -71,7 +95,7 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> 
                 return Some(body);
             }
             body.extend_from_slice(&chunk[..read as usize]);
-            if body.len() > 4 << 20 {
+            if body.len() > limit {
                 return None;
             }
         }
@@ -324,4 +348,15 @@ pub fn icon(canvas: &Canvas) -> HICON {
         DeleteObject(mask);
         icon
     }
+}
+
+#[cfg(test)]
+#[test]
+fn updater_redirect_hosts_are_exact_and_https() {
+    assert!(official_asset_url("https://release-assets.githubusercontent.com/github-production-release-asset/a?sample"));
+    assert!(official_asset_url("https://github.com/Jay1023CN/QuotaGlass/releases/download/x/a"));
+    assert!(!official_asset_url("http://github.com/anything"));
+    assert!(!official_asset_url("https://github.com.attacker.test/anything"));
+    assert!(!official_asset_url("https://github.com@attacker.test/anything"));
+    assert!(!official_asset_url("https://example.org/QuotaGlass.exe"));
 }
