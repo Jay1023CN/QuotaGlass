@@ -4,6 +4,7 @@ import WidgetKit
 private struct QuotaEntry: TimelineEntry {
     let date: Date
     let snapshot: Snapshot?
+    var pages: [WidgetSize: WidgetPage] = [:]
 }
 
 private struct QuotaTimeline: TimelineProvider {
@@ -12,134 +13,176 @@ private struct QuotaTimeline: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (QuotaEntry) -> Void) {
-        completion(QuotaEntry(date: .now, snapshot: Snapshot.load()))
+        completion(QuotaEntry(date: .now, snapshot: Snapshot.load(), pages: WidgetPage.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<QuotaEntry>) -> Void) {
         let now = Date.now
         let refresh = now.addingTimeInterval(15 * 60)
         let snapshot = Snapshot.load()
+        let pages = WidgetPage.load()
         let resets = snapshot?.providers.flatMap { $0.windows.map(\.resetAt) } ?? []
         let dates = Set(resets.map { Date(timeIntervalSince1970: $0 / 1000) })
             .filter { $0 > now && $0 < refresh }.sorted()
-        completion(Timeline(entries: ([now] + dates).map { QuotaEntry(date: $0, snapshot: snapshot) }, policy: .after(refresh)))
+        completion(Timeline(entries: ([now] + dates).map { QuotaEntry(date: $0, snapshot: snapshot, pages: pages) }, policy: .after(refresh)))
     }
 }
 
-private struct DialView: View {
-    let dial: Dial
-    let look: Festival
-    let size: CGFloat
-
-    var body: some View {
-        Image(nsImage: dialArtwork(dial, look: look))
-            .resizable()
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
+private func shortCountdown(_ caption: String) -> String {
+    let parts = caption.split(separator: " ")
+    if parts.count > 2, parts[1] == "天" || parts[1] == "时" { return "\(parts[0])\(parts[1])后" }
+    return caption.replacingOccurrences(of: " ", with: "")
 }
 
 private struct DialLegend: View {
     let dial: Dial
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(dial.hands) { hand in
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(dial.hands, id: \.id) { hand in
                 let tint = Tint.of(dial.provider)
                 let color = hand.id == dial.hands.last?.id ? tint.color(0) : tint.inner.color(0)
                 HStack(spacing: 3) {
-                    Capsule().fill(Color(nsColor: color)).frame(width: 2, height: 8)
-                    Text(hand.title).foregroundStyle(.white.opacity(0.85))
+                    Capsule().fill(Color(nsColor: color)).frame(width: 2, height: 9)
+                    Text(hand.title.replacingOccurrences(of: " 小时", with: "时").replacingOccurrences(of: " ", with: ""))
                     if hand.remaining != nil { Text(hand.value).fontWeight(.semibold) }
-                    Text(dial.isStale ? "待刷新" : hand.caption).foregroundStyle(.white.opacity(0.73))
+                    Text(dial.isStale ? "待刷新" : shortCountdown(hand.caption))
+                        .foregroundStyle(.white.opacity(0.92))
                 }
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.94)
                 .accessibilityElement(children: .combine)
             }
         }
-        .font(.system(size: 9))
-        .monospacedDigit()
+        .font(.system(size: 12, weight: .medium)).monospacedDigit()
     }
 }
 
 private struct QuotaWidgetView: View {
     let entry: QuotaEntry
-    let family: WidgetFamily
+    let size: WidgetSize
+    private var page: WidgetPage { entry.pages[size] ?? WidgetPage() }
     private var now: Double { entry.date.timeIntervalSince1970 * 1000 }
-    private var providers: [Provider] { entry.snapshot?.providers ?? placeholderProviders }
+    private var readings: [Reading] {
+        (entry.snapshot?.providers ?? placeholderProviders).map { provider in
+            Reading(provider, event: entry.snapshot?.events?.last { $0.provider == provider.id }, now: now)
+        }
+    }
     private var look: Festival {
-        Festival.on(entry.date, allFull: providers.allSatisfy { !$0.windows.isEmpty && $0.windows.allSatisfy { $0.remaining == 100 } }) ?? .none
+        Festival.on(entry.date, allFull: readings.allSatisfy { $0.isConnected && $0.dial.tightest.remaining == 100 }) ?? .none
     }
 
-    private var refreshURL: URL { URL(string: "quotaglass://refresh")! }
+    private func action(_ path: String) -> URL { URL(string: "quotaglass://widget/\(size.rawValue)/\(path)")! }
 
-    private var reminder: String? {
-        if let at = entry.snapshot?.resetSignal?.scheduled?.at, at > now {
-            return "Codex 重置预告 · \(countdown(at, now: now))"
-        }
-        if let bank = providers.first(where: { $0.id == "codex" })?.bankPlan, bank.count > 0 {
-            let detail = bank.expiresAt.map { $0 > now ? "\(countdown($0, now: now))到期" : "已到期" }
-            return "Codex 重置券 \(bank.count) 张" + (detail.map { " · " + $0 } ?? "")
-        }
-        return nil
-    }
+    private var expanded: Reading? { readings.first { $0.id == page.provider } }
 
     var body: some View {
-        Group {
-            if family == .systemSmall {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(providers) { provider in
-                        let dial = provider.dial(at: now)
+        VStack(spacing: size == .large ? 8 : 4) {
+            if size == .small && expanded == nil {
+                ForEach(readings) { reading in
+                    Link(destination: action("details/\(reading.id)")) {
                         HStack(spacing: 5) {
-                            DialView(dial: dial, look: look, size: 33)
-                            DialLegend(dial: dial)
+                            artwork(reading.dial, width: 34)
+                            DialLegend(dial: reading.dial)
+                            Spacer(minLength: 0)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel(provider.name)
                     }
+                    .accessibilityLabel("\(reading.name) 额度明细")
                 }
             } else {
-                VStack(spacing: 10) {
-                    HStack(alignment: .top, spacing: 5) {
-                        ForEach(providers) { provider in
-                            let dial = provider.dial(at: now)
-                            VStack(spacing: 7) {
-                                DialView(dial: dial, look: look, size: family == .systemLarge ? 98 : 85)
-                                DialLegend(dial: dial)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel(provider.name)
-                        }
+                dials
+                if size != .small { layoutDots }
+            }
+            if let expanded { details(expanded) }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .containerBackground(.black.opacity(0.14), for: .widget)
+    }
+
+    private var dials: some View {
+        let height: CGFloat = size == .large ? (expanded == nil ? 105 : 95) : expanded == nil ? 76 : size == .small ? 39 : 52
+        return HStack(alignment: .top, spacing: 3) {
+            ForEach(readings) { reading in
+                let main = reading.id == readings.first?.id
+                let width = page.layout == .spotlight && !main ? height * 0.74 : height
+                Link(destination: action("details/\(reading.id)")) {
+                    VStack(spacing: 3) {
+                        artwork(reading.dial, width: width, gauge: page.layout == .gauges)
+                            .frame(height: height)
+                        if expanded == nil { DialLegend(dial: reading.dial) }
                     }
-                    if family == .systemLarge {
-                        Divider().overlay(.white.opacity(0.16)).padding(.vertical, 3)
-                        ForEach(providers) { provider in
-                            let weekly = provider.windows.filter { $0.resetAt > now }.max { ($0.durationMinutes ?? 0) < ($1.durationMinutes ?? 0) }
-                            let budget = provider.status == "stale" ? nil : weekly?.plan?.budgetToday
-                            HStack {
-                                Text(provider.id == "claude" ? "Claude" : provider.name).fontWeight(.medium)
-                                Spacer()
-                                Text("今日建议 \(budget.map(percent) ?? "—")").foregroundStyle(.white.opacity(0.78))
-                            }
+                    .frame(maxWidth: .infinity)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(reading.name) 额度明细")
+                .accessibilityAddTraits(expanded?.id == reading.id ? .isSelected : [])
+            }
+        }
+    }
+
+    private var layoutDots: some View {
+        HStack(spacing: 4) {
+            ForEach(Arrangement.allCases, id: \.rawValue) { layout in
+                Link(destination: action("layout/\(layout.rawValue)")) {
+                    Circle().fill(.white.opacity(page.layout == layout ? 1 : 0.48))
+                        .frame(width: 5, height: 5).frame(width: 25, height: 13)
+                }
+                .accessibilityLabel(layout.title)
+                .accessibilityAddTraits(page.layout == layout ? .isSelected : [])
+            }
+        }
+    }
+
+    private func details(_ reading: Reading) -> some View {
+        VStack(alignment: .leading, spacing: size == .large ? 6 : 3) {
+            Divider().overlay(.white.opacity(0.18))
+            HStack(spacing: 5) {
+                Text(reading.name).fontWeight(.semibold).lineLimit(1)
+                Spacer(minLength: 0)
+                Link(destination: URL(string: "quotaglass://refresh")!) {
+                    Image(systemName: "arrow.clockwise").frame(width: 24)
+                }
+                .accessibilityLabel("刷新额度")
+            }
+            ForEach(reading.dial.hands, id: \.id) { hand in
+                HStack(spacing: 5) {
+                    Text(hand.title)
+                    if hand.remaining != nil { Text(hand.value).fontWeight(.semibold) }
+                    Spacer(minLength: 1)
+                    Text(reading.isStale ? "待刷新" : hand.caption).foregroundStyle(.white.opacity(0.9))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.92)
+            }
+            if size == .large {
+                ForEach(Array(reading.notes.enumerated()), id: \.offset) { _, row in
+                    if case .note(let label, let value) = row {
+                        HStack {
+                            Text(label).foregroundStyle(.white.opacity(0.84))
+                            Spacer(minLength: 2)
+                            Text(value).fontWeight(.medium)
                         }
-                        if let reminder {
-                            Text(reminder).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.white.opacity(0.78))
-                        }
+                        .lineLimit(1)
                     }
                 }
             }
         }
-        .font(.system(size: 12))
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .containerBackground(for: .widget) {
-            Rectangle().fill(.ultraThinMaterial)
-                .environment(\.colorScheme, .dark)
+        .font(.system(size: size == .small ? 11 : 13))
+        .monospacedDigit()
+    }
+
+    @ViewBuilder private func artwork(_ dial: Dial, width: CGFloat, gauge: Bool = false) -> some View {
+        let image = Image(nsImage: dialArtwork(dial, look: look, gauge: gauge)).resizable()
+        Group {
+            if #available(macOS 15.0, *) {
+                image.widgetAccentedRenderingMode(.fullColor)
+            } else {
+                image
+            }
         }
-        .widgetURL(refreshURL)
+        .scaledToFit().frame(width: width)
+        .accessibilityHidden(true)
     }
 }
 
@@ -159,5 +202,7 @@ private struct QuotaWidgetContent: View {
     let entry: QuotaEntry
     @Environment(\.widgetFamily) private var family
 
-    var body: some View { QuotaWidgetView(entry: entry, family: family) }
+    var body: some View {
+        QuotaWidgetView(entry: entry, size: family == .systemSmall ? .small : family == .systemMedium ? .medium : .large)
+    }
 }
