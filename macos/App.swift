@@ -8,7 +8,7 @@ private func glass(around content: NSView, radius: Double) -> NSView {
 
     if #available(macOS 26.0, *) {
         let glass = NSGlassEffectView(frame: frame)
-        glass.style = .clear
+        glass.style = .regular
         glass.cornerRadius = radius
         glass.contentView = content
         return glass
@@ -21,7 +21,7 @@ private func glass(around content: NSView, radius: Double) -> NSView {
     let blur = NSVisualEffectView(frame: frame)
     blur.blendingMode = .behindWindow
     blur.material = .hudWindow
-    blur.alphaValue = 0.35
+    blur.alphaValue = 0.7
     blur.state = .active
     blur.autoresizingMask = [.width, .height]
     container.addSubview(blur)

@@ -43,7 +43,7 @@ private func white(_ image: NSImage) -> NSImage {
     }
 }
 
-/// White text and marks carry their own soft shadow, so the glass behind can stay clear.
+/// White text and marks carry their own soft shadow, so the glass behind needs no extra tint.
 private func withShadow(_ draw: () -> Void) {
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
