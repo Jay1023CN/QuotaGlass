@@ -3,7 +3,7 @@
 use crate::festival::{self, Festival};
 use crate::capsule::Capsule;
 use crate::paint::{tray, Hit, CAPSULE};
-use crate::layout::{Arrangement, Layout, LAYOUTS};
+use crate::layout::{Arrangement, DesktopSize, Layout, LAYOUTS};
 use crate::panel::{widest, Content, Panel, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
@@ -67,6 +67,8 @@ struct Settings {
     counted_down: i64,
     opened: bool,
     pinned: Option<(i32, i32)>,
+    desktop_size: Option<DesktopSize>,
+    pinned_right: Option<bool>,
     in_front: bool,
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
@@ -75,6 +77,8 @@ struct Settings {
     disable_festive: bool,
     disable_update_checks: bool,
     skipped_update: Option<String>,
+    deferred_update: Option<String>,
+    prompted_update: Option<String>,
     last_update_check: f64,
 }
 
@@ -94,7 +98,7 @@ pub struct Options {
     pub updated_from_stage: Option<PathBuf>,
 }
 
-enum UpdateKind { Check(bool), Download(PathBuf) }
+enum UpdateKind { Check(bool), Download(PathBuf, bool) }
 struct UpdateJob { child: Child, kind: UpdateKind }
 
 
@@ -123,6 +127,8 @@ struct App {
     available_update: Option<update_catalog::Candidate>,
     staged_update: Option<PathBuf>,
     update_error: Option<String>,
+    pending_update_prompt: Option<bool>,
+    update_prompt_active: bool,
 }
 
 thread_local! {
@@ -203,6 +209,8 @@ impl App {
             available_update,
             staged_update,
             update_error: None,
+            pending_update_prompt: None,
+            update_prompt_active: false,
         }
     }
 
@@ -224,7 +232,7 @@ impl App {
     // ---- Software updates (independent from AI quota refresh) ----
 
     fn check_update(&mut self, manual: bool) {
-        if self.still() { return; }
+        if self.still() || self.update_prompt_active { return; }
         if let Some(job) = &mut self.update_job {
             if manual {
                 if let UpdateKind::Check(ref mut asked) = job.kind { *asked = true; }
@@ -247,6 +255,26 @@ impl App {
         }
     }
 
+    fn automatic_offer(&self, candidate: &update_catalog::Candidate) -> bool {
+        update_catalog::automatic_offer(candidate, !self.settings.disable_update_checks,
+            self.settings.skipped_update.as_deref(), self.settings.deferred_update.as_deref(),
+            self.settings.prompted_update.as_deref())
+    }
+
+    fn start_download(&mut self, candidate: &update_catalog::Candidate, manual: bool) {
+        if self.update_job.is_some() { return; }
+        match updater::create_download(candidate) {
+            Ok((child,stage)) => {
+                self.update_job=Some(UpdateJob { child,kind:UpdateKind::Download(stage,manual) });
+                if manual { self.tell("正在下载并校验新版，右键可取消"); }
+            }
+            Err(e) => {
+                self.update_error=Some(e.to_string());
+                if manual { self.tell(&format!("无法下载：{e}")); }
+            }
+        }
+    }
+
     fn update_finished(&mut self) {
         let Some(UpdateJob { mut child, kind }) = self.update_job.take() else { return };
         let ok = child.wait().is_ok_and(|s|s.success());
@@ -258,6 +286,7 @@ impl App {
                         let tag = candidate.tag.clone();
                         let same_staged = self.available_update.as_ref() == Some(&candidate);
                         if !same_staged {
+                            self.pending_update_prompt=None;
                             if let Some(stage) = self.staged_update.take() { updater::cleanup(&stage); }
                         }
                         self.update_error = None;
@@ -265,37 +294,40 @@ impl App {
                             self.available_update = None;
                             return;
                         }
-                        self.available_update = Some(candidate);
-                        if manual || self.settings.skipped_update.as_deref() != Some(tag.as_str()) {
-                            self.tell(&format!("发现新版 {}，右键查看更新日志",tag.trim_start_matches("windows-")));
+                        let auto=self.automatic_offer(&candidate);
+                        self.available_update = Some(candidate.clone());
+                        if auto {
+                            if self.staged_update.is_some() { self.pending_update_prompt=Some(false); }
+                            else { self.start_download(&candidate,false); }
+                        } else if manual {
+                            self.tell(&format!("发现新版 {}，右键选择立即更新",tag.trim_start_matches("windows-")));
                         }
                     }
                     Check::Current => {
                         if let Some(stage) = self.staged_update.take() { updater::cleanup(&stage); }
-                        self.available_update = None; self.update_error = None;
+                        self.available_update = None; self.update_error = None; self.pending_update_prompt=None;
                         if manual { self.tell("当前已是 Windows 最新稳定版"); }
                     },
                     Check::Error(message) => {
                         self.update_error = Some(message.clone());
-                        if manual {
-                            self.tell(&message);
-                            // Never guess or request a credential. The user can open a fixed official page.
-                        }
+                        if manual { self.tell(&message); }
                     }
                 }
             }
-            UpdateKind::Download(stage) => {
+            UpdateKind::Download(stage,manual) => {
                 match updater::read_download(&stage).filter(|_|ok) {
                     Some(Download::Verified) => {
                         self.staged_update = Some(stage);
                         self.update_error = None;
-                        self.tell("新版下载并校验成功，右键确认安装或稍后");
+                        // No executable is started here. The dialog is deferred to the outer
+                        // message loop and only after every held drag has been released.
+                        self.pending_update_prompt=Some(manual);
                     }
                     result => {
                         let message = match result { Some(Download::Error(e)) => e, _ => "下载未完成，当前程序未改动".into() };
                         updater::cleanup(&stage);
                         self.update_error = Some(message.clone());
-                        self.tell(&message);
+                        if manual { self.tell(&message); }
                     }
                 }
             }
@@ -307,39 +339,55 @@ impl App {
             let _=child.kill(); let _=child.wait();
             match kind {
                 UpdateKind::Check(_) => { let _=updater::read_check(); }
-                UpdateKind::Download(stage) => updater::cleanup(&stage),
+                UpdateKind::Download(stage,_) => {
+                    updater::cleanup(&stage);
+                    if notify {
+                        self.settings.deferred_update=self.available_update.as_ref().map(update_catalog::identity);
+                        self.save();
+                    }
+                }
             }
-            if notify { self.tell("已取消，现有程序未改动"); }
+            if notify { self.tell("已取消，现有程序未改动，可稍后立即更新"); }
         }
     }
 
-    fn update_notes(&mut self) {
-        let Some(candidate) = self.available_update.clone() else {
-            self.check_update(true); return;
-        };
-        if self.update_job.is_some() { return; }
-        let title = format!("QuotaGlass {} | 更新日志", candidate.tag.trim_start_matches("windows-"));
-        let prompt = format!("{}\n\n{}",
-            if candidate.notes.is_empty() { "此版本没有发布说明" } else { &candidate.notes },
-            if self.staged_update.is_some() {
-                "安装包已通过 GitHub 摘要、SHA-256 与 x64 校验。尚未提供独立发行人签名；确认后安装并重启，启动失败恢复上一版。选择“否”可稍后更新。"
-            } else {
-                "是否下载此 Windows x64 稳定版？下载完成后仍需你确认安装，选“否”可稍后更新。"
-            });
-        let yes=unsafe { MessageBoxW(self.main,wide(&prompt).as_ptr(),wide(&title).as_ptr(),MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES };
-        if !yes { return; }
-        if let Some(stage)=self.staged_update.as_ref() {
-            match updater::start_install(stage) {
-                Ok(())=> { self.save(); unsafe { PostQuitMessage(0); } }
-                Err(e)=>self.tell(&format!("无法安装：{e}")),
-            }
-        } else {
-            self.settings.skipped_update=None;
-            self.save();
-            match updater::create_download(&candidate) {
-                Ok((child,stage)) => { self.update_job=Some(UpdateJob { child,kind:UpdateKind::Download(stage) }); self.tell("正在下载新版，右键可取消"); }
-                Err(e)=>self.tell(&format!("无法下载：{e}")),
-            }
+    /// Explicit menu gesture begins the in-app update. Download and verification
+    /// happen before a single install consent, never before the user can see it.
+    fn request_update(&mut self) {
+        let Some(candidate) = self.available_update.clone() else { self.check_update(true); return; };
+        if self.update_job.is_some() || self.update_prompt_active { return; }
+        self.settings.skipped_update=None;
+        self.settings.deferred_update=None;
+        self.save();
+        if self.staged_update.is_some() { self.pending_update_prompt=Some(true); }
+        else { self.start_download(&candidate,true); }
+    }
+
+    fn take_update_prompt(&mut self) -> Option<update_catalog::Candidate> {
+        let manual=self.pending_update_prompt?;
+        if self.update_prompt_active || self.dragging.is_some() || [&self.popup,&self.pinned].into_iter().flatten().any(Panel::is_held) { return None; }
+        let Some(candidate)=self.available_update.clone() else { self.pending_update_prompt=None; return None };
+        if self.staged_update.is_none() || (!manual && !self.automatic_offer(&candidate)) {
+            self.pending_update_prompt=None;return None;
+        }
+        self.pending_update_prompt=None;
+        self.update_prompt_active=true;
+        // Persist before showing the window: close, reject and restart all count as
+        // already offered. A manual menu gesture can still reopen the prompt.
+        self.settings.prompted_update=Some(update_catalog::identity(&candidate));
+        self.save();
+        Some(candidate)
+    }
+
+    fn finish_update_prompt(&mut self, candidate: &update_catalog::Candidate, yes: bool) {
+        self.update_prompt_active=false;
+        if !yes || self.available_update.as_ref()!=Some(candidate) { return; }
+        let Some(stage)=self.staged_update.as_ref() else { return };
+        // This is the sole production call site of start_install, after affirmative
+        // explicit consent; digest or HTTPS alone are not publisher signatures.
+        match updater::start_install(stage) {
+            Ok(())=> { self.save(); unsafe { PostQuitMessage(0); } }
+            Err(e)=>self.tell(&format!("无法安装：{e}")),
         }
     }
 
@@ -348,6 +396,7 @@ impl App {
             self.settings.skipped_update=Some(candidate.tag.clone());
             if let Some(stage)=self.staged_update.take() { updater::cleanup(&stage); }
             self.available_update=None;
+            self.pending_update_prompt=None;
             self.save(); self.tell("已忽略此版本，下个新版仍会提醒");
         }
     }
@@ -510,7 +559,7 @@ impl App {
 
         let (left, edge, grows_up, screen) = self.place(widest(self.readings.len()));
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("QuotaGlass"));
-        let mut panel = Panel::new(window, false, &screen, &content!(self));
+        let mut panel = Panel::new(window, false, &screen, DesktopSize::Standard, &content!(self));
         (panel.left, panel.edge, panel.grows_up) = (left, edge, grows_up);
         panel.lean(&screen);
         panel.look_behind(&content!(self), false);
@@ -556,6 +605,7 @@ impl App {
         self.pinned = None;
         if !on {
             self.settings.pinned = None;
+            self.settings.pinned_right = None;
             return self.save();
         }
         let screen = match self.settings.pinned {
@@ -564,10 +614,22 @@ impl App {
         };
         let (x, y) = self.settings.pinned.unwrap_or((screen.work.left + 24, screen.work.top + 24));
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("QuotaGlass"));
-        let mut panel = Panel::new(window, true, &screen, &content!(self));
+        let size = self.settings.desktop_size.unwrap_or_default();
+        // Old settings stored a standard-size max-width origin. Restore its visible
+        // edge in standard density once, then migrate to the compact default.
+        let legacy = self.settings.desktop_size.is_none() && self.settings.pinned.is_some();
+        let initial = if legacy { DesktopSize::Standard } else { size };
+        let mut panel = Panel::new(window, true, &screen, initial, &content!(self));
         (panel.left, panel.edge) = (x, y);
+        if let Some(right) = self.settings.pinned_right { panel.restore_anchor(right); }
+        else if legacy {
+            let middle = x + (widest(self.readings.len()) * screen.scale / 2.0) as i32;
+            panel.restore_anchor(middle > (screen.work.left + screen.work.right) / 2);
+        }
         panel.wear(self.festival());
-        panel.fit_on(&screen, &content!(self));
+        panel.set_desktop_size(size, &screen, &content!(self));
+        self.settings.desktop_size = Some(size);
+        self.settings.pinned_right = Some(panel.right_anchored());
         self.settings.pinned = Some((panel.left, panel.edge));
         self.save();
         panel.settle(&content!(self));
@@ -576,6 +638,21 @@ impl App {
         self.layer_pinned();
         unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
         self.layer_pinned();
+        self.look_behind_pinned();
+    }
+
+    fn change_desktop_size(&mut self, size: DesktopSize) {
+        if self.dragging.is_some() || self.pinned.as_ref().is_some_and(Panel::is_held) { return; }
+        self.settings.desktop_size = Some(size);
+        if let Some(p) = &mut self.pinned {
+            let screen = system::screen_at(POINT{x:p.left,y:p.edge});
+            p.set_desktop_size(size, &screen, &content!(self));
+            self.settings.pinned = Some((p.left,p.edge));
+            self.settings.pinned_right = Some(p.right_anchored());
+            p.settle(&content!(self));
+            p.draw(&content!(self));
+        }
+        self.save();
         self.look_behind_pinned();
     }
 
@@ -841,6 +918,7 @@ impl App {
             p.fit_on(&system::screen_at(POINT { x: p.left + 100, y: p.edge + 60 }), &content!(self));
             p.forget_backdrop();
             self.settings.pinned = Some((p.left, p.edge));
+            self.settings.pinned_right = Some(p.right_anchored());
         }
         self.save();
         self.redraw();
@@ -955,10 +1033,12 @@ impl App {
                 self.redraw();
             }
             15 => self.check_update(true),
-            16 => self.update_notes(),
+            16 => self.request_update(),
             17 => self.cancel_update(true),
             18 => self.skip_update(),
-            19 => { self.settings.disable_update_checks = !self.settings.disable_update_checks; self.save(); if !self.settings.disable_update_checks { self.check_update(false); } }
+            19 => { self.settings.disable_update_checks = !self.settings.disable_update_checks; self.save(); if !self.settings.disable_update_checks { self.settings.last_update_check=0.0; self.check_update(false); } }
+            21 => self.change_desktop_size(DesktopSize::Compact),
+            22 => self.change_desktop_size(DesktopSize::Standard),
             20 => system::open_link("https://github.com/Jay1023CN/QuotaGlass/releases"),
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             _ => {}
@@ -977,12 +1057,17 @@ fn sample_settings(layout: Option<Layout>, festive: bool) -> Settings {
 fn settings_migration_keeps_explicit_motion_opt_out_and_disables_unverified_autoinstall() {
     let old: Settings = serde_json::from_str(r#"{"opened":true,"autoUpdate":true,"pinned":[300,60],"inFront":true}"#).unwrap();
     assert!(!old.disable_festive && !Settings::default().disable_festive);
+    assert_eq!(old.desktop_size.unwrap_or_default(), DesktopSize::Compact);
     assert_eq!(old.pinned, Some((300,60)));
     assert!(old.in_front);
     let disabled: Settings = serde_json::from_str(r#"{"disableFestive":true,"disableUpdateChecks":true}"#).unwrap();
     assert!(disabled.disable_festive && disabled.disable_update_checks);
     assert!(!sample_settings(None, true).disable_festive);
     assert!(sample_settings(None, false).disable_festive);
+    let restored: Settings=serde_json::from_str(r#"{"desktopSize":"standard","pinnedRight":true,"promptedUpdate":"windows-v0.5.4:hash"}"#).unwrap();
+    assert_eq!(restored.desktop_size,Some(DesktopSize::Standard));
+    assert_eq!(restored.pinned_right,Some(true));
+    assert_eq!(restored.prompted_update.as_deref(),Some("windows-v0.5.4:hash"));
 }
 
 fn settings_file() -> PathBuf {
@@ -990,55 +1075,49 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
-    let Some((busy, pinned, in_front, count, layout, show_all, festive, check_auto, update_busy, available, staged, update_enabled)) = with_app(|app| {
+    let Some((busy, pinned, in_front, count, layout, show_all, festive, check_auto, update_busy, available, staged, update_enabled, desktop_size)) = with_app(|app| {
         let count = app.readings.len();
-        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, !app.settings.disable_festive, !app.settings.disable_update_checks, app.update_job.is_some(), app.available_update.as_ref().map(|c|c.tag.clone()), app.staged_update.is_some(), !app.still())
+        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.settings.in_front, count, app.settings.look.borrow().layout(count), app.settings.show_all, !app.settings.disable_festive, !app.settings.disable_update_checks, app.update_job.is_some(), app.available_update.as_ref().map(|c|c.tag.clone()), app.staged_update.is_some(), !app.still(), app.settings.desktop_size.unwrap_or_default())
     }) else {
         return;
     };
     unsafe {
-        let menu = CreatePopupMenu();
-        let add = |id: usize, text: &str, on: bool, enabled: bool| {
-            let flags = MF_STRING | if on { MF_CHECKED } else { 0 } | if enabled { 0 } else { MF_GRAYED };
-            AppendMenuW(menu, flags, id, wide(text).as_ptr());
-        };
-        let line = || AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        add(1, "刷新额度\tF5", false, !busy);
-        line();
-        for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
-            add(10 + i, name, each == layout, each != Layout::Hero || count > 1);
-        }
-        line();
-        add(2, "固定在桌面", pinned, true);
-        add(3, "桌面面板保持在最前", in_front, pinned);
-        add(13, "显示未连接的", show_all, true);
-        add(14, "节日动效", festive, true);
-        add(4, "开机自动启动", system::starts_with_windows().is_some(), true);
-        if !claude_connected(&claude_settings()) {
-            add(5, "接上 Claude Code 状态栏", false, true);
-        }
-        line();
-        add(6, "Codex 重置公告", false, true);
-        add(7, "Claude 重置公告", false, true);
-        add(8, "Antigravity 重置公告", false, true);
-        line();
-        add(15, "检查软件更新", false, update_enabled && !update_busy);
-        if let Some(tag)=available {
-            add(16, &format!("{} {}",if staged { "确认安装" } else { "查看更新日志 / 下载" },tag.trim_start_matches("windows-")),false,update_enabled && !update_busy);
-            add(18, "忽略此版本", false, update_enabled && !update_busy);
-        }
-        if update_busy { add(17, "取消更新任务", false, true); }
-        add(19, "自动检查软件更新", check_auto, update_enabled);
-        add(20, "打开 GitHub 发布页", false, true);
-        line();
-        add(9, "退出 QuotaGlass", false, true);
-
         let mut at = POINT::default();
         GetCursorPos(&mut at);
-        // Without this the menu would not close when something else is clicked.
-        SetForegroundWindow(owner);
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, null());
-        DestroyMenu(menu);
+        let mut menu = crate::glass_menu::Menu::new(at);
+        menu.add(1, "刷新额度\tF5", false, !busy);
+        menu.line();
+        for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
+            menu.add(10 + i, name, each == layout, each != Layout::Hero || count > 1);
+        }
+        menu.line();
+        menu.add(2, "固定在桌面", pinned, true);
+        menu.add(3, "桌面面板保持在最前", in_front, pinned);
+        menu.add(21, "桌面尺寸：紧凑", desktop_size == DesktopSize::Compact, true);
+        menu.add(22, "桌面尺寸：标准", desktop_size == DesktopSize::Standard, true);
+        menu.add(13, "显示未连接的", show_all, true);
+        menu.add(14, "节日动效", festive, true);
+        menu.add(4, "开机自动启动", system::starts_with_windows().is_some(), true);
+        if !claude_connected(&claude_settings()) {
+            menu.add(5, "接上 Claude Code 状态栏", false, true);
+        }
+        menu.line();
+        menu.add(6, "Codex 重置公告", false, true);
+        menu.add(7, "Claude 重置公告", false, true);
+        menu.add(8, "Antigravity 重置公告", false, true);
+        menu.line();
+        menu.add(15, "检查软件更新", false, update_enabled && !update_busy);
+        if let Some(tag)=available {
+            menu.add(16, &format!("{} {}",if staged { "立即更新（已校验）" } else { "立即更新" },tag.trim_start_matches("windows-")),false,update_enabled && !update_busy);
+            menu.add(18, "忽略此版本", false, update_enabled && !update_busy);
+        }
+        if update_busy { menu.add(17, "取消更新任务", false, true); }
+        menu.add(19, "自动检查软件更新", check_auto, update_enabled);
+        menu.add(20, "打开 GitHub 发布页", false, true);
+        menu.line();
+        menu.add(9, "退出 QuotaGlass", false, true);
+
+        let chosen = menu.show(owner, at);
         if chosen > 0 {
             with_app(|app| app.command(chosen as u32));
         }
@@ -1050,6 +1129,8 @@ fn point(lparam: LPARAM) -> POINT {
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message==WM_MEASUREITEM && wparam==0 && crate::glass_menu::measure(lparam) {return 1;}
+    if message==WM_DRAWITEM && wparam==0 && crate::glass_menu::draw(lparam) {return 1;}
     let main = window == MAIN.load(Relaxed);
     let after = match message {
         WM_TIMER => with_app(|app| app.timer(window, wparam)).map(|_| After::Nothing),
@@ -1169,6 +1250,9 @@ pub fn run(options: Options) {
             // Windows may shift this by half a minute to wake up for several things at once.
             SetCoalescableTimer(main, REFRESH, EVERY, None, 30_000);
             if !app.still() {
+                if app.staged_update.is_some() && app.available_update.as_ref().is_some_and(|c|app.automatic_offer(c)) {
+                    app.pending_update_prompt=Some(false);
+                }
                 SetCoalescableTimer(main, UPDATE_SOON, 15_000, None, 5_000);
                 SetCoalescableTimer(main, UPDATE_CHECK, UPDATE_INTERVAL, None, 60_000);
             }
@@ -1191,6 +1275,17 @@ fn repair_claude(me: &std::path::Path) {
     if ours {
         sources::connect_claude(&settings, me);
     }
+}
+
+/// Show a single consent outside APP's borrow. Win32 can deliver messages while
+/// the dialog is running, so the app stays responsive and has no active drag.
+fn maybe_show_update_prompt() {
+    let Some(candidate)=with_app(|app|app.take_update_prompt()).flatten() else { return };
+    let title=format!("QuotaGlass {} | 安装更新",candidate.tag.trim_start_matches("windows-"));
+    let prompt=format!("新版已自动下载，并通过官方 GitHub 摘要、独立校验文件及 x64 架构校验。尚未独立验证发布者签名。是否立即安装并重启？启动失败将恢复旧版。选择“否”或关闭可稍后手动更新。\n\n{}",
+        if candidate.notes.is_empty() { "此版本没有发布说明" } else { &candidate.notes });
+    let yes=unsafe {MessageBoxW(MAIN.load(Relaxed),wide(&prompt).as_ptr(),wide(&title).as_ptr(),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES};
+    with_app(|app|app.finish_update_prompt(&candidate,yes));
 }
 
 /// Wait for messages and for a running refresh to end, on one thread and without polling.
@@ -1219,6 +1314,7 @@ fn listen() {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            maybe_show_update_prompt();
             if moving {
                 let started = Instant::now();
                 with_app(|app| app.next_frame());

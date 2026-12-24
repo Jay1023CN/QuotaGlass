@@ -16,6 +16,22 @@ pub enum Layout {
     Hero,
 }
 
+/// Desktop density is deliberately independent of Windows per-monitor DPI.
+/// The tray retains its full-size detailed view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopSize {
+    #[default]
+    Compact,
+    Standard,
+}
+impl DesktopSize {
+    pub fn factor(self) -> f64 {
+        match self { Self::Compact => 0.72, Self::Standard => 1.0 }
+    }
+    pub fn screen_scale(self, dpi: f64) -> f64 { dpi * self.factor() }
+}
+
 pub const LAYOUTS: [(Layout, &str); 3] = [(Layout::Ring, "三家等宽"), (Layout::Gauge, "半圆仪表"), (Layout::Hero, "一大两小")];
 
 impl Layout {
@@ -268,6 +284,19 @@ mod tests {
         a.order.clone()
     }
 
+    #[test]
+    fn compact_desktop_multiplies_monitor_dpi_and_leaves_points_unchanged() {
+        let compact=DesktopSize::default();
+        assert_eq!(compact,DesktopSize::Compact);
+        for dpi in [1.0,1.25,1.5,2.0] {
+            let physical=Layout::Ring.width(2)*compact.screen_scale(dpi);
+            let standard=Layout::Ring.width(2)*DesktopSize::Standard.screen_scale(dpi);
+            assert!((physical/standard-0.72).abs()<1e-9);
+            assert!((physical/compact.screen_scale(dpi)-420.0).abs()<1e-9);
+        }
+        assert_eq!((420.0*compact.screen_scale(1.2)).round(),363.0);
+        assert_eq!((236.0*compact.screen_scale(1.2)).round(),204.0);
+    }
     #[test]
     fn dragging_left_makes_a_dial_the_large_one_and_back() {
         let mut a = Arrangement::default();
