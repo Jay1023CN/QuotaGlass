@@ -10,6 +10,7 @@ final class Model {
     private(set) var asked = false
     /// What each ring showed last, so the next opening starts from there.
     var seen: [String: Double] = [:]
+    private var cheered: [String: Double] = [:]
     var onDesktop = UserDefaults.standard.bool(forKey: "onDesktop") {
         didSet { UserDefaults.standard.set(onDesktop, forKey: "onDesktop") }
     }
@@ -38,6 +39,7 @@ final class Model {
         source = file.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QuotaGlass")
             .appendingPathComponent(demo ? "demo.json" : "state.json")
+        if !demo { cheered = UserDefaults.standard.dictionary(forKey: "cheered") as? [String: Double] ?? [:] }
         load()
     }
 
@@ -49,6 +51,16 @@ final class Model {
                 now: now
             )
         }
+    }
+
+    /// A reset that has not had its cheer yet. It waits until a panel is there to show it.
+    func uncheered(_ provider: String) -> QuotaEvent? {
+        snapshot?.events?.last { $0.provider == provider && $0.isReset && $0.at > cheered[provider] ?? 0 }
+    }
+
+    func didCheer(_ event: QuotaEvent) {
+        cheered[event.provider] = event.at
+        if !demo { UserDefaults.standard.set(cheered, forKey: "cheered") }
     }
 
     func start() {

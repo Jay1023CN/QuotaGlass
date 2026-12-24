@@ -85,33 +85,34 @@ struct QuotaEvent: Decodable, Identifiable {
         }
     }
 
-    func body(now: Double) -> [String] {
-        var lines: [String] = []
+    /// The allowance came back, which is worth a cheer. A five-hour window on schedule never gets an event.
+    var isReset: Bool {
+        ["natural", "early", "announced", "card", "card-likely"].contains(kind) && (to ?? 0) >= 95
+    }
+
+    /// One line for the menu bar: what happened, then why.
+    func notice(now: Double) -> String {
+        let name = provider == "antigravity" ? "Anti" : self.name
         switch kind {
-        case "announcement": lines.append("你的账户更新后，会重新规划用量")
-        case "card-announced":
-            lines.append("符合条件的账户可以使用")
-            if let expiresAt { lines.append(clock(expiresAt, now: now) + " 到期") }
-        case "card-added":
-            if let expiresAt { lines.append(clock(expiresAt, now: now) + " 到期") }
-        case "scheduled": lines.append("来自公告，以账户实际重置为准")
-        case "schedule-missed", "schedule-cancelled": lines.append("已按原来的重置时间安排用量")
+        case "natural": return "\(name) 回满了，到点重置"
+        case "announced": return provider == "codex" ? "Codex 回满了，Tibo 重置" : "\(name) 回满了，官方重置"
+        case "card": return "\(name) 回满了，用了重置券"
+        case "card-likely": return "\(name) 回满了，应该是用了重置券"
+        case "card-added": return "\(name) 多了一张重置券"
+        case "card-announced": return "\(name) 官方发了重置券"
+        case "announcement": return (provider == "codex" ? "Tibo " : "官方") + "宣布重置 \(name)，等到账"
+        case "scheduled": return "\(name) 预计\(clock(resetAt ?? now, now: now)) 重置"
+        case "schedule-missed": return "\(name) 预告的重置还没到"
+        case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "low":
-            if let runsOutAt { lines.append("照现在的速度，\(clock(runsOutAt, now: now)) 用完") }
-            if let resetAt { lines.append(clock(resetAt, now: now) + " 重置") }
-        case "empty": if let resetAt { lines.append(clock(resetAt, now: now) + " 恢复") }
+            return "\(name) 只剩 \(percent(left ?? 0))" + (runsOutAt.map { "，\(clock($0, now: now)) 用完" } ?? "")
+        case "empty":
+            let length = durationMinutes.map(durationName) ?? "额度"
+            return "\(name) \(length)用完了" + (resetAt.map { "，\(clock($0, now: now)) 恢复" } ?? "")
         case "card-expiring", "public-card-expiring":
-            if let expiresAt { lines.append(clock(expiresAt, now: now) + " 到期") }
-            lines.append(kind == "card-expiring" ? "需要你手动使用，过期作废" : "符合条件的话，记得去用")
-        default: break
+            return "\(name) 重置券" + (expiresAt.map { clock($0, now: now) + " 到期" } ?? "快到期了")
+        default: return isReset ? "\(name) 提前回满了" : "\(name) 额度变多了"
         }
-        if let from, let to {
-            lines.append("\(durationMinutes.map(durationName) ?? "")额度 \(percent(from)) → \(percent(to))")
-        }
-        if let budgetFrom, let budgetTo, percent(budgetFrom) != percent(budgetTo) {
-            lines.append("今天建议用量 \(percent(budgetFrom)) → \(percent(budgetTo))")
-        }
-        return Array(lines.prefix(2))
     }
 }
 
@@ -165,28 +166,40 @@ func countdown(_ ms: Double, now: Double) -> String {
     return "\(minutes) 分后"
 }
 
-/// One ring with its three lines of text.
-struct Dial {
+/// One window on a dial: a ring of marks and its three lines of text.
+struct Hand {
     let id: String
-    let provider: String
     let remaining: Double?
     let value: String
     let title: String
     let caption: String
+}
+
+/// One provider. Its longest window is the outer ring, a shorter one goes inside.
+struct Dial {
+    let provider: String
+    let hands: [Hand]
     var isStale = false
 
     /// Hours, minutes and seconds, for the hidden clock.
     static func clock(_ date: Date) -> [Dial] {
         zip(clockHands(date), [("codex", "时"), ("claude", "分"), ("antigravity", "秒")]).map { hand, place in
-            Dial(
-                id: place.0 + "-clock", provider: place.0, remaining: hand.share * 100,
-                value: hand.text, title: place.1, caption: ""
-            )
+            Dial(provider: place.0, hands: [Hand(
+                id: place.0 + "-clock", remaining: hand.share * 100, value: hand.text, title: place.1, caption: ""
+            )])
         }
     }
 }
 
-/// What one provider's rings show, and the lines under them once opened.
+/// Where a ring sits on its dial. The inner one has shorter marks, so both stay apart.
+struct Ring {
+    let radius: Double
+    let scale: Double
+    static let outer = Ring(radius: 52, scale: 0.95)
+    static let inner = Ring(radius: 37, scale: 0.75)
+}
+
+/// What one provider's dial shows, and the lines under them once opened.
 struct Reading: Identifiable {
     enum Line {
         case window(Quota)
@@ -198,8 +211,7 @@ struct Reading: Identifiable {
     let name: String
     let headline: Quota?
     let isStale: Bool
-    /// One ring for each length of window.
-    let dials: [Dial]
+    let dial: Dial
     /// The windows on the left of the detail, everything else on the right.
     let windows: [Line]
     let notes: [Line]
@@ -219,21 +231,26 @@ struct Reading: Identifiable {
         let lengths = live.reduce(into: [String]()) { names, window in
             if !names.contains(window.name) { names.append(window.name) }
         }
-        let stale = isStale
-        dials = lengths.isEmpty
-            ? [Dial(
-                id: provider.id, provider: provider.id, remaining: nil, value: "—", title: shortName,
-                caption: provider.windows.isEmpty ? "未连接" : "等待更新", isStale: stale
-            )]
-            : lengths.map { length in
-                // Separate pools of the same length share a ring, which follows the tighter one.
-                let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
-                return Dial(
-                    id: provider.id + length, provider: provider.id, remaining: min(max(window.remaining, 0), 100),
-                    value: percent(window.remaining), title: shortName + " " + length,
-                    caption: countdown(window.resetAt, now: now) + "重置", isStale: stale
-                )
-            }
+        // Two rings are as many as a dial can hold. The detail lists every window.
+        let hands = lengths.map { length in
+            // Separate pools of the same length share a ring, which follows the tighter one.
+            let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
+            return Hand(
+                id: provider.id + length, remaining: min(max(window.remaining, 0), 100),
+                value: percent(window.remaining), title: length, caption: countdown(window.resetAt, now: now) + "重置"
+            )
+        }
+        let shorter = hands.dropLast().min { $0.remaining! < $1.remaining! }
+        dial = Dial(
+            provider: provider.id,
+            hands: hands.isEmpty
+                ? [Hand(
+                    id: provider.id, remaining: nil, value: "—", title: shortName,
+                    caption: provider.windows.isEmpty ? "未连接" : "等待更新"
+                )]
+                : [shorter, hands.last].compactMap { $0 },
+            isStale: isStale
+        )
 
         var windows: [Line] = [], lines: [Line] = []
         let groups = live.reduce(into: [String]()) { names, window in
@@ -261,7 +278,11 @@ struct Reading: Identifiable {
                 lines.append(.note("预计用完", clock(runningOut.runsOutAt!, now: now)))
             }
             if let budget = budgetWindow?.plan?.budgetToday {
-                lines.append(.note("今天建议最多再用", percent(budget)))
+                // For a day after a reset or a new credit, the plan also says where it came from.
+                let before = event?.budgetFrom.map(percent)
+                lines.append(.note(
+                    "今天建议最多再用", before == nil || before == percent(budget) ? percent(budget) : "\(before!) → \(percent(budget))"
+                ))
             }
         }
         if let scheduledReset = provider.scheduledReset, scheduledReset > now {
@@ -314,12 +335,11 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 
 /// Fixed metrics, so the panel and its contents can grow together.
 enum Metrics {
-    static let bubbleHeight: Double = 84
-    static let bubbleRadius: Double = 24
-    static let bubbleWidth: Double = 320
-    static let gap: Double = 14
     static let radius: Double = 38
-    static let rings: Double = 196
+    static let rings: Double = 222
+    /// The middle of every dial, from the top.
+    static let dialCenter: Double = 76
+    static let hand: Double = 100
     static let detailHeader: Double = 30
     static let line: Double = 26
     static let detailBottom: Double = 14
@@ -329,9 +349,11 @@ enum Metrics {
         detailHeader + Double(max(reading.windows.count, reading.notes.count)) * line + detailBottom
     }
 
-    /// Room for five rings, more when a sixth shows up.
+    /// A dial with one ring needs less room than one with two.
+    static func column(_ reading: Reading) -> Double { reading.dial.hands.count > 1 ? hand * 2 : 128 }
+
     static func width(_ readings: [Reading]) -> Double {
-        24 + gap * 2 + Double(max(5, readings.reduce(0) { $0 + $1.dials.count })) * 100
+        max(552, 24 + readings.reduce(0) { $0 + column($1) })
     }
 
     static func panel(_ readings: [Reading], expanded: String?, failed: Bool) -> Double {
@@ -448,26 +470,28 @@ struct Festival {
     }
 
     /// Both ends of a mark, from the ring's center with y pointing down. `lead` is 1 for the leading mark.
-    func mark(_ index: Int, lead: Double, phase: Double, strength: Double) -> (inner: CGPoint, outer: CGPoint) {
+    func mark(_ index: Int, on ring: Ring, lead: Double, phase: Double, strength: Double) -> (inner: CGPoint, outer: CGPoint) {
         let turn = Double(index) / 72 * 2 * .pi * (reversed ? -1 : 1)
-        var outer = 42.0, length = 8.5 + 2.5 * lead
+        let size = ring.scale
+        var outer = ring.radius, length = 8.5 + 2.5 * lead
         switch shape {
         case .ring: break
         case .heart:
-            let point = Self.heart[index]
-            let scale = 1 - (7 + 2.5 * lead) / Double(hypot(point.x, point.y))
+            let full = Self.heart[index]
+            let point = CGPoint(x: full.x * ring.radius / 42, y: full.y * ring.radius / 42)
+            let scale = 1 - (7 + 2.5 * lead) * size / Double(hypot(point.x, point.y))
             return (CGPoint(x: point.x * scale, y: point.y * scale), point)
         case .crescent: length = 4 + 9 * (1 + cos(turn - 1.25 * .pi)) / 2 + 2.5 * lead
         case .wave:
-            outer += (1 + 1.2 * strength) * sin(turn * 6 - phase * 5)
+            outer += size * (1 + 1.2 * strength) * sin(turn * 6 - phase * 5)
         case .rays(let every):
-            if index % every == 0 { outer += 3; length += 3 }
+            if index % every == 0 { outer += 3 * size; length += 3 }
         case .digits(let digits):
             let digit = digits.utf8.dropFirst(index % digits.utf8.count).first ?? 48
             outer += 1
             length = 4 + Double(digit - 48) + 1.5 * lead
         }
-        let inner = outer - length
+        let inner = outer - length * size
         return (CGPoint(x: inner * sin(turn), y: -inner * cos(turn)), CGPoint(x: outer * sin(turn), y: -outer * cos(turn)))
     }
 }

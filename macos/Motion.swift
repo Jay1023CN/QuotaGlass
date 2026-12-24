@@ -41,6 +41,8 @@ struct Glow {
     var search = 0.0, searchPhase = 0.0
     /// Three slow blinks when little is left.
     var warning = 0.0
+    /// A flash at the moment a ring fills up after a reset.
+    var flash = 0.0
 
     /// How close the travelling light is to a mark.
     func searchLight(_ index: Int) -> Double {
@@ -52,5 +54,60 @@ struct Glow {
     static func blink(_ seconds: Double) -> Double {
         guard seconds > 0, seconds < 3 else { return 0 }
         return pow(sin(seconds * .pi), 2)
+    }
+}
+
+/// What a reset sets off once its ring is full. A big one throws the marks off the dial, once per reset;
+/// a five-hour window coming back only gets a light going round.
+struct Cheer {
+    let provider: String
+    let hand: String
+    let isBig: Bool
+    let start: Double
+
+    var length: Double { isBig ? Piece.longest : 1.7 }
+
+    func glow(_ time: Double, over glow: Glow) -> Glow {
+        var glow = glow
+        if isBig {
+            glow.flash = exp(-3.2 * time)
+        } else {
+            glow.search = min(1, max(0, length - time) * 4)
+            glow.searchPhase = time * 0.9
+        }
+        return glow
+    }
+}
+
+/// One mark thrown off a dial. Its place depends only on the time, so a dropped frame never bends its path.
+struct Piece {
+    static let count = 144
+    static let longest = 2.6
+
+    let x, y, turn, length, opacity: Double
+    /// Picks one of four colors.
+    let color: Int
+
+    /// Where piece `index` is, from the middle of the dial with y pointing down. Nothing once it has faded.
+    init?(_ index: Int, at time: Double) {
+        func random(_ seed: Double) -> Double {
+            let value = sin(Double(index) * 127.1 + seed * 311.7) * 43758.5453
+            return value - value.rounded(.down)
+        }
+        let life = 1.5 + 1.1 * random(1)
+        guard time < life else { return nil }
+        let angle = Double(index) / 72 * 2 * .pi, dx = sin(angle), dy = -cos(angle)
+        let radius: Double = index < 72 ? 47 : index < 108 ? 33 : 40
+        let speed = 130 + 270 * random(2), drift = (random(3) - 0.5) * 90
+        // Air slows the throw, then the piece sinks at its own pace.
+        let drag = 2.6, thrown = (1 - exp(-drag * time)) / drag
+        let fallen = 105 * (time - thrown) * (1 + 0.5 * random(4))
+        x = dx * radius + (dx * speed - dy * drift) * thrown
+        y = dy * radius + (dy * speed + dx * drift - 70) * thrown + fallen
+        turn = angle + (random(5) - 0.5) * 9 * time
+        let flutter = abs(cos((3 + 5 * random(6)) * time))
+        length = (3.8 + 2 * random(7)) * (0.25 + 0.75 * flutter)
+        opacity = min(1, (life - time) / (life * 0.4)) * (0.6 + 0.4 * flutter)
+        color = min(3, Int(random(8) * 4))
     }
 }

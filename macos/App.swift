@@ -1,9 +1,5 @@
 import AppKit
 
-let panelAnimation = 0.36
-/// Quick to answer, slow to settle, like the springs inside the panel.
-let panelCurve = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
-
 private func glass(around content: NSView, radius: Double) -> NSView {
     let frame = content.frame
     content.autoresizingMask = [.width, .height]
@@ -52,8 +48,6 @@ private extension NSPanel {
 final class GlassPanel: NSPanel {
     let view: PanelView
     var onCancel: (() -> Void)?
-    /// Called with the frame the panel is about to take.
-    var onFit: ((NSRect) -> Void)?
     private let model: Model
 
     init(model: Model, showMenu: @escaping () -> Void) {
@@ -65,6 +59,7 @@ final class GlassPanel: NSPanel {
         title = "QuotaGlass"
         makeClear()
         contentView = glass(around: view, radius: Metrics.radius)
+        view.onHeight = { [weak self] in self?.setHeight($0) }
         view.onResize = { [weak self] in self?.fit(animated: true) }
         fit(animated: false)
     }
@@ -77,17 +72,19 @@ final class GlassPanel: NSPanel {
         var target = frame
         target.size = model.panelSize(expanded: view.expanded)
         target.origin.y = frame.maxY - target.height
-        guard target != frame else { return }
-        onFit?(target)
-        if animated, isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = panelAnimation
-                context.timingFunction = panelCurve
-                animator().setFrame(target, display: true)
-            }
-        } else {
+        if animated, isVisible, target.width == frame.width {
+            // Asked even when the height is right already, in case it is on its way elsewhere.
+            view.glide(to: target.height)
+        } else if target != frame {
             setFrame(target, display: true)
         }
+    }
+
+    private func setHeight(_ height: Double) {
+        var target = frame
+        target.size.height = height.rounded()
+        target.origin.y = frame.maxY - target.height
+        if target != frame { setFrame(target, display: true) }
     }
 }
 
@@ -126,17 +123,142 @@ func statusImage(_ readings: [Reading]) -> NSImage {
     return image
 }
 
+/// The menu bar icon. When something changed it opens into a capsule that says why, then closes again.
+final class StatusIcon: NSObject {
+    private struct Notice { let text: NSAttributedString, provider: String }
+
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private var icon = NSImage()
+    private var waiting: [Notice] = []
+    private var showing: Notice?
+    private var opening = Spring(0, speed: 14)
+    private var frames: CADisplayLink?
+    private var lastFrame = 0.0
+    /// The item's own width, which the capsule starts from and returns to.
+    private var idleWidth = 0.0
+    private static let holdTime = 6.0
+
+    /// The provider an open capsule is about.
+    var provider: String? { showing?.provider }
+
+    /// Where the icon rests, whether or not the capsule is open.
+    var anchor: NSRect? {
+        guard let button = item.button, let window = button.window else { return nil }
+        var frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        if showing != nil, idleWidth > 0 {
+            frame.origin.x = frame.maxX - idleWidth
+            frame.size.width = idleWidth
+        }
+        return frame
+    }
+
+    func contains(_ point: NSPoint) -> Bool {
+        guard let button = item.button, let window = button.window else { return false }
+        return window.convertToScreen(button.convert(button.bounds, to: nil)).contains(point)
+    }
+
+    func update(_ readings: [Reading]) {
+        icon = statusImage(readings)
+        if showing == nil { item.button?.image = icon } else { render() }
+    }
+
+    func say(_ text: String, about provider: String) {
+        waiting.append(Notice(text: NSAttributedString(string: text, attributes: [
+            .font: NSFont.menuBarFont(ofSize: 0), .foregroundColor: NSColor.black,
+        ]), provider: provider))
+        next()
+    }
+
+    func close() {
+        waiting = []
+        aim(at: 0)
+    }
+
+    private func next(attempt: Int = 0) {
+        guard showing == nil, let notice = waiting.first else { return }
+        guard let button = item.button, isInMenuBar else {
+            // Right after launch the item is not in its place yet. If it never gets there, the detail still says why.
+            if attempt >= 10 { waiting = [] } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.next(attempt: attempt + 1) }
+            }
+            return
+        }
+        waiting.removeFirst()
+        idleWidth = button.bounds.width
+        showing = notice
+        aim(at: 1)
+        NSAccessibility.post(element: button, notification: .announcementRequested, userInfo: [
+            .announcement: notice.text.string, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdTime) { [weak self] in self?.aim(at: 0) }
+    }
+
+    private var isInMenuBar: Bool {
+        guard let frame = anchor,
+              let screen = NSScreen.screens.first(where: { $0.frame.minX <= frame.midX && frame.midX < $0.frame.maxX })
+        else { return false }
+        return frame.width > 0 && frame.maxY >= screen.frame.maxY - 12
+    }
+
+    private func aim(at target: Double) {
+        guard showing != nil else { return }
+        opening.target = target
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { opening.settle() }
+        guard frames == nil, let button = item.button else { return }
+        lastFrame = CACurrentMediaTime()
+        let link = button.displayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        frames = link
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        opening.step(min(1.0 / 20, max(0, link.timestamp - lastFrame)))
+        lastFrame = link.timestamp
+        render()
+        guard opening.isResting else { return }
+        frames?.invalidate()
+        frames = nil
+        if opening.value == 0 {
+            showing = nil
+            item.length = NSStatusItem.variableLength
+            item.button?.image = icon
+            next()
+        }
+    }
+
+    /// Drawn in black and used as a template, so the menu bar colors it like its other icons.
+    private func render() {
+        guard let showing else { return }
+        let open = opening.value, icon = self.icon, idle = idleWidth
+        let words = showing.text.size()
+        let width = (idle + (words.width + 10) * open).rounded()
+        let image = NSImage(size: NSSize(width: width, height: 22), flipped: false) { rect in
+            let capsule = NSBezierPath(roundedRect: rect, xRadius: 11, yRadius: 11)
+            NSColor.black.withAlphaComponent(0.16 * open).setFill()
+            capsule.fill()
+            capsule.addClip()
+            icon.draw(in: NSRect(x: (idle - 18) / 2, y: 2, width: 18, height: 18))
+            let context = NSGraphicsContext.current?.cgContext
+            context?.setAlpha(max(0, (open - 0.35) / 0.65))
+            showing.text.draw(at: NSPoint(x: idle - 2, y: (22 - words.height) / 2))
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = icon.accessibilityDescription
+        item.length = width
+        item.button?.image = image
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model: Model
     private let defaults = UserDefaults.standard
-    private var item: NSStatusItem!
+    private var icon: StatusIcon!
     /// Built when opened and thrown away when closed, so nothing is held in between.
     private var popup: GlassPanel?
     private var desktop: GlassPanel?
     private var outsideClicks: Any?
     private var floating = false
-    private var bubble: NSPanel?
-    private var waiting: [Bubble] = []
     private var lastEvent = 0.0
 
     init(model: Model) {
@@ -144,13 +266,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.target = self
-        item.button?.action = #selector(statusClicked)
-        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        icon = StatusIcon()
+        icon.item.button?.target = self
+        icon.item.button?.action = #selector(statusClicked)
+        icon.item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
 
         model.onChange = { [weak self] in self?.modelChanged() }
-        // A demo starts from whatever its last run left behind; a fixed state shows its bubble every time.
+        // A demo starts from whatever its last run left behind; a fixed state shows its capsule every time.
         lastEvent = model.still ? 0 : model.demo
             ? model.snapshot?.events?.map(\.at).max() ?? 0
             : defaults.double(forKey: "lastEvent")
@@ -167,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) { model.stop() }
 
     private func modelChanged() {
-        item.button?.image = statusImage(model.readings(now: Date().timeIntervalSince1970 * 1000))
+        icon.update(model.readings(now: Date().timeIntervalSince1970 * 1000))
         for panel in [popup, desktop] {
             panel?.view.reload()
             panel?.fit(animated: true)
@@ -178,70 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         lastEvent = newest
         if !model.demo { defaults.set(newest, forKey: "lastEvent") }
         let now = Date().timeIntervalSince1970 * 1000
-        waiting += news.map { Bubble($0, now: now) }
-        showNextBubble()
-    }
-
-    // MARK: Event bubble
-
-    private func showNextBubble(attempt: Int = 0) {
-        guard bubble == nil, !waiting.isEmpty else { return }
-        guard let anchor = buttonFrame, isInMenuBar(anchor) || attempt >= 5 else {
-            // Right after launch the menu bar item is not in its place yet.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.showNextBubble(attempt: attempt + 1)
-            }
-            return
-        }
-        let content = waiting.removeFirst()
-        let view = BubbleView(content) { [weak self] in
-            self?.closeBubble()
-            self?.openPopup(showing: content.provider)
-        }
-        let panel = NSPanel(
-            contentRect: view.frame,
-            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        panel.makeClear()
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = glass(around: view, radius: Metrics.bubbleRadius)
-        let top = (popup?.frame.minY).map { $0 - 8 } ?? anchor.minY - 6
-        panel.setFrameTopLeftPoint(NSPoint(x: popup.map { Double($0.frame.minX) } ?? panelX(under: anchor, width: Metrics.bubbleWidth), y: top))
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        panel.fade(to: 1, duration: 0.25)
-        bubble = panel
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak panel] in
-            if let panel, self?.bubble === panel { self?.closeBubble() }
-        }
-    }
-
-    private func isInMenuBar(_ frame: NSRect) -> Bool {
-        guard let screen = NSScreen.screens.first(where: { $0.frame.minX <= frame.midX && frame.midX < $0.frame.maxX })
-        else { return false }
-        return frame.maxY >= screen.frame.maxY - 12
-    }
-
-    /// The bubble moves along when the open panel grows or shrinks above it.
-    private func keepBubble(under frame: NSRect) {
-        guard let bubble else { return }
-        var target = bubble.frame
-        target.origin = NSPoint(x: frame.minX, y: frame.minY - 8 - target.height)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = panelAnimation
-            context.timingFunction = panelCurve
-            bubble.animator().setFrame(target, display: true)
-        }
-    }
-
-    private func closeBubble() {
-        guard let panel = bubble else { return }
-        panel.fade(to: 0, duration: 0.25) { [weak self] in
-            panel.orderOut(nil)
-            if self?.bubble === panel { self?.bubble = nil }
-            self?.showNextBubble()
-        }
+        for event in news { icon.say(event.notice(now: now), about: event.provider) }
     }
 
     // MARK: Menu bar panel
@@ -253,13 +312,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if popup != nil {
             closePopup()
         } else {
-            openPopup()
+            openPopup(showing: icon.provider)
         }
-    }
-
-    private var buttonFrame: NSRect? {
-        guard let button = item.button, let window = button.window else { return nil }
-        return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 
     private func panelX(under anchor: NSRect, width: Double) -> Double {
@@ -269,14 +323,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func openPopup(showing provider: String? = nil) {
-        guard let anchor = buttonFrame else { return }
-        closeBubble()
+        guard let anchor = icon.anchor else { return }
+        icon.close()
         closePopup()
         let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.onCancel = { [weak self] in self?.closePopup() }
-        panel.onFit = { [weak self] frame in self?.keepBubble(under: frame) }
         panel.view.open(provider)
         panel.fit(animated: false)
         panel.setFrameTopLeftPoint(NSPoint(x: panelX(under: anchor, width: panel.frame.width), y: anchor.minY - 6))
@@ -285,11 +338,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.fade(to: 1, duration: 0.16)
         popup = panel
         countDownYear(on: panel)
-        DispatchQueue.main.async { [weak self] in self?.item.button?.highlight(true) }
+        DispatchQueue.main.async { [weak self] in self?.icon.item.button?.highlight(true) }
 
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             // The menu bar button closes the panel itself.
-            guard let self, self.buttonFrame?.contains(NSEvent.mouseLocation) != true else { return }
+            guard let self, !self.icon.contains(NSEvent.mouseLocation) else { return }
             self.closePopup()
         }
     }
@@ -297,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func closePopup() {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
-        item.button?.highlight(false)
+        icon.item.button?.highlight(false)
         guard let panel = popup else { return }
         popup = nil
         panel.fade(to: 0, duration: 0.12) { panel.orderOut(nil) }
