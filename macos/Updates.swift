@@ -24,7 +24,14 @@ final class Updates {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
     }
-    private static let defaults = UserDefaults(suiteName: "com.quotaglass.desktop") ?? .standard
+    private static let defaults = UserDefaults.standard
+    // The standalone helper has no bundle preferences domain. Write the target app's key
+    // explicitly only from its helper-only path. Do not use an app's own identifier as a suite.
+    private static func reportFailure(_ message: String) {
+        let domain = "com.quotaglass.desktop" as CFString
+        CFPreferencesSetAppValue("updateFailure" as CFString, message as CFString, domain)
+        CFPreferencesAppSynchronize(domain)
+    }
     private static let checkInterval: TimeInterval = 12 * 3600
 
     func start() {
@@ -264,9 +271,9 @@ final class Updates {
         }
         guard let expected = Bundle(url: candidate)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return true }
         do { try Data().write(to: root.appendingPathComponent("armed"), options: .atomic) } catch { return true }
-        guard waitForExit(pid, seconds: 30) else { Self.defaults.set("旧版本未能退出，更新已取消。", forKey: "updateFailure"); try? files.removeItem(at: root); return true }
+        guard waitForExit(pid, seconds: 30) else { Self.reportFailure("旧版本未能退出，更新已取消。"); try? files.removeItem(at: root); return true }
         try? Data("当前安装路径: \(installed.path)\n备用版本路径: \(candidate.path)\n仅在确认当前应用退出且此目录包含旧版本之后，才可手工恢复。\n".utf8).write(to: root.appendingPathComponent("RECOVERY.txt"), options: .atomic)
-        guard swap() else { Self.defaults.set("无法原子替换应用。", forKey: "updateFailure"); _ = try? launch(false); try? files.removeItem(at: root); return true }
+        guard swap() else { Self.reportFailure("无法原子替换应用。"); _ = try? launch(false); try? files.removeItem(at: root); return true }
         let newProcess = try? launch(true)
         if let newProcess {
             for _ in 0..<150 {
@@ -279,7 +286,8 @@ final class Updates {
             guard waitForExit(newProcess.processIdentifier, seconds: 5) else { return true } // preserve previous good app
         }
         guard swap() else { return true } // do not delete old copy if rollback fails
-        Self.defaults.set("新版未能通过本地启动检查，已回滚。", forKey: "updateFailure")
+        let failure = newProcess.map { "新版未能通过本地启动检查，已回滚（退出状态：\($0.terminationStatus)）。" } ?? "新版无法启动，已回滚。"
+        Self.reportFailure(failure)
         _ = try? launch(false); try? files.removeItem(at: root)
         return true
     }
