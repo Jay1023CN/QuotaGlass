@@ -360,9 +360,9 @@ $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
 Start-Sleep 12
 function Portrait($name) {
     [void][Look.User]::SetCursorPos(100, 900); Start-Sleep 2
-    $c = Card 1.5; $w = $c.Right - $c.Left + 160; $h = $c.Bottom - $c.Top + 160
+    $c = Card 1.5; [int]$w = $c.Right - $c.Left + 160; [int]$h = $c.Bottom - $c.Top + 160
     $image = New-Object System.Drawing.Bitmap $w, $h
-    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($c.Left - 80, $c.Top - 80, 0, 0, $image.Size)
+    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen([int]$c.Left - 80, [int]$c.Top - 80, 0, 0, $image.Size)
     $image.Save((Join-Path $Out "readme $name.png"))
 }
 Portrait 'card'
