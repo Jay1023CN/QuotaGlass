@@ -40,6 +40,10 @@
 
 ![半圆排版和一大两小排版](docs/layouts.webp)
 
+Windows 上是同一张卡片：
+
+![Windows 上展开明细的卡片](docs/windows.webp)
+
 额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
 
 ## 彩蛋

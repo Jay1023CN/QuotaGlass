@@ -353,7 +353,7 @@ New-Item -ItemType Directory $env:QUOTAGLASS_DATA_DIR | Out-Null
 $agy = Join-Path $env:TEMP 'agy.cmd'; $env:QUOTAGLASS_AGY = $agy
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 Set-Content $agy ('@echo {"groups":[{"name":"Gemini","buckets":[{"window":"5h","remainingFraction":0.82,"resetTime":' + ($now + 15900) + '},{"window":"weekly","remainingFraction":0.91,"resetTime":' + ($now + 500000) + '}]}]}')
-[void]($reply | & $Program --claude-status)
+$reply | & $Program --claude-status | Out-Null
 [void][Display]::Set(1920, 1080); Start-Sleep 3
 Settings '{"opened":true,"zoom":1.5,"place":{"screen":"","x":567,"y":200,"fromRight":false,"growsUp":false}}'
 $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
