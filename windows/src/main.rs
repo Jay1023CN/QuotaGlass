@@ -30,6 +30,7 @@ fn main() -> std::process::ExitCode {
         }
         _ => app::run(app::Options {
             updated: arguments.iter().any(|a| a == "--updated"),
+            not_updated: arguments.iter().any(|a| a == "--not-updated"),
             demo: arguments.iter().any(|a| a == "--demo"),
             state: value("--state").map(Into::into),
             zoom: value("--zoom").and_then(|z| z.parse().ok()),

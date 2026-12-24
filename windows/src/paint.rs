@@ -28,7 +28,11 @@ const COLUMNS: f64 = 28.0;
 /// Text in the detail.
 const PLAIN: f64 = 13.5;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
-/// What the glass itself is tinted with.
+/// What the glass itself is tinted with: a clear blue above that deepens on the way down. Never black or grey.
+const DEPTH: [[f64; 3]; 2] = [[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]];
+/// How much more of it lies at the lower end, and how far down that is. Glass that opens keeps what it has.
+const DEEPER: (f64, f64) = (1.45, 330.0);
+/// Glass without anything behind it.
 const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
 /// How much of it goes over what shines through: from clear to solid.
 pub const TINTS: [f64; 3] = [0.12, 0.22, 0.4];
@@ -271,18 +275,18 @@ impl Canvas {
     }
 
     /// Lay light around a point on the glass, not on its shadow. In pixels.
-    fn shine(&mut self, (x, y): (f32, f32), reach: f32, color: [f32; 3], strength: f32) {
-        let range = |middle: f32, limit: usize| ((middle - reach).max(0.0) as usize)..((middle + reach).max(0.0) as usize).min(limit);
+    fn shine(&mut self, (x, y): (f32, f32), (wide, high): (f32, f32), color: [f32; 3], strength: f32) {
+        let range = |middle: f32, reach: f32, limit: usize| ((middle - reach).max(0.0) as usize)..((middle + reach).max(0.0) as usize).min(limit);
         let color = [color[2], color[1], color[0]].map(|c| c * 255.0);
-        for row in range(y, self.height) {
+        for row in range(y, high, self.height) {
             let line = &mut self.pixels[row * self.width..][..self.width];
-            let down = (row as f32 + 0.5 - y) / reach;
-            for column in range(x, line.len()) {
-                let across = (column as f32 + 0.5 - x) / reach;
+            let down = (row as f32 + 0.5 - y) / high;
+            for column in range(x, wide, line.len()) {
+                let across = (column as f32 + 0.5 - x) / wide;
                 let left = 1.0 - down * down - across * across;
                 let pixel = &mut line[column];
                 if left > 0.0 && pixel[3] > 150 {
-                    let alpha = 0.3 * strength * left * left;
+                    let alpha = 0.46 * strength * left * left;
                     for (p, c) in pixel.iter_mut().zip(color) {
                         *p = (*p as f32 + (c - *p as f32) * alpha + 0.5) as u8;
                     }
@@ -442,8 +446,10 @@ impl Outline {
 
 /// A sheet of frosted glass: the blurred picture behind it under a trace of deep blue, bent and lit at the rim.
 /// Without a picture it falls back to a plain dark sheet that lets some of the desktop through.
-/// Rows further than `radius` from the top and bottom do not depend on the height.
-fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), radius: f64, scale: f64, backdrop: Option<&Backdrop>) {
+/// Rows further than `radius` from the top and bottom do not depend on the height, seen from the edge that stays.
+fn glass(
+    canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), radius: f64, scale: f64, grows_up: bool, backdrop: Option<&Backdrop>,
+) {
     const RIM: f64 = 16.0;
     let outline = Outline::new((width, height), radius);
     let turned = |inside: f64| (1.0 - inside / RIM).clamp(0.0, 1.0);
@@ -465,10 +471,13 @@ fn glass(canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), r
         }
         if cover > 0.0 {
             match backdrop {
-                Some(b) => lay(mix(behind, DEEP, b.tint), cover),
+                Some(b) => {
+                    let down = if grows_up { 1.0 - (height - y) / DEEPER.1 } else { y / DEEPER.1 }.clamp(0.0, 1.0);
+                    lay(mix(behind, mix(DEPTH[0], DEPTH[1], down), b.tint * (1.0 + (DEEPER.0 - 1.0) * down)), cover)
+                }
                 None => lay(DEEP, 0.72 * cover),
             }
-            lay(WHITE, (0.035 + 0.085 * (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2)) * cover);
+            lay(WHITE, (0.03 + 0.12 * (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2)) * cover);
             // Light from the upper left, answered at the lower right.
             let facing = nx * -0.55 + ny * -0.84;
             let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
@@ -778,7 +787,7 @@ impl Sheet {
                 missing = kept..h;
             }
         }
-        glass(&mut fresh, missing, size, RADIUS, scale, backdrop);
+        glass(&mut fresh, missing, size, RADIUS, scale, grows_up, backdrop);
         Sheet { glass: fresh, lights: Vec::new(), grows_up, parts: Vec::new(), is_untidy: false }
     }
 }
@@ -789,7 +798,7 @@ impl Sheet {
         let mut piece = self.glass.piece(area);
         for light in &self.lights {
             let (x, y) = ((MARGIN + light.x) * scale - area.left as f64, (MARGIN + light.y) * scale - area.top as f64);
-            piece.shine((x as f32, y as f32), (light.reach * scale) as f32, light.color.map(|c| c as f32), light.strength as f32);
+            piece.shine((x as f32, y as f32), ((light.reach.0 * scale) as f32, (light.reach.1 * scale) as f32), light.color.map(|c| c as f32), light.strength as f32);
         }
         piece
     }
@@ -800,7 +809,8 @@ impl Sheet {
 struct Light {
     x: f64,
     y: f64,
-    reach: f64,
+    /// To the sides, and up and down.
+    reach: (f64, f64),
     color: [f64; 3],
     strength: f64,
 }
@@ -961,15 +971,24 @@ impl Scene<'_> {
         parts
     }
 
+    /// The dial whose detail comes out spreads its light over the whole card, and the others step back.
     fn lights(&self) -> Vec<Light> {
-        let light = |(dial, pose): (&Dial, &Pose)| Light {
-            x: pose.place.x,
-            y: pose.place.y,
-            reach: 70.0 + 60.0 * pose.place.scale,
-            color: tint(&dial.provider, false, 0.2),
-            strength: if dial.is_stale { 0.5 } else { 1.0 } * pose.presence,
+        let (width, height) = self.size;
+        let opening = if self.detail.is_some() { ((height - self.stage) / 90.0).clamp(0.0, 1.0) } else { 0.0 };
+        let light = |(i, (dial, pose)): (usize, (&Dial, &Pose))| {
+            let Place { x, y, scale, .. } = pose.place;
+            let near = 80.0 + 75.0 * scale;
+            let wide = if self.detail == Some(i) { opening } else { 0.0 };
+            let toward = |from: f64, to: f64, share: f64| from + (to - from) * share * wide;
+            Light {
+                x: toward(x, width / 2.0, 0.35),
+                y: toward(y, height * 0.55, 1.0),
+                reach: (toward(near, width * 0.75, 1.0), toward(near, height * 0.95, 1.0)),
+                color: tint(&dial.provider, false, 0.0),
+                strength: if dial.is_stale { 0.5 } else { 1.0 } * pose.presence * if self.detail == Some(i) { 1.0 } else { 1.0 - 0.5 * opening },
+            }
         };
-        self.dials.iter().zip(self.poses).map(light).collect()
+        self.dials.iter().zip(self.poses).enumerate().map(light).collect()
     }
 
     /// The number is where it belongs, not on its way there.
@@ -1251,7 +1270,7 @@ pub fn capsule(text: &str, lowest: Option<f64>, width: f64, right: bool, clarity
     let size = (whole(width, scale), whole(CAPSULE, scale));
     let (w, h) = pixel_size(size, scale);
     let mut canvas = Canvas::new(w, h);
-    glass(&mut canvas, 0..h, size, size.1 / 2.0, scale, backdrop);
+    glass(&mut canvas, 0..h, size, size.1 / 2.0, scale, false, backdrop);
     let y = MARGIN + size.1 / 2.0;
     let end = if right { MARGIN + size.0 - NUB / 2.0 } else { MARGIN + NUB / 2.0 };
     marks(&mut canvas, (end * scale, y * scale), 18.0 * scale, 20, lowest, WHITE);
@@ -1367,7 +1386,7 @@ impl Letter {
         let size = (whole(LETTER, scale), whole(self.height, scale));
         let (w, h) = pixel_size(size, scale);
         let mut canvas = Canvas::new(w, h);
-        glass(&mut canvas, 0..h, size, RADIUS, scale, backdrop);
+        glass(&mut canvas, 0..h, size, RADIUS, scale, false, backdrop);
         let y = MARGIN + self.button_y();
         for (i, (_, left, width)) in self.buttons.iter().enumerate() {
             let at = |x: f64| ((MARGIN + x) * scale, y * scale);

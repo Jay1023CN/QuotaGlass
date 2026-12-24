@@ -207,7 +207,8 @@ public static class Display {
         if (step > g.Max) return "only up to step " + g.Max;
         var s = new Put { H = h, Step = step }; s.H.Type = -4; s.H.Size = Marshal.SizeOf(s); r = DisplayConfigSetDeviceInfo(ref s); return r == 0 ? "set" : "refused: " + r; }
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
-    [DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr w);
+    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int kind, out int x, out int y);
+    public static int Dpi(IntPtr w) { int x, y; GetDpiForMonitor(MonitorFromWindow(w, 2), 0, out x, out y); return x; }
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, int f);
     [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m, int[] i);
     /// Work area of the window's screen, in real pixels.
@@ -218,7 +219,7 @@ public static class Display {
 function Away($right, $bottom) {
     $old = [Display]::SetThreadDpiAwarenessContext([IntPtr]-4)
     $f = Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1
-    $dpi = [Display]::GetDpiForWindow($f.Window) / 96; $w = [Display]::Work($f.Window); $m = 28 * $dpi
+    $dpi = [Display]::Dpi($f.Window) / 96; $w = [Display]::Work($f.Window); $m = 28 * $dpi
     [void][Display]::SetThreadDpiAwarenessContext($old)
     $x = if ($right) { $w[2] - $f.Right + $m } else { $f.Left + $m - $w[0] }
     $y = if ($bottom) { $w[3] - $f.Bottom + $m } else { $f.Top + $m - $w[1] }
@@ -241,7 +242,7 @@ foreach ($spot in @{ name = 'upper right'; fromRight = $true; growsUp = $false }
         Start-Sleep 3
         foreach ($step in 1, 2, 0) {
             $done = [Display]::Scale($step); Start-Sleep 4
-            $old = [Display]::SetThreadDpiAwarenessContext([IntPtr]-4); $dpi = [Display]::GetDpiForWindow((Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1).Window); [void][Display]::SetThreadDpiAwarenessContext($old)
+            $old = [Display]::SetThreadDpiAwarenessContext([IntPtr]-4); $dpi = [Display]::Dpi((Frames | Where-Object Title -eq 'QuotaGlass' | Select-Object -First 1).Window); [void][Display]::SetThreadDpiAwarenessContext($old)
             Same "$($spot.name) at 1920x1080, scale step $step ($done, $dpi dpi)" (Away $spot.fromRight $spot.growsUp) '40 24'
             if ($step) { Picture "$($spot.name), scale step $step" }
         }
@@ -261,27 +262,39 @@ $staged = Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\QuotaGlass.exe'; New-Item 
 
 # The new program takes the place of an old one. A byte at the end tells them apart.
 Copy-Item $Program $installed; Add-Content $installed 'x' -NoNewline; Copy-Item $Program $staged
-$old = Start-Process $installed -PassThru; Start-Sleep 2
+Settings (@{ opened = $true; showAll = $true; inFront = $true; look = @{ layout = 'gauge'; order = 'claude', 'codex', 'antigravity' }; place = @{ screen = '\\.\DISPLAY99'; x = 70; y = 90; fromRight = $true; growsUp = $false } } | ConvertTo-Json)
+$old = Start-Process $installed -PassThru; Start-Sleep 4; $before = "$(Away $true $false), $((Saved).look.layout), $((Saved).look.order -join ' ')"
 $swap = Start-Process $staged -ArgumentList '--apply-update', $old.Id, ('"' + $installed + '"') -PassThru; Start-Sleep 1; Stop $old
 $swap.WaitForExit(30000) | Out-Null
 Same 'the new version is in place' (Hash $installed) (Hash $Program); Same 'nothing is left over' @(Get-ChildItem $home2).Count 1
+Same 'the card is where it was' "$(Away $true $false), $((Saved).look.layout), $((Saved).look.order -join ' ')" $before
 Start-Sleep 1; Picture 'updated'; $new = Running $installed; Same 'the new version runs' @($new).Count 1
 
 # It does not start, here because another one is running: the old program comes back.
 $second = Join-Path $home2 'Second.exe'; Copy-Item $Program $second; Add-Content $second 'y' -NoNewline; $before = Hash $second
 $swap = Start-Process $staged -ArgumentList '--apply-update', 999999, ('"' + $second + '"') -PassThru; Start-Sleep 5; Picture 'not updated'
+$windows = @(Get-Process | Where-Object { $_.MainWindowTitle -eq 'QuotaGlass' -and $_.MainWindowHandle -ne 0 -and $_.ProcessName -eq 'QuotaGlass' -and $_.Path -eq $staged })
+Same 'no box to click away' $windows.Count 0
 Same 'the old version is back' (Hash $second) $before; Same 'nothing is left over' @(Get-ChildItem $home2).Count 2
-Stop $swap; Stop $new
+if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Stop $new
 
 # A real one from GitHub, as if this were 0.4.0. Runners share an address, and GitHub may have had enough of it.
 $reached = try { (Invoke-WebRequest 'https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=1').StatusCode -eq 200 } catch { $false }
 if ($reached) {
-    $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"offDesktop":true}'; Copy-Item $Program $installed -Force
+    # Switched to manual: one line, and what is new after a click on it.
+    $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"offDesktop":true,"manualUpdates":true}'; Copy-Item $Program $installed -Force
     $old = Start-Process $installed -PassThru; Start-Sleep 25
     $f = Frames | Where-Object Title -like '*可以更新了*' | Select-Object -First 1; if (!$f) { Picture 'failed'; throw 'No word of the new version' }
     Picture 'update found'; $corner = $f.Left, $f.Top; Click (($f.Right - $f.Left) / 2) (($f.Bottom - $f.Top) / 2); Picture 'what is new'
-    Key 0x0D; Start-Sleep 2; Picture 'downloading'
-    if (!$old.WaitForExit(60000)) { Picture 'failed'; throw 'The update did not start' }
+    Stop $old
+    # As it comes: not a word, not while the pointer is on the card, and then by itself.
+    Settings '{"opened":true,"zoom":1}'
+    $old = Start-Process $installed -PassThru; Start-Sleep 4; $c = Card; $corner = $c.Left, $c.Top; Point 177 20
+    Start-Sleep 110; Same 'waits while the pointer is on the card' $old.HasExited $false
+    Same 'downloaded and quiet' "$(Test-Path $staged) $(@(Frames).Count) windows" 'True 2 windows'; Picture 'downloaded'
+    Point 177 400; $clock = [Diagnostics.Stopwatch]::StartNew()
+    if (!$old.WaitForExit(120000)) { Picture 'failed'; throw 'The update did not start' }
+    Note ('installed {0:N0} s after the pointer left' -f $clock.Elapsed.TotalSeconds)
     Start-Sleep 12; Picture 'updated from GitHub'
     $env:QUOTAGLASS_VERSION = $null
     $answer = Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\answer.json') -Raw | ConvertFrom-Json

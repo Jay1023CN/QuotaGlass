@@ -56,6 +56,11 @@ const DESKTOP: usize = 16;
 /// The screens changed; Windows moves the taskbar and the other windows a moment later.
 const SCREENS: usize = 17;
 
+/// This version has run long enough to throw the one before away.
+const PROVEN: usize = 18;
+/// A new version is here and waits until nobody uses the card.
+const RESTING: usize = 19;
+
 const EVERY: u32 = 5 * 60_000;
 const CAPSULE_TIME: u32 = 6_500;
 const HALF_A_DAY: u32 = 12 * 60 * 60_000;
@@ -90,7 +95,8 @@ struct Settings {
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
-    auto_update: bool,
+    /// New versions wait for a click instead of installing themselves.
+    manual_updates: bool,
     /// The version last announced, and the one last installed or tried.
     told: String,
     tried: String,
@@ -119,7 +125,7 @@ struct Note {
 /// What a short run of this program is doing about updates.
 enum Job {
     Check { asked: bool },
-    Download,
+    Download { asked: bool },
 }
 
 #[derive(Default)]
@@ -132,6 +138,8 @@ pub struct Options {
     pub zoom: Option<f64>,
     /// Started by an update, to show that it works.
     pub updated: bool,
+    /// The new version did not start, and this one is back.
+    pub not_updated: bool,
 }
 
 struct App {
@@ -155,6 +163,10 @@ struct App {
     looks: u32,
     job: Option<(Child, Job)>,
     found: Option<Update>,
+    /// The new version is downloaded and checked.
+    is_ready: bool,
+    /// Since when nobody has been at the card.
+    resting: Option<Instant>,
     letter: Option<LetterWindow>,
     /// Escape just ended a drag. Until it comes up again it must not also close the panel.
     escaped: bool,
@@ -235,6 +247,8 @@ impl App {
             looks: 0,
             job: None,
             found: None,
+            is_ready: false,
+            resting: None,
             letter: None,
             escaped: false,
             capsule: None,
@@ -611,10 +625,12 @@ impl App {
         if self.still() {
             return;
         }
+        if self.is_ready {
+            return if asked { self.install() };
+        }
         match &mut self.job {
             // One is on its way already; now someone waits for it.
-            Some((_, Job::Check { asked: before })) => *before |= asked,
-            Some(_) => {}
+            Some((_, Job::Check { asked: before } | Job::Download { asked: before })) => *before |= asked,
             None => self.job = updates::start_check().ok().map(|child| (child, Job::Check { asked })),
         }
     }
@@ -627,11 +643,10 @@ impl App {
                 Answer::Found(update) => {
                     let version = update.version.clone();
                     self.found = Some(update);
-                    if asked {
-                        self.open_letter(About::Update);
-                    } else if self.settings.auto_update && self.settings.tried != version {
-                        self.download();
-                    } else if self.settings.told != version {
+                    // One that did not start here is not tried again by itself.
+                    if asked || (!self.settings.manual_updates && self.settings.tried != version) {
+                        self.download(asked);
+                    } else if self.settings.manual_updates && self.settings.told != version {
                         self.settings.told = version.clone();
                         self.save();
                         self.waiting.push(Note { about: About::Update, text: format!("QuotaGlass {version} 可以更新了，点开看看") });
@@ -642,25 +657,59 @@ impl App {
                 Answer::Failed if asked => self.tell(About::Card, "连不上 GitHub，稍后再试"),
                 _ => {}
             },
-            Job::Download if went_well => self.install(),
-            Job::Download => self.tell(About::Update, "新版本没有下载完整，点这里再试"),
+            Job::Download { asked: true } if went_well => self.install(),
+            Job::Download { .. } if went_well => {
+                self.is_ready = true;
+                self.resting = None;
+                unsafe { SetCoalescableTimer(self.main, RESTING, 10_000, None, 2_000) };
+            }
+            Job::Download { asked: true } => self.tell(About::Card, "新版本没有下载完整，稍后再试"),
+            // The next look is in half a day.
+            Job::Download { .. } => {}
         }
     }
 
-    fn download(&mut self) {
+    fn download(&mut self, asked: bool) {
+        if self.is_ready {
+            return self.install();
+        }
         if self.job.is_none() {
-            self.job = updates::start_download().ok().map(|child| (child, Job::Download));
+            self.job = updates::start_download().ok().map(|child| (child, Job::Download { asked }));
+            if let (true, Some(update)) = (asked, &self.found) {
+                let text = format!("正在下载 {}，装好会自己回来", update.version);
+                self.tell(About::Card, &text);
+            }
+        }
+    }
+
+    /// A new version takes over once the card has been closed, still and without the pointer for a minute.
+    fn install_if_resting(&mut self) {
+        if !self.is_ready || self.settings.manual_updates {
+            unsafe { KillTimer(self.main, RESTING) };
+            self.resting = None;
+            return;
+        }
+        let mut pointer = POINT::default();
+        unsafe { GetCursorPos(&mut pointer) };
+        let is_at = |r: RECT| (r.left..r.right).contains(&pointer.x) && (r.top..r.bottom).contains(&pointer.y);
+        let is_used = self.popup.is_some() || self.letter.is_some() || self.capsule.is_some() || self.refresh.is_some() || system::is_busy()
+            || self.pinned.as_ref().is_some_and(|p| p.is_open() || p.is_held() || p.is_moving() || is_at(p.frame()));
+        if is_used {
+            self.resting = None;
+        } else if self.resting.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(60) {
+            self.install();
         }
     }
 
     /// Everything stops here and comes back as the new version.
     fn install(&mut self) {
         let Some(update) = &self.found else { return };
+        self.is_ready = false;
         self.settings.tried = update.version.clone();
         self.save();
         match updates::start_install() {
             Ok(()) => unsafe { PostQuitMessage(0) },
-            Err(_) => self.tell(About::Update, "装不上，QuotaGlass 所在的文件夹不能写入"),
+            Err(_) => self.tell(About::Card, "新版本装不上，QuotaGlass 所在的文件夹不能写入"),
         }
     }
 
@@ -698,10 +747,7 @@ impl App {
         match choice {
             Choice::Close => {}
             Choice::All => system::open_link(&format!("https://github.com/{}/releases", updates::REPOSITORY)),
-            Choice::Install => {
-                self.download();
-                self.tell(About::Card, "正在下载新版本，装好后会自己重新打开");
-            }
+            Choice::Install => self.download(true),
         }
     }
 
@@ -719,6 +765,11 @@ impl App {
                 unsafe { KillTimer(self.main, DESKTOP) };
                 self.watch_desktop();
             }
+            PROVEN => {
+                unsafe { KillTimer(self.main, PROVEN) };
+                updates::proven();
+            }
+            RESTING => self.install_if_resting(),
             SCREENS => {
                 unsafe { KillTimer(self.main, SCREENS) };
                 self.screens_changed();
@@ -1070,10 +1121,16 @@ impl App {
             14 => self.check_for_update(true),
             15 => self.open_letter(About::Notes),
             16 => {
-                self.settings.auto_update = !self.settings.auto_update;
+                self.settings.manual_updates = !self.settings.manual_updates;
                 self.save();
+                if !self.settings.manual_updates {
+                    self.check_for_update(false);
+                    if self.is_ready {
+                        unsafe { SetCoalescableTimer(self.main, RESTING, 10_000, None, 2_000) };
+                    }
+                }
             }
-            17 => self.open_letter(About::Update),
+            17 => self.download(true),
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             20..=23 => {
                 self.settings.zoom = Some(SIZES[command as usize - 20].0);
@@ -1125,7 +1182,7 @@ fn show_menu(owner: HWND) {
     };
     let Some((in_front, show_all, auto_update, glass, found)) = with_app(|app| {
         let s = &app.settings;
-        (s.in_front, s.show_all, s.auto_update, s.glass(), app.found.as_ref().map(|u| u.version.clone()))
+        (s.in_front, s.show_all, !s.manual_updates, s.glass(), app.found.as_ref().map(|u| u.version.clone()))
     })
     else {
         return;
@@ -1168,9 +1225,9 @@ fn show_menu(owner: HWND) {
         add(8, "Antigravity 重置公告", false, true);
         line();
         if let Some(version) = found {
-            add(17, &format!("更新到 {version}…"), false, true);
+            add(17, &format!("现在更新到 {version}"), false, true);
         }
-        add(14, "检查更新…", false, !still);
+        add(14, "检查更新", false, !still);
         add(16, "自动安装更新", auto_update, !still);
         add(15, "查看更新日志", false, true);
         line();
@@ -1299,9 +1356,12 @@ pub fn run(options: Options) {
             app.settings.look.borrow_mut().follow(|p| app.left(p));
             app.update_icon(NIM_ADD);
             if app.options.updated {
-                // The old version is only thrown away once this one is up.
-                updates::proven();
-                app.waiting.push(Note { about: About::Notes, text: format!("已更新到 {}，点开看看变化", updates::installed()) });
+                // The old version is only thrown away once this one has run for a moment.
+                SetTimer(main, PROVEN, 3_000, None);
+                app.waiting.push(Note { about: About::Notes, text: format!("已更新到 {}", updates::installed()) });
+            }
+            if app.options.not_updated {
+                app.waiting.push(Note { about: About::Card, text: "新版本没有装上，已换回原来的版本".into() });
             }
             if !app.still() && !app.settings.off_desktop {
                 app.pin(true);
