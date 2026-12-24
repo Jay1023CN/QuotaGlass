@@ -1,4 +1,4 @@
-//! Read quota from existing local files only.
+//! Read local files and the running Antigravity desktop hub.
 
 use crate::plan::{epoch_ms, Banked, Quota};
 use crate::resets::Provider;
@@ -12,6 +12,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const STALE: f64 = 15.0 * MINUTE;
+const DESKTOP_INTERVAL: f64 = 30.0 * MINUTE;
 
 pub fn home() -> PathBuf {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
@@ -99,7 +100,7 @@ pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
         }).collect();
         return parse_antigravity(&Value::Array(rows), at);
     }
-    let inner = if raw["command"]["name"] == "usage" { &raw["command"]["data"] } else { pick(raw, &["result"]) };
+    let inner = if raw["command"]["name"] == "usage" { &raw["command"]["data"] } else { pick(raw, &["response", "result"]) };
     let inner = if inner.is_null() { raw } else { inner };
     let parsed: Value;
     let body = match inner.as_str() {
@@ -111,7 +112,7 @@ pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
     };
     let rows: Vec<(Option<&str>, &Value)> = if let Some(groups) = body["groups"].as_array() {
         groups.iter()
-            .flat_map(|g| g["buckets"].as_array().into_iter().flatten().map(move |b| (g["name"].as_str(), b)))
+            .flat_map(|g| g["buckets"].as_array().into_iter().flatten().map(move |b| (pick(g, &["name", "displayName"]).as_str(), b)))
             .collect()
     } else {
         let list = if body.is_array() { body } else { pick(body, &["quotas", "limits", "quotaLimits"]) };
@@ -294,8 +295,35 @@ fn select(id: &str, mut sources: Vec<Vec<Quota>>, now: f64) -> Provider {
             time = updated;
         }
     }
-    let status = if windows.is_empty() { "unavailable" } else if windows.iter().any(|w| now-w.observed_at > STALE) { "stale" } else { "live" };
+    let freshness = if id == "antigravity" { DESKTOP_INTERVAL } else { STALE };
+    let status = if windows.is_empty() { "unavailable" } else if windows.iter().any(|w| now-w.observed_at >= freshness) { "stale" } else { "live" };
     provider(id, status, windows)
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopQuota {
+    attempted_at: f64,
+    windows: Vec<Quota>,
+}
+
+fn read_antigravity(
+    mut sources: Vec<Vec<Quota>>, file: &Path, now: f64,
+    query: impl FnOnce(&mut dyn FnMut() -> bool) -> Option<Value>,
+) -> Provider {
+    let mut cached = read_json::<DesktopQuota>(file).unwrap_or_default();
+    sources.push(cached.windows.clone());
+    let current = select("antigravity", sources, now);
+    if current.status == "live" || now - cached.attempted_at < DESKTOP_INTERVAL { return current }
+    cached.attempted_at = now;
+    // Only a running hub consumes the attempt. Save it before sending, including on failure.
+    let Some(raw) = query(&mut || write_json(file, &cached).is_ok()) else { return current };
+    let mut windows = parse_antigravity(&raw, now);
+    windows.retain(|w| w.reset_at > now);
+    if windows.is_empty() { return current }
+    cached.windows = windows;
+    let _ = write_json(file, &cached);
+    provider("antigravity", "live", cached.windows)
 }
 
 pub fn read_providers(recent: &[Quota], now: f64) -> Vec<Provider> {
@@ -328,7 +356,13 @@ pub fn read_providers(recent: &[Quota], now: f64) -> Vec<Provider> {
         agy_cache(&file(usage.join("agy_quota_cache.json"))),
         snapshot("antigravity"),
     ];
-    vec![codex, select("claude", claude, now), select("antigravity", anti, now)]
+    let antigravity = read_antigravity(anti, &data_dir().join("antigravity-desktop.json"), now, |_mark| {
+        #[cfg(windows)]
+        { crate::antigravity::desktop_quota(_mark) }
+        #[cfg(not(windows))]
+        { None }
+    });
+    vec![codex, select("claude", claude, now), antigravity]
 }
 
 /// Recent quota readings Codex already logged here. Only the past week is checked,
@@ -497,4 +531,35 @@ pub fn connect_status(settings: &Path, program: &Path, agy: bool) -> Connected {
         fs::rename(&temporary, settings)
     };
     if save().is_ok() { Connected::Done } else { Connected::Failed }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_and_cli_share_a_cooldown_and_one_reading() {
+        let dir = env::temp_dir().join(format!("quota-hub-test-{}",std::process::id()));
+        let file = dir.join("antigravity-desktop.json");
+        let start = now();
+        let read = |minutes: f64, cli: Vec<Quota>, success| {
+            read_antigravity(vec![cli], &file, start+minutes*MINUTE, |mark| {
+                assert!(mark());
+                if !success { return None }
+                Some(json!({"response":{"groups":[{"displayName":"Gemini Models","buckets":[
+                    {"window":"weekly","remainingFraction":0.58,"resetTime":start+DAY}
+                ]}]}}))
+            })
+        };
+        let first = read(0.0,vec![],true);
+        assert_eq!(first.windows[0].id,"antigravity:Gemini Models:7d");
+        assert_eq!(first.windows[0].remaining.round(),58.0);
+        let cli = parse_antigravity(&json!({"quota":{"gemini-weekly":{"remaining_fraction":0.5,"reset_in_seconds":85000}}}),start+29.0*MINUTE);
+        let cached = |minutes: f64| read_antigravity(vec![cli.clone()], &file, start+minutes*MINUTE, |_| panic!("unexpected hub request"));
+        assert_eq!(cached(31.0).windows[0].remaining,50.0);
+        assert_eq!(read(60.0,cli.clone(),false).status,"stale");
+        assert_eq!(cached(89.0).windows[0].observed_at,start+29.0*MINUTE);
+        assert_eq!(read(90.0,cli.clone(),true).status,"live");
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
