@@ -542,7 +542,7 @@ mod desktop_tests {
         let dir = env::temp_dir().join(format!("quota-hub-test-{}",std::process::id()));
         let file = dir.join("antigravity-desktop.json");
         let start = now();
-        let read = |minutes: f64, cli: Vec<Quota>, success| {
+        let read = |minutes: f64, cli: Vec<Quota>, success: bool| {
             read_antigravity(vec![cli], &file, start+minutes*MINUTE, |mark| {
                 assert!(mark());
                 if !success { return None }
