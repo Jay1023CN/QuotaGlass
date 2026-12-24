@@ -24,7 +24,7 @@ Each provider has one dial. The outer ring is the seven-day window, the inner on
 - **Click a dial** to unfold its detail below. Click again to close it.
 - **Drag a dial** to reorder. Drag it to the far left to make it the large one.
 - **Pull the lower edge** to turn rings into gauges and back. The dots and the right-click menu do the same.
-- **Drag the lower right corner** to resize the card, and any empty spot to move it. It lines up with system widgets and screen edges.
+- **Drag the lower right corner** (on Windows the lower left one while the card is at the right of the screen) to resize the card, and any empty spot to move it. It lines up with system widgets and screen edges.
 - **Escape** undoes whatever you are dragging.
 - **Right-click** for glass, size, refresh, updates and opening at login.
 
@@ -35,7 +35,7 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 ## Where the numbers come from
 
 - **Codex:** `account/rateLimits/read` from the installed, signed-in CLI. Banked resets are counted, never redeemed.
-- **Claude Code:** its official status line. `node src/connect-claude.mjs` connects an unused one after backing up the settings; an existing one is never replaced.
+- **Claude Code:** its official status line. `node src/connect-claude.mjs` (on Windows, a command in the right-click menu) connects an unused one after backing up the settings; an existing one is never replaced.
 - **Antigravity:** `agy usage --json`.
 - **When one of them does not answer,** QuotaGlass uses what is already on this computer: Codex session logs, the usage entries Claude Desktop has cached, and snapshots of the optional, separately installed [usage](https://github.com/aqua5230/usage) tool. The detail says how old a number is.
 - **Announcements:** [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/). They are reminders only; suggestions count nothing the account has not confirmed. `QUOTAGLASS_DISABLE_RESET_FEED=1` turns them off.

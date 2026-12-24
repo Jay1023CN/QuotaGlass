@@ -165,7 +165,8 @@ impl Flake {
         let height = 0.9 * chance(1.0) * (1.0 - (-6.0 * time).exp()) + 0.1;
         let sunk = (0.13 + 0.16 * chance(6.0)) * (time - 0.35).max(0.0);
         Self {
-            x: chance(5.0) + sway,
+            // Evenly spread, where chance would leave gaps.
+            x: (i as f64 * 0.618034).fract() + sway,
             y: (1.05 - height + sunk).min(0.985),
             size: 0.7 + 0.6 * chance(7.0),
             turn: chance(8.0) * 6.3 + time * (chance(9.0) - 0.5) * 5.0,

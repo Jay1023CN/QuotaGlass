@@ -349,6 +349,7 @@ Start-Sleep -Milliseconds 1200; Work $p 'confetti' 0.8; Picture 'confetti'; Star
 # ---- The pictures in the README: an ordinary day, three providers with made-up readings ----
 
 $env:QUOTAGLASS_DATA_DIR = Join-Path $env:TEMP ('quotaglass-' + [guid]::NewGuid())
+New-Item -ItemType Directory $env:QUOTAGLASS_DATA_DIR | Out-Null
 $agy = Join-Path $env:TEMP 'agy.cmd'; $env:QUOTAGLASS_AGY = $agy
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 Set-Content $agy ('@echo {"groups":[{"name":"Gemini","buckets":[{"window":"5h","remainingFraction":0.82,"resetTime":' + ($now + 15900) + '},{"window":"weekly","remainingFraction":0.91,"resetTime":' + ($now + 500000) + '}]}]}')
