@@ -27,6 +27,11 @@ jobs:
           $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Resolve-Path target/release/QuotaGlass.exe)))
           $found = [regex]::Matches($text, '(?i)([a-z]:\\(users|a)\\|/users/|/home/)[\w.\\/-]*') | ForEach-Object Value | Select-Object -Unique
           if ($found) { $found; throw 'The program names folders of the machine it was built on' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaGlass
+          path: windows/target/release/QuotaGlass.exe
+          retention-days: 14
       - name: Draw every situation
         run: |
           cargo run --release --example gallery -- tests/situations ../out/gallery 2
@@ -41,8 +46,3 @@ jobs:
           name: look
           path: out
           retention-days: 3
-      - uses: actions/upload-artifact@v4
-        with:
-          name: QuotaGlass
-          path: windows/target/release/QuotaGlass.exe
-          retention-days: 14
