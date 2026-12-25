@@ -2,8 +2,10 @@ import AppKit
 
 /// How the words and numbers on the card are set.
 enum Lettering {
-    /// Numbers are a little larger than the 13.5 points of the words around them.
-    static let value = 15.0
+    /// A share is a little larger than the 13.5 points of the words around it. A value made of words is not.
+    static func size(of value: String, beside words: Double = 13.5) -> Double {
+        value.hasSuffix("%") ? words * 15 / 13.5 : words
+    }
 
     private static var fonts: [String: NSFont] = [:]
 
