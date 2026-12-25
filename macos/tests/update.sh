@@ -18,13 +18,13 @@ update() { "$app/Contents/MacOS/QuotaGlass" --update "$place/$1.zip" "$1" & slee
 
 pack 9.0.0; update 9.0.0 15
 echo "after a good update: $(version), running: $(running)"
-[ "$(version)" = 9.0.0 ] && [ -n "$(running)" ]
+[ "$(version)" = 9.0.0 ]; [ -n "$(running)" ]
 [ ! -e "$HOME/Library/Application Support/QuotaGlass/update/previous.app" ]
 pkill -f "$app/Contents/MacOS/QuotaGlass"; sleep 1
 
 pack 9.1.0 broken; update 9.1.0 35
 echo "after a broken one: $(version), running: $(running), refused: $(defaults read com.quotaglass.desktop refusedUpdate)"
-[ "$(version)" = 9.0.0 ] && [ -n "$(running)" ] && [ "$(defaults read com.quotaglass.desktop refusedUpdate)" = 9.1.0 ]
+[ "$(version)" = 9.0.0 ]; [ -n "$(running)" ]; [ "$(defaults read com.quotaglass.desktop refusedUpdate)" = 9.1.0 ]
 pkill -f "$app/Contents/MacOS/QuotaGlass"
 sleep 1
 
@@ -34,9 +34,10 @@ plutil -replace CFBundleShortVersionString -string 0.0.1 "$app/Contents/Info.pli
 codesign --force --sign - "$app" 2>/dev/null
 defaults write com.quotaglass.desktop automaticallyInstallsUpdates -bool false
 latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Jay1023CN/QuotaGlass/releases/latest); latest=${latest##*/v}
-"$app/Contents/MacOS/QuotaGlass" --update-now &
+"$app/Contents/MacOS/QuotaGlass" --update-now & # Prints what the menu bar says.
 for second in $(seq 60); do [ "$(version 2>/dev/null)" = "$latest" ] && break; sleep 1; done
+curl -sS -o /dev/null -w "GitHub answers %{http_code}\n" "https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=12"
 sleep 8
 echo "after 立即更新: $(version) in ${second} s, latest: $latest, running: $(running)"
-[ "$(version)" = "$latest" ] && [ -n "$(running)" ]
+[ "$(version)" = "$latest" ]; [ -n "$(running)" ]
 pkill -f "$app/Contents/MacOS/QuotaGlass"
