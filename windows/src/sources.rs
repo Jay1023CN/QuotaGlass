@@ -391,6 +391,7 @@ fn claude_desktop(dir: &Path) -> Vec<Vec<Quota>> {
     let kept = answers.iter().filter_map(|a| claude_answer(a, 0.0)).flatten();
     let known: Vec<Quota> = found.iter().flatten().cloned().chain(kept).collect();
     found.push(claude_noted(sample, &known, now()));
+    found.retain(|rows| !rows.is_empty());
     found
 }
 
