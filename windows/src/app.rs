@@ -93,6 +93,8 @@ struct Settings {
     /// How clear the glass is, one of `GLASS`.
     glass: Option<usize>,
     background: Mood,
+    /// The card turns to the color of whoever is opened, and keeps it.
+    background_follows: bool,
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
@@ -204,6 +206,7 @@ macro_rules! content {
             seen: &$app.seen,
             look: &$app.settings.look,
             tint: Tinge { clear: $app.settings.glass(), mood: $app.settings.background },
+            follows: $app.settings.background_follows,
             failure: $app.failure.as_deref(),
         }
     };
@@ -390,6 +393,16 @@ impl App {
     fn redraw(&mut self) {
         for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
             panel.draw(&content!(self));
+        }
+    }
+
+    /// Back to the color of choice, until the next one is opened.
+    fn recolor(&mut self) {
+        self.settings.look.borrow_mut().lit = None;
+        self.save();
+        self.redraw();
+        for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
+            panel.move_on();
         }
     }
 
@@ -1186,10 +1199,13 @@ impl App {
                 self.save();
                 self.redraw();
             }
-            40..=41 => {
+            40..=43 => {
                 self.settings.background = MOODS[command as usize - 40].0;
-                self.save();
-                self.redraw();
+                self.recolor();
+            }
+            44 => {
+                self.settings.background_follows ^= true;
+                self.recolor();
             }
             26 => self.show_clock(owner),
             _ => {}
@@ -1229,9 +1245,9 @@ fn show_menu(owner: HWND) {
     }) else {
         return;
     };
-    let Some((in_front, show_all, auto_update, glass, mood, found)) = with_app(|app| {
+    let Some((in_front, show_all, auto_update, glass, mood, follows, found)) = with_app(|app| {
         let s = &app.settings;
-        (s.in_front, s.show_all, !s.manual_updates, s.glass(), s.background, app.found.as_ref().map(|u| u.version.clone()))
+        (s.in_front, s.show_all, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()))
     })
     else {
         return;
@@ -1262,10 +1278,14 @@ fn show_menu(owner: HWND) {
             }
             // It goes away together with the menu.
             AppendMenuW(menu, MF_POPUP, part as usize, wide(name).as_ptr());
+            part
         };
         choices("大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
         choices("玻璃", 30, &GLASS, Some(glass));
-        choices("背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
+        let part = choices("背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
+        AppendMenuW(part, MF_SEPARATOR, 0, null());
+        let flags = if follows { MF_CHECKED } else { 0 } | if mood == Mood::Deep { MF_GRAYED } else { 0 };
+        AppendMenuW(part, MF_STRING | flags, 44, wide("点开时换颜色").as_ptr());
         add(26, "隐藏时钟", false, true);
         line();
         add(2, "放在桌面上", pinned, !still);

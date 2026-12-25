@@ -196,7 +196,7 @@ pub struct Arrangement {
     order: Vec<String>,
     /// Dragged into this order, so it no longer changes by itself.
     by_hand: bool,
-    /// The provider whose detail was opened last. The card keeps its light.
+    /// The provider opened last, whose color the card then keeps if it is set to follow.
     pub lit: Option<String>,
 }
 
