@@ -29,6 +29,13 @@ const SIDE: f64 = 22.0;
 const COLUMNS: f64 = 28.0;
 /// Text in the detail.
 const PLAIN: f64 = 13.5;
+/// Shares are a little larger than the words around them: 15 points beside 13.5. A value in words is not.
+fn value_size(value: &str, words: f64) -> f64 {
+    if value.contains('%') { words * 15.0 / 13.5 } else { words }
+}
+
+/// The height of a capital, for letters one high. Half of it lies above the middle of a line and half below.
+const CAPITAL: f64 = 0.7;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// Numbers of an allowance that is nearly gone.
 const LOW_TEXT: [f64; 3] = [1.0, 0.74, 0.70];
@@ -126,18 +133,58 @@ pub struct Mask {
     pub width: usize,
     pub height: usize,
     pub data: Vec<u8>,
+    /// How far down the letters stand. Marks have no such line.
+    pub base: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Font {
     Text,
     Strong,
+    /// The large ones in the dials. Each is as wide as it looks, so nothing gapes behind a 1.
     Number,
+}
+
+/// A piece of a line, set in its own way. All pieces stand on one line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Run<'a> {
+    pub text: &'a str,
+    pub font: Font,
+    /// Both as parts of the line's height. `after` is the room added behind the piece.
+    pub size: f64,
+    pub after: f64,
+    pub alpha: f64,
+}
+
+/// A percent sign steps back behind its number, and the space between a number and a Chinese character is a thin one.
+fn runs(text: &str, font: Font) -> Vec<Run<'_>> {
+    let is_chinese = |c: Option<char>| c.is_some_and(|c| ('\u{2E80}'..='\u{9FFF}').contains(&c));
+    let is_digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let (mut runs, mut from, mut last) = (Vec::new(), 0, None);
+    let plain = |text, after| Run { text, font, size: 1.0, after, alpha: 1.0 };
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        let next = text[end..].chars().next();
+        if c == '%' && is_digit(last) {
+            let (size, before, font) = if font == Font::Number { (0.52, 0.04, font) } else { (0.8, 0.0, Font::Strong) };
+            runs.push(plain(&text[from..i], before));
+            runs.push(Run { text: "%", font, size, after: 0.0, alpha: 0.8 });
+            from = end;
+        } else if c == ' ' && (is_chinese(last) && is_digit(next) || is_digit(last) && is_chinese(next)) {
+            runs.push(plain(&text[from..end], -0.1));
+            from = end;
+        }
+        last = Some(c);
+    }
+    if from < text.len() {
+        runs.push(plain(&text[from..], 0.0));
+    }
+    runs
 }
 
 pub trait Type {
     /// White-on-nothing text of the given pixel height, trimmed to its advance width.
-    fn draw(&mut self, text: &str, font: Font, pixels: f64) -> Mask;
+    fn draw(&mut self, line: &[Run], pixels: f64) -> Mask;
 
     /// Other sizes come next.
     fn forget(&mut self) {}
@@ -159,7 +206,7 @@ impl Print {
         for (i, cover) in ink.data.iter().enumerate() {
             data[(i / ink.width + room) * width + i % ink.width + room] = *cover;
         }
-        Self { ink, shadow: Mask { width, height, data: blurred(data, width, height, blur) }, room }
+        Self { ink, shadow: Mask { width, height, data: blurred(data, width, height, blur), base: 0 }, room }
     }
 }
 
@@ -200,7 +247,7 @@ impl Ink {
     }
 
     fn text(&mut self, text: &str, font: Font, size: f64) -> Rc<Print> {
-        self.keep(text, Some(font), size, |fonts, pixels| fonts.draw(text, font, pixels))
+        self.keep(text, Some(font), size, |fonts, pixels| fonts.draw(&runs(text, font), pixels))
     }
 
     fn logo(&mut self, id: &str, size: f64) -> Rc<Print> {
@@ -730,7 +777,7 @@ impl Columns {
         let mut widths = [0.0; 3];
         for (text, (width, font)) in lines.iter().flat_map(|l| l.iter().zip([0, 1, 2])).map(|(t, i)| (t, (i, FONTS[i]))) {
             if !text.is_empty() {
-                widths[width] = f64::max(widths[width], ink.text(text, font, size).ink.width as f64 / ink.scale);
+                widths[width] = f64::max(widths[width], ink.text(text, font, if width == 1 { value_size(text, size) } else { size }).ink.width as f64 / ink.scale);
             }
         }
         Self { widths, size }
@@ -831,13 +878,29 @@ impl<'a> Pen<'a> {
         if self.is_gliding { whole(points, self.ink.scale) } else { points }
     }
 
-    /// Returns the width.
+    /// Returns the width. `y` is the middle of a capital.
     #[allow(clippy::too_many_arguments)]
     fn text(&mut self, text: &str, font: Font, size: f64, x: f64, y: f64, align: f64, alpha: f64, limit: f64) -> f64 {
         let print = self.ink.fitted(text, font, size, limit);
-        let width = print.ink.width as f64 / self.ink.scale;
-        self.put(print, x, y, align, alpha);
-        width
+        self.stand(print, size, x, y, align, alpha)
+    }
+
+    /// A value beside words of the given size, on the same line.
+    #[allow(clippy::too_many_arguments)]
+    fn value(&mut self, text: &str, size: f64, x: f64, y: f64, align: f64, alpha: f64, limit: f64) -> f64 {
+        let print = self.ink.fitted(text, Font::Strong, value_size(text, size), limit);
+        self.stand(print, size, x, y, align, alpha)
+    }
+
+    /// All of a row stands on one line, whatever its size and script.
+    fn stand(&mut self, print: Rc<Print>, size: f64, x: f64, y: f64, align: f64, alpha: f64) -> f64 {
+        let scale = self.ink.scale;
+        let width = print.ink.width as f64;
+        let (left, line) = (x * scale - width * align, (y + CAPITAL * size / 2.0) * scale);
+        let (left, line) = if self.is_gliding { (left, line) } else { (left.round(), line.round()) };
+        let top = line - print.ink.base as f64;
+        self.prints.push((print, left, top, alpha, WHITE));
+        width / scale
     }
 
     fn logo(&mut self, id: &str, x: f64, y: f64, size: f64, alpha: f64) {
@@ -845,22 +908,10 @@ impl<'a> Pen<'a> {
         self.put(print, x, y, 0.5, alpha);
     }
 
-    /// The large number, its percent sign half as large on the same baseline.
-    #[allow(clippy::too_many_arguments)]
+    /// The large number of a dial. `y` is the middle of its line.
     fn figure(&mut self, value: &str, size: f64, x: f64, y: f64, alpha: f64, color: [f64; 3]) {
-        let size = self.size(size);
-        let Some(digits) = value.strip_suffix('%') else {
-            self.text(value, Font::Number, size, x, y, 0.5, alpha, f64::MAX);
-            self.dye(color);
-            return;
-        };
-        let small = size * 0.52;
-        let mut width = |text, size| self.ink.text(text, Font::Number, size).ink.width as f64 / self.ink.scale;
-        let (number, gap, sign) = (width(digits, size), size * 0.04, width("%", small));
-        let left = x - (number + gap + sign) / 2.0;
-        self.text(digits, Font::Number, size, left, y, 0.0, alpha, f64::MAX);
-        self.dye(color);
-        self.text("%", Font::Number, small, left + number + gap, y + (size - small) * 0.355, 0.0, alpha * 0.8, f64::MAX);
+        let print = self.ink.text(value, Font::Number, self.size(size));
+        self.put(print, x, y, 0.5, alpha);
         self.dye(color);
     }
 
@@ -1310,7 +1361,7 @@ impl Scene<'_> {
                 let (x, y) = (MARGIN + place.x, MARGIN + place.y);
                 pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
                 if place.number_alpha > 0.004 {
-                    pen.figure(number, place.number_size * fit * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0), if *low { LOW_TEXT } else { WHITE });
+                    pen.figure(number, 1.07 * place.number_size * fit * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0), if *low { LOW_TEXT } else { WHITE });
                 }
             }
             Part::Rows { provider, lines, columns, corner: (left, top), low, alpha, focus, paler } => {
@@ -1322,7 +1373,7 @@ impl Scene<'_> {
                     // The title is in its ring's color, so it says which ring this is.
                     pen.text(title, Font::Strong, *size, left, y, 0.0, *alpha, f64::MAX);
                     pen.dye(mix(tint(provider, i + 1 < lines.len(), 0.7 / 0.75), WHITE, *paler));
-                    pen.text(value, Font::Strong, *size, right, y, 1.0, *alpha, f64::MAX);
+                    pen.value(value, *size, right, y, 1.0, *alpha, f64::MAX);
                     if low[i] {
                         pen.dye(LOW_TEXT);
                     }
@@ -1415,7 +1466,7 @@ impl Scene<'_> {
                         let name = pen.text(name, Font::Strong, PLAIN, left, y, 0.0, alpha(y), f64::MAX);
                         pen.dye(tint(&reading.id, *is_inner, 0.7 / 0.75));
                         let from = left + (name + 10.0).max(52.0);
-                        pen.text(share, Font::Strong, PLAIN, from, y, 0.0, alpha(y), f64::MAX);
+                        pen.value(share, PLAIN, from, y, 0.0, alpha(y), f64::MAX);
                         if *is_low {
                             pen.dye(LOW_TEXT);
                         }
@@ -1428,12 +1479,12 @@ impl Scene<'_> {
                     }
                     Line::Pair(title, value) if is_wide => {
                         // The value is the news, so a long name gives way.
-                        let used = pen.ink.fitted(value, Font::Strong, PLAIN, (right - left) * 0.7).ink.width as f64 / scale + 10.0;
+                        let used = pen.ink.fitted(value, Font::Strong, value_size(value, PLAIN), (right - left) * 0.7).ink.width as f64 / scale + 10.0;
                         let name = pen.text(title, Font::Text, PLAIN, left, y, 0.0, 0.84 * alpha(y), right - left - used);
-                        pen.text(value, Font::Strong, PLAIN, left + name + 10.0, y, 0.0, alpha(y), (right - left) * 0.7);
+                        pen.value(value, PLAIN, left + name + 10.0, y, 0.0, alpha(y), (right - left) * 0.7);
                     }
                     Line::Pair(title, value) => {
-                        let used = pen.text(value, Font::Strong, PLAIN, right, y, 1.0, alpha(y), (right - left) * 0.7) + 8.0;
+                        let used = pen.value(value, PLAIN, right, y, 1.0, alpha(y), (right - left) * 0.7) + 8.0;
                         pen.text(title, Font::Text, PLAIN, left, y, 0.0, 0.84 * alpha(y), right - left - used);
                     }
                 }
@@ -1682,7 +1733,7 @@ fn wrapped(text: &str, font: Font, size: f64, limit: f64, ink: &mut Ink) -> Vec<
             _ => pieces.push(c.into()),
         }
     }
-    let mut width = |text: &str| ink.fonts.draw(text, font, size * ink.scale).width as f64 / ink.scale;
+    let mut width = |text: &str| ink.fonts.draw(&runs(text, font), size * ink.scale).width as f64 / ink.scale;
     let (mut lines, mut line, mut used) = (Vec::new(), String::new(), 0.0);
     for piece in pieces {
         let wide = width(&piece);
@@ -1871,12 +1922,23 @@ fn fill(shapes: &[Vec<Point>], size: usize) -> Mask {
             }
         }
     }
-    Mask { width: size, height: size, data: cover.iter().map(|c| (c.min(1.0) * 255.0 + 0.5) as u8).collect() }
+    Mask { width: size, height: size, base: 0, data: cover.iter().map(|c| (c.min(1.0) * 255.0 + 0.5) as u8).collect() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_are_set_in_pieces() {
+        let set = |text, font| runs(text, font).iter().map(|r| (r.text.to_owned(), r.size, r.after)).collect::<Vec<_>>();
+        let piece = |text: &str, size, after| (text.to_owned(), size, after);
+        assert_eq!(set("3 天 6 小时后", Font::Text), [piece("3 ", 1.0, -0.1), piece("天 ", 1.0, -0.1), piece("6 ", 1.0, -0.1), piece("小时后", 1.0, 0.0)]);
+        assert_eq!(set("5% → 100%", Font::Strong), [piece("5", 1.0, 0.0), piece("%", 0.8, 0.0), piece(" → 100", 1.0, 0.0), piece("%", 0.8, 0.0)]);
+        assert_eq!(set("61%", Font::Number), [piece("61", 1.0, 0.04), piece("%", 0.52, 0.0)]);
+        assert_eq!(set("Claude 5 h", Font::Strong), [piece("Claude 5 h", 1.0, 0.0)]);
+        assert_eq!(set("", Font::Text), []);
+    }
 
     #[test]
     fn corners_are_continuous() {
