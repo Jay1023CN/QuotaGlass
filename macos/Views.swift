@@ -176,6 +176,8 @@ final class PanelView: NSView {
     var onCarried: (() -> Void)?
     var refresh: () -> Void = {}
     weak var light: LightView?
+    /// The card turns to the color of whoever is opened, and keeps it.
+    var followsOpen = false
     /// Both are in the card's own points, before `zoom`.
     private(set) var size = NSSize.zero
     /// What the panel may need without asking the window for more.
@@ -304,13 +306,20 @@ final class PanelView: NSView {
             // New lines fade in where the old ones were.
             if shown != nil, shown != id { springs["detail"] = Spring(0, speed: 16) }
             shown = id
+            if followsOpen {
+                model.look.lit = id
+                model.keepLook()
+            }
         }
         needsDisplay = true
         if window != nil { animate() }
     }
 
-    /// Whose light the card lies in. It rests in Antigravity's, whoever is there, and turns to another only while that one is open.
-    private var lit: String { expanded ?? "antigravity" }
+    /// Whose light the whole card lies in, if any.
+    private var lit: String? {
+        guard let own = light?.backdrop.provider else { return nil }
+        return followsOpen ? model.look.lit ?? own : own
+    }
 
     /// Skips the opening sweep, for still pictures.
     func settle() {
@@ -536,8 +545,8 @@ final class PanelView: NSView {
         for dial in dials {
             let id = dial.provider, isHeld = hold?.isDragging == true && hold?.id == id
             let focus = ease("focus " + id, from: 1, to: isClock || expanded == nil || expanded == id ? 1 : 0.86, speed: 16, seconds)
-            // In the warm light, the others' stay back a little, the same open and closed.
-            let isBack = !isClock && (light?.backdrop == .warm ? lit != id : expanded != nil && expanded != id)
+            // In one provider's light, the others' stay back a little, the same open and closed.
+            let isBack = !isClock && (lit ?? expanded ?? id) != id
             let glow = ease("glow " + id, from: isBack ? 0.86 : 1, to: isBack ? 0.86 : 1, speed: 16, seconds)
             let lift = ease("lift " + id, from: 0, to: isHeld ? 2 : hold?.id == id ? -1 : hovered == id && !isPulling ? 1 : 0, speed: 20, seconds)
             let isFar = !isHeld && spots[id].map { abs($0[0].target - $0[0].value) > 24 } == true
@@ -697,7 +706,7 @@ final class PanelView: NSView {
 
     private func write(_ dial: Dial) {
         // In light of its own color, a title has to be paler to stand out.
-        let paler = dial.provider == lit && light?.backdrop == .warm ? 0.55 : 0
+        let paler = dial.provider == lit ? 0.55 : 0
         let rows = dial.hands.enumerated().map { index, hand in
             let tint = index == dial.hands.count - 1 ? Tint.of(dial.provider) : Tint.of(dial.provider).inner
             return (

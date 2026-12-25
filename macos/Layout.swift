@@ -105,6 +105,8 @@ struct Look: Codable, Equatable {
     private(set) var order = ["codex", "claude", "antigravity"]
     /// Until someone drags a dial, the spotlight goes to whoever has the least left.
     private(set) var isMine = false
+    /// The provider opened last, whose color the card then keeps if it is set to follow.
+    var lit: String?
 
     /// One provider alone has nobody to stand out from.
     func arrangement(for count: Int) -> Arrangement {

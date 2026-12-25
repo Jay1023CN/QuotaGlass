@@ -1,11 +1,29 @@
 import AppKit
 import ServiceManagement
 
-/// The light in the glass. Warm lets the three lights run into each other; deep keeps one blue with each light behind its dial.
+/// The light in the glass. The first three let the dials' lights run into each other and lay the whole card in one provider's;
+/// deep keeps one blue with each light behind its dial.
 enum Backdrop: String, CaseIterable {
-    case warm, deep
+    case purple, blue, orange, deep
 
-    var title: String { self == .warm ? "暖色" : "深蓝" }
+    var title: String {
+        switch self {
+        case .purple: "紫色"
+        case .blue: "蓝色"
+        case .orange: "橙色"
+        case .deep: "深蓝"
+        }
+    }
+
+    /// Whose light it is.
+    var provider: String? {
+        switch self {
+        case .purple: "antigravity"
+        case .blue: "codex"
+        case .orange: "claude"
+        case .deep: nil
+        }
+    }
 }
 
 enum GlassStyle: String, CaseIterable {
@@ -386,7 +404,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastEvent = 0.0
     private var screens = NSScreen.screens.map(\.frame)
     private var openingURL: URL?
-    private var backdrop: Backdrop { defaults.string(forKey: "backdrop").flatMap(Backdrop.init) ?? .warm }
+    private var backdrop: Backdrop { defaults.string(forKey: "backdrop").flatMap(Backdrop.init) ?? .purple }
+    /// The card turns to the color of whoever is opened, and keeps it.
+    private var backdropFollows: Bool { defaults.bool(forKey: "backdropFollows") }
 
     private var glassStyle: GlassStyle {
         defaults.string(forKey: "glassStyle").flatMap(GlassStyle.init) ?? .regular
@@ -499,6 +519,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
         panel.applyGlass(glassStyle)
         panel.view.light?.backdrop = backdrop
+        panel.view.followsOpen = backdropFollows
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -554,6 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = GlassPanel(model: model, showMenu: { [weak self] in self?.showMenu() })
         panel.applyGlass(glassStyle)
         panel.view.light?.backdrop = backdrop
+        panel.view.followsOpen = backdropFollows
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
@@ -667,6 +689,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             entry.representedObject = choice.rawValue
             entry.state = backdrop == choice ? .on : .off
         }
+        backdropMenu.autoenablesItems = false
+        backdropMenu.addItem(.separator())
+        let follow = backdropMenu.addItem(withTitle: "点开时换颜色", action: #selector(toggleBackdropFollows), keyEquivalent: "")
+        follow.target = self
+        follow.state = backdropFollows ? .on : .off
+        follow.isEnabled = backdrop != .deep
         menu.addItem(withTitle: "背景", action: nil, keyEquivalent: "").submenu = backdropMenu
         menu.addItem(.separator())
         add("放在桌面上", #selector(toggleDesktop), on: model.onDesktop)
@@ -699,9 +727,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func changeBackdrop(_ entry: NSMenuItem) {
         guard let choice = (entry.representedObject as? String).flatMap(Backdrop.init) else { return }
         defaults.set(choice.rawValue, forKey: "backdrop")
-        for panel in [popup, desktop] {
-            panel?.view.light?.backdrop = choice
-            panel?.view.needsDisplay = true
+        recolor()
+    }
+
+    @objc private func toggleBackdropFollows() {
+        defaults.set(!backdropFollows, forKey: "backdropFollows")
+        recolor()
+    }
+
+    /// Back to the color of choice, until the next one is opened.
+    private func recolor() {
+        model.look.lit = nil
+        model.keepLook()
+        for panel in [popup, desktop].compactMap({ $0 }) {
+            panel.view.light?.backdrop = backdrop
+            panel.view.followsOpen = backdropFollows
+            panel.view.needsDisplay = true
+            panel.view.rearrange()
         }
     }
 

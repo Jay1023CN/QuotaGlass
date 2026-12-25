@@ -305,7 +305,7 @@ final class LightView: NSView {
     private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
     private let pool = CAGradientLayer()
     private var poolColor = ""
-    var backdrop = Backdrop.warm {
+    var backdrop = Backdrop.purple {
         didSet { if backdrop != oldValue { dress() } }
     }
 
@@ -335,26 +335,25 @@ final class LightView: NSView {
             gradient.endPoint = CGPoint(x: 0.7, y: 0)
         }
         fill(sheen, [(.paper, 0.1), (.paper, 0.03), (.paper, 0)], at: [0, 0.3, 0.55])
-        switch backdrop {
-        case .warm:
+        if backdrop != .deep {
             fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
             fill(rim, [(.paper, 0.6), (.paper, 0.16), (.paper, 0.1), (.paper, 0.3)], at: [0, 0.35, 0.7, 1])
-        case .deep:
+        } else {
             fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
         for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }
     }
 
-    private var strength: Double { backdrop == .warm ? 0.46 : 0.52 }
+    private var strength: Double { backdrop == .deep ? 0.52 : 0.46 }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// `lit` colors the whole card.
+    /// `lit` colors the whole card; the deep backdrop has none.
     func show(
-        _ dials: [(spot: Spot, provider: String, strength: Double)], lit: String, size: NSSize, zoom: Double
+        _ dials: [(spot: Spot, provider: String, strength: Double)], lit: String?, size: NSSize, zoom: Double
     ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -367,16 +366,15 @@ final class LightView: NSView {
             light.removeFromSuperlayer()
             lights[id] = nil
         }
-        let isWarm = backdrop == .warm
         for dial in dials {
-            let light = lights[dial.provider] ?? add(dial.provider), reach = (isWarm ? 80 + 75 * dial.spot.scale : 64 + 66 * dial.spot.scale) * zoom
+            let light = lights[dial.provider] ?? add(dial.provider), reach = (lit != nil ? 80 + 75 * dial.spot.scale : 64 + 66 * dial.spot.scale) * zoom
             light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
-        pool.opacity = isWarm ? 0.73 : 0
-        depth.opacity = isWarm ? 0.3 : 1
-        if isWarm {
+        pool.opacity = lit == nil ? 0 : 0.73
+        depth.opacity = lit == nil ? 1 : 0.3
+        if let lit {
             if poolColor != lit {
                 // From one provider to the next, the light goes over instead of jumping.
                 if !poolColor.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

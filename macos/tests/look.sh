@@ -110,8 +110,10 @@ for day in 2026-12-25 2026-12-31 2027-01-01 2027-02-05 2027-02-06 2027-02-20 202
   start 平时 --date $day; shot "d-$day" 684 374
   at shake 176 10; shot "e-$day" 684 374; stop
 done
-# Closed, the card is in the same light as with Antigravity open, whichever was open before.
-for x in 92 262 431; do start 平时 --date 2027-03-02; at click $x 80; sleep 1; shot "k-$x-open" 684 480; at click $x 80; sleep 1.2; shot "k-$x" 684 374; stop; done
+# The card's color stays the chosen one, open and closed, unless it is set to follow.
+for color in purple blue orange; do start 平时 --date 2027-03-02 -backdrop $color; shot "k-$color" 684 374; at click 262 80; sleep 1; shot "k-$color-open" 684 480; stop; done
+start 平时 --date 2027-03-02; at click 431 80; sleep 1; shot "k-purple-own" 684 480; stop
+start 平时 --date 2027-03-02 -backdropFollows YES; at click 262 80; sleep 1; at click 262 80; sleep 1.2; shot "k-follows" 684 374; stop
 # Memory must not grow with use.
 start 平时 --date 2027-03-02; footprint $pid | sed -n 2p > "$out/growth.txt"; for i in $(seq 12); do for x in 92 262 431; do at click $x 80; sleep 0.4; done; done; sleep 2; footprint $pid | sed -n 2p >> "$out/growth.txt"; heap -s $pid 2>/dev/null | head -14 >> "$out/growth.txt"; stop
 start "Antigravity 官方重置" --date 2027-03-02; at click 431 80; sleep 1; shot "o-Antigravity 官方重置" 684 480; stop
