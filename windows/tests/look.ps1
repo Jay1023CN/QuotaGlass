@@ -176,7 +176,7 @@ Click 246 157; Expect 'first dot' 'ring' $usual
 Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
 Drag 180 161 180 117; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
-1..4 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
+1..5 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
 Click 246 157; Expect 'back to the first dot' 'ring' $usual
 
 # The small text carries the card, and a click on it opens the detail.
@@ -347,7 +347,7 @@ if ($reached) {
     function Ask($process) {
         $c = Card; $script:corner = $c.Left, $c.Top; Point 177 20
         [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu, update now'
-        1..4 | ForEach-Object { Key 0x26 }; Key 0x0D
+        1..2 | ForEach-Object { Key 0x28 }; Key 0x0D
         # The capsules that come up, in order, until the program leaves or has nothing new to say.
         $said = @(); $clock = [Diagnostics.Stopwatch]::StartNew()
         while (!$process.HasExited -and $clock.Elapsed.TotalSeconds -lt 40) {

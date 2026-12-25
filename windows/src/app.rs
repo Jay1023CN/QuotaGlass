@@ -1230,6 +1230,11 @@ fn show_menu(owner: HWND) {
         };
         let line = || AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add(1, "刷新额度\tF5", false, !busy);
+        if let Some(version) = found {
+            add(17, &format!("立即更新到 {version}"), false, true);
+        } else {
+            add(14, "立即更新", false, !still);
+        }
         line();
         for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
             add(10 + i, name, each == layout, each != Layout::Hero || count > 1);
@@ -1260,11 +1265,6 @@ fn show_menu(owner: HWND) {
         add(7, "Claude 重置公告", false, true);
         add(8, "Antigravity 重置公告", false, true);
         line();
-        if let Some(version) = found {
-            add(17, &format!("立即更新到 {version}"), false, true);
-        } else {
-            add(14, "立即更新", false, !still);
-        }
         add(16, "自动安装更新", auto_update, !still);
         add(15, "查看更新日志", false, true);
         line();
