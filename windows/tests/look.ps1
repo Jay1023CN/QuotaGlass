@@ -320,9 +320,8 @@ Same 'no box to click away' $windows.Count 0
 Same 'the old version is back' (Hash $second) $before; Same 'nothing is left over' @(Get-ChildItem $home2).Count 2
 if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Stop $new
 
-# A real one from GitHub, as if this were 0.4.0. Runners share an address, and GitHub may have had enough of it.
-$reached = try { (Invoke-WebRequest 'https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=1').StatusCode -eq 200 } catch { $false }
-if ($reached) {
+# A real one from GitHub, as if this were 0.4.0.
+. {
     # Switched to manual: one line, and what is new after a click on it.
     $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"offDesktop":true,"manualUpdates":true}'; Copy-Item $Program $installed -Force
     $old = Start-Process $installed -PassThru; Start-Sleep 25
@@ -360,9 +359,14 @@ if ($reached) {
     $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
     Same 'asked for an update' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
     Start-Sleep 12; Same 'the released file is installed again' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
+    # The same when GitHub's API refuses, which it does after 60 questions an hour from one address.
+    $env:QUOTAGLASS_WITHOUT_API = '1'; $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"manualUpdates":true}'; Copy-Item $Program $installed -Force
+    $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
+    Same 'asked for an update without the API' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
+    Start-Sleep 12; Same 'the released file is installed once more' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
     $env:QUOTAGLASS_VERSION = '99.0.0'; $old = Start-Process $Program -PassThru; Start-Sleep 4; Same 'nothing newer' (Ask $old) '正在检查更新 / 已经是最新版 99.0.0'; Stop $old
-    $env:QUOTAGLASS_VERSION = $null
-} else { Note 'GitHub did not answer, so its release was not installed' }
+    $env:QUOTAGLASS_VERSION = $null; $env:QUOTAGLASS_WITHOUT_API = $null
+}
 
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
 foreach ($name in '展开明细', '快用完了') {
