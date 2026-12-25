@@ -50,7 +50,7 @@ agent=com.apple.notificationcenterui
 launchctl enable "gui/$UID/$agent.agent"; launchctl bootstrap "gui/$UID" "/System/Library/LaunchAgents/$agent.plist"; launchctl kickstart -k "gui/$UID/$agent.agent"; sleep 8
 screen() { screencapture -x -R0,0,1300,700 "$out/$1.png"; }
 # The card's place is what the app remembers of it.
-spot() { sleep 1.2; echo "$1 $(defaults read com.quotaglass.desktop cardX) $(defaults read com.quotaglass.desktop cardY)" | tee -a "$out/spots.txt"; left=$(defaults read com.quotaglass.desktop cardX); top=$(defaults read com.quotaglass.desktop cardY); left=${left%.*} top=${top%.*}; }
+spot() { sleep 1.2; echo "$1 $(defaults read com.quotaglass.desktop cardX) $(defaults read com.quotaglass.desktop cardY)" | tee -a "$out/spots.txt"; left=$(defaults read com.quotaglass.desktop cardX); top=$(defaults read com.quotaglass.desktop cardY); left=${left%.*} top=${top%.*}; ((left < 0)) && left=$((left + 1920)); ((top < 0)) && top=$((top + 1080)); }
 carry() { mouse hold $((left + 176)) $((top + 10)) $(($2 + 176)) $(($3 + 10)); sleep 0.6; screen "n-$1-held"; mouse up $(($2 + 176)) $(($3 + 10)); spot "$1"; screen "n-$1"; }
 left=700 top=480; start 平时 --date 2027-03-02
 carry beside 420 74; carry far 720 460; carry below 45 430; carry far 700 470; carry line 700 57; carry far 700 440; carry edge 760 20
