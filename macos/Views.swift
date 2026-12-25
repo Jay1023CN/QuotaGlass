@@ -8,7 +8,7 @@ private enum Side { case left, center, right }
 @discardableResult
 private func text(
     _ string: String, in rect: NSRect, size: Double, weight: NSFont.Weight = .medium, side: Side = .left,
-    color: NSColor = .white, opacity: Double = 1
+    color: NSColor = .paper, opacity: Double = 1
 ) -> Double {
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingTail
@@ -88,7 +88,7 @@ private struct Words {
                 .foregroundColor: color,
             ])
         }
-        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .white), line($0.caption, .medium, .white.withAlphaComponent(0.76))) }
+        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper), line($0.caption, .medium, .paper.withAlphaComponent(0.76))) }
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0
         let captions = lines.map { $0.2.size().width }.max() ?? 0
         return (
@@ -108,7 +108,7 @@ private final class ConfettiView: NSView {
     init(size: NSSize, middle: NSPoint, scale: Double, tint: Tint) {
         self.middle = middle
         self.scale = scale
-        colors = [tint.color(0), tint.color(1), .white, NSColor(hex: 0xFFD66B)]
+        colors = [tint.color(0), tint.color(1), .paper, NSColor(hex: 0xFFD66B)]
         super.init(frame: NSRect(origin: .zero, size: size))
     }
 
@@ -304,18 +304,13 @@ final class PanelView: NSView {
             // New lines fade in where the old ones were.
             if shown != nil, shown != id { springs["detail"] = Spring(0, speed: 16) }
             shown = id
-            model.look.lit = id
-            model.keepLook()
         }
         needsDisplay = true
         if window != nil { animate() }
     }
 
-    /// Whose light the card lies in: the last one opened, and until then the one with the least left.
-    private var lit: String? {
-        readings.first { $0.id == model.look.lit }?.id
-            ?? readings.filter(\.isConnected).min { ($0.headline?.remaining ?? 101) < ($1.headline?.remaining ?? 101) }?.id
-    }
+    /// Whose light the card lies in. It rests in Antigravity's, whoever is there, and turns to another only while that one is open.
+    private var lit: String { expanded ?? "antigravity" }
 
     /// Skips the opening sweep, for still pictures.
     func settle() {
@@ -541,6 +536,9 @@ final class PanelView: NSView {
         for dial in dials {
             let id = dial.provider, isHeld = hold?.isDragging == true && hold?.id == id
             let focus = ease("focus " + id, from: 1, to: isClock || expanded == nil || expanded == id ? 1 : 0.86, speed: 16, seconds)
+            // In the warm light, the others' stay back a little, the same open and closed.
+            let isBack = !isClock && (light?.backdrop == .warm ? lit != id : expanded != nil && expanded != id)
+            let glow = ease("glow " + id, from: isBack ? 0.86 : 1, to: isBack ? 0.86 : 1, speed: 16, seconds)
             let lift = ease("lift " + id, from: 0, to: isHeld ? 2 : hold?.id == id ? -1 : hovered == id && !isPulling ? 1 : 0, speed: 20, seconds)
             let isFar = !isHeld && spots[id].map { abs($0[0].target - $0[0].value) > 24 } == true
             let away = ease("away " + id, from: 0, to: isFar ? 1 : 0, speed: isFar ? 30 : 16, seconds)
@@ -554,7 +552,8 @@ final class PanelView: NSView {
                 moving = true
                 setNeedsDisplay(dialArea(id))
                 setNeedsDisplay(wordsArea(id))
-            } else if isLit || cheer?.provider == id {
+            } else if glow || isLit || cheer?.provider == id {
+                moving = moving || glow
                 setNeedsDisplay(dialArea(id))
             }
         }
@@ -632,7 +631,7 @@ final class PanelView: NSView {
         default: look.palette
         }
         let colors = palette.isEmpty
-            ? readings.flatMap { [Tint.of($0.id).color(0.2), Tint.of($0.id).color(1)] } + [.white] : palette.map(NSColor.init(hex:))
+            ? readings.flatMap { [Tint.of($0.id).color(0.2), Tint.of($0.id).color(1)] } + [.paper] : palette.map(NSColor.init(hex:))
         let view = GlobeView(frame: holder.bounds, charm: look.shaken, colors: colors, zoom: zoom)
         holder.addSubview(view)
         globe = view
@@ -702,7 +701,7 @@ final class PanelView: NSView {
         let rows = dial.hands.enumerated().map { index, hand in
             let tint = index == dial.hands.count - 1 ? Tint.of(dial.provider) : Tint.of(dial.provider).inner
             return (
-                color: tint.color(0.5).blended(withFraction: paler, of: .white) ?? .white, title: hand.title, value: hand.remaining == nil ? "" : value(hand),
+                color: tint.color(0.5).paler(paler), title: hand.title, value: hand.remaining == nil ? "" : value(hand),
                 caption: hand.caption, isLow: !isClock && isLow(hand)
             )
         }
@@ -724,6 +723,10 @@ final class PanelView: NSView {
 
     override var wantsUpdateLayer: Bool { true }
 
+    /// The colors' own. In the display's, the system keeps tables for every color it converts, and more of them the longer
+    /// the card is used: 20 MB after an hour. The window server matches the finished picture to the display instead.
+    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+
     /// Draws into a picture of our own. Left to itself, the system moves a layer this busy to the GPU after a while,
     /// which costs 50 MB and a dropped frame or two.
     override func updateLayer() {
@@ -732,16 +735,16 @@ final class PanelView: NSView {
                 var spot = spot
                 // The light grows a little under the pointer.
                 spot.scale *= 1 + 0.06 * max(0, springs["lift " + dial.provider]?.value ?? 0)
-                return (spot, dial.provider, (dial.isStale ? 0.5 : 1) * (springs["focus " + dial.provider]?.value ?? 1))
+                return (spot, dial.provider, (dial.isStale ? 0.5 : 1) * (springs["glow " + dial.provider]?.value ?? 1))
             }
-        }, lit: lit, spread: min(1, (springs["fold"]?.value ?? 0) / 90), size: size, zoom: zoom)
+        }, lit: lit, size: size, zoom: zoom)
         let scale = (window?.backingScaleFactor ?? 2) * zoom
         let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
         guard width > 0, height > 0 else { return }
         if picture?.width != width || picture?.height != height {
             picture = CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                space: Self.space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
             )
             picture?.translateBy(x: 0, y: Double(height))
@@ -798,13 +801,13 @@ final class PanelView: NSView {
             )
             path.lineWidth = 2.5
             path.lineCapStyle = .round
-            NSColor.white.withAlphaComponent(0.8 * corner).setStroke()
+            NSColor.paper.withAlphaComponent(0.8 * corner).setStroke()
             path.stroke()
         }
         let edge = springs["edge"]?.value ?? 0
         if edge > 0.01 {
             let width = 46 + 16 * edge
-            NSColor.white.withAlphaComponent(0.8 * edge).setFill()
+            NSColor.paper.withAlphaComponent(0.8 * edge).setFill()
             NSBezierPath(
                 roundedRect: NSRect(x: (size.width - width) / 2, y: size.height - 5, width: width, height: 3), xRadius: 1.5, yRadius: 1.5
             ).fill()
@@ -856,7 +859,7 @@ final class PanelView: NSView {
                 let fitting = dial.hands.count < 2 ? 1 : value.count > 3 ? 0.75 : 0.91
                 figure(
                     value, center: NSPoint(x: center.x, y: center.y + spot.figureY * scale),
-                    size: spot.figureSize * scale * fitting, color: !isClock && isLow(dial.tightest) ? .lowText : .white,
+                    size: spot.figureSize * scale * fitting, color: !isClock && isLow(dial.tightest) ? .lowText : .paper,
                     opacity: spot.figureAlpha
                 )
             }
@@ -888,7 +891,7 @@ final class PanelView: NSView {
         guard shown > 0.01 else { return }
         for (index, choice) in choices.enumerated() {
             let center = dot(index), chosen = springs["dot \(choice)"]?.value ?? 0, side = 5 + 0.8 * chosen
-            NSColor.white.withAlphaComponent((0.35 + 0.6 * chosen) * shown).setFill()
+            NSColor.paper.withAlphaComponent((0.35 + 0.6 * chosen) * shown).setFill()
             NSBezierPath(ovalIn: NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)).fill()
         }
     }
@@ -900,12 +903,12 @@ final class PanelView: NSView {
     private var refreshButton: NSRect { moreButton.offsetBy(dx: -28, dy: 0) }
 
     private static let refreshMark: NSImage? = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [.white])))
+        .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [.paper])))
 
     private func draw(_ reading: Reading, now: Double) {
         let left = Metrics.margin, width = openWidth - left * 2
         var row = NSRect(x: left, y: stage + 2, width: width, height: Metrics.detailHeader - 2)
-        NSColor.white.withAlphaComponent(0.18).setFill()
+        NSColor.paper.withAlphaComponent(0.18).setFill()
         NSRect(x: left, y: stage, width: width, height: 0.5).fill()
         text(reading.name, in: row, size: 15, weight: .bold)
         text(
@@ -913,7 +916,7 @@ final class PanelView: NSView {
             in: NSRect(x: left, y: row.minY, width: width - 54, height: row.height), size: 12, side: .right, opacity: 0.76
         )
         for (key, button) in [("refresh", refreshButton), ("more", moreButton)] {
-            NSColor.white.withAlphaComponent(0.16 * (springs["over " + key]?.value ?? 0)).setFill()
+            NSColor.paper.withAlphaComponent(0.16 * (springs["over " + key]?.value ?? 0)).setFill()
             NSBezierPath(roundedRect: button.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8).fill()
         }
         if let mark = Self.refreshMark {
@@ -933,7 +936,7 @@ final class PanelView: NSView {
             )
             NSGraphicsContext.restoreGraphicsState()
         }
-        NSColor.white.withAlphaComponent(0.9).setFill()
+        NSColor.paper.withAlphaComponent(0.9).setFill()
         for dot in 0..<3 {
             let x = moreButton.midX - 7 + Double(dot) * 5.5
             NSBezierPath(ovalIn: NSRect(x: x, y: row.midY - 1.5, width: 3, height: 3)).fill()
@@ -957,7 +960,7 @@ final class PanelView: NSView {
                 let name = max(48, text(quota.name, in: row, size: 13.5, weight: .bold, color: title.color(0.5)) + 8)
                 text(
                     percent(quota.remaining), in: NSRect(x: row.minX + name, y: row.minY, width: row.width - name, height: row.height),
-                    size: 13.5, weight: .bold, color: quota.remaining <= 10 ? .lowText : .white
+                    size: 13.5, weight: .bold, color: quota.remaining <= 10 ? .lowText : .paper
                 )
                 let caption = countdown(quota.resetAt, now: now) + "重置"
                 // Next to its number where the row ends far away.
