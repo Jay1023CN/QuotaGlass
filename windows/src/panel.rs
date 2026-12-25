@@ -482,6 +482,14 @@ impl Panel {
         self.turn((!closing).then_some(i), content, false);
     }
 
+    pub fn close(&mut self, content: &Content) {
+        self.turn(None, content, false);
+    }
+
+    pub fn is_near(&self) -> bool {
+        self.is_near
+    }
+
     pub fn hover(&mut self, over: Hit) {
         let dial = if let Hit::Dial(i) | Hit::Words(i) = over { Some(i) } else { None };
         let button = Some(over).filter(|o| matches!(o, Hit::Refresh | Hit::More));

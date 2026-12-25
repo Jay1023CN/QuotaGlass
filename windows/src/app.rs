@@ -60,9 +60,14 @@ const SCREENS: usize = 17;
 const PROVEN: usize = 18;
 /// A new version is here and waits until nobody uses the card.
 const RESTING: usize = 19;
+/// Nobody has looked at the open detail for a while.
+const UNREAD: usize = 20;
 
 const EVERY: u32 = 5 * 60_000;
 const CAPSULE_TIME: u32 = 6_500;
+/// How long a detail on the desktop stays open once the pointer has left the card, and while it lies still on it.
+const LEFT_OPEN: u32 = 8_000;
+const HELD_OPEN: u32 = 20_000;
 const HALF_A_DAY: u32 = 12 * 60 * 60_000;
 
 /// How large the card can be chosen to be.
@@ -171,6 +176,9 @@ struct App {
     found: Option<Update>,
     /// The new version is downloaded and checked.
     is_ready: bool,
+    /// Where the pointer last was on the screen. Windows also tells of moves that are none.
+    pointed: (i32, i32),
+    is_in_menu: bool,
     /// Since when nobody has been at the card.
     resting: Option<Instant>,
     letter: Option<LetterWindow>,
@@ -256,6 +264,8 @@ impl App {
             job: None,
             found: None,
             is_ready: false,
+            pointed: (0, 0),
+            is_in_menu: false,
             resting: None,
             letter: None,
             escaped: false,
@@ -827,6 +837,7 @@ impl App {
                     c.leave();
                 }
             }
+            UNREAD => self.close_unread(),
             CAPSULE_WAITS => {
                 unsafe { KillTimer(self.main, CAPSULE_WAITS) };
                 self.show_capsule();
@@ -871,6 +882,7 @@ impl App {
             return After::Nothing;
         }
         let is_pinned = self.pinned.as_ref().is_some_and(|p| p.window == window);
+        self.keep_open();
         match self.hit(window, at) {
             Hit::Dial(i) => {
                 let alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
@@ -933,6 +945,7 @@ impl App {
             self.settle_pinned();
         }
         self.laid_out();
+        self.keep_open();
     }
 
     /// The card is where it was put: keep it on its screen, remember it, and look at what is behind it there.
@@ -971,6 +984,31 @@ impl App {
         }
         p.toggle(dial, &content);
         self.save();
+        self.keep_open();
+    }
+
+    /// Someone is at the card, or has just left it: the time an open detail has starts again.
+    fn keep_open(&self) {
+        let mut pointer = POINT::default();
+        unsafe {
+            // A menu may have kept the card from hearing that the pointer left.
+            GetCursorPos(&mut pointer);
+            let is_at = |r: RECT| (r.left..r.right).contains(&pointer.x) && (r.top..r.bottom).contains(&pointer.y);
+            match self.pinned.as_ref().filter(|p| p.is_open()) {
+                Some(p) => _ = SetTimer(self.main, UNREAD, if p.is_near() && is_at(p.frame()) { HELD_OPEN } else { LEFT_OPEN }, None),
+                None => _ = KillTimer(self.main, UNREAD),
+            }
+        }
+    }
+
+    fn close_unread(&mut self) {
+        if !self.is_in_menu && !self.pinned.as_ref().is_some_and(|p| p.is_held() || p.is_carried()) {
+            let content = content!(self);
+            if let Some(p) = &mut self.pinned {
+                p.close(&content);
+            }
+        }
+        self.keep_open();
     }
 
     /// Give up what is being dragged. Returns whether there was anything.
@@ -1055,7 +1093,13 @@ impl App {
             SetCursor(LoadCursorW(null_mut(), cursor));
         }
         track_leave(window);
+        let mut pointed = POINT::default();
+        unsafe { GetCursorPos(&mut pointed) };
+        let has_moved = std::mem::replace(&mut self.pointed, (pointed.x, pointed.y)) != (pointed.x, pointed.y);
         self.hover(window, hit);
+        if has_moved {
+            self.keep_open();
+        }
     }
 
     fn hover(&mut self, window: HWND, over: Hit) {
@@ -1308,8 +1352,13 @@ fn show_menu(owner: HWND) {
         GetCursorPos(&mut at);
         // Without this the menu would not close when something else is clicked.
         SetForegroundWindow(owner);
+        with_app(|app| app.is_in_menu = true);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, null());
         DestroyMenu(menu);
+        with_app(|app| {
+            app.is_in_menu = false;
+            app.keep_open();
+        });
         if chosen > 0 {
             with_app(|app| app.command(chosen as u32, owner));
         }
@@ -1341,7 +1390,11 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
         WM_LBUTTONUP => with_app(|app| app.let_go()).map(|_| After::Nothing),
         WM_CAPTURECHANGED => with_app(|app| app.cancel()).map(|_| After::Nothing),
         WM_MOUSEMOVE => with_app(|app| app.pointer(window, point(lparam))).map(|_| After::Nothing),
-        WM_MOUSELEAVE => with_app(|app| app.hover(window, Hit::Outside)).map(|_| After::Nothing),
+        WM_MOUSELEAVE => with_app(|app| {
+            app.hover(window, Hit::Outside);
+            app.keep_open();
+        })
+        .map(|_| After::Nothing),
         WM_RBUTTONUP if !main => with_app(|app| if app.panel(window).is_some() { After::Menu(window) } else { After::Nothing }),
         WM_KEYDOWN => with_app(|app| app.key(window, wparam as VIRTUAL_KEY)),
         WM_KEYUP if wparam as VIRTUAL_KEY == VK_ESCAPE => with_app(|app| app.escaped = false).map(|_| After::Nothing),

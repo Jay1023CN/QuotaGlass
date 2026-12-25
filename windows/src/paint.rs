@@ -34,8 +34,16 @@ const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 const LOW_TEXT: [f64; 3] = [1.0, 0.74, 0.70];
 /// How strong the light of one provider under the whole card is in the middle, open and closed.
 const POOL: f64 = 0.85 * 0.73;
-/// What is left of the light behind the other dials.
-const BACK: f64 = 0.86;
+/// How much the light behind a dial keeps when the whole card lies in the light of `lit`. Purple turns blue at the far end
+/// of the card and blue turns purple; every other light steps back, or it breaks the color in two.
+fn beside(lit: &str, provider: &str) -> f64 {
+    match (lit, provider) {
+        _ if lit == provider => 1.0,
+        ("antigravity", "codex") | ("codex", "antigravity") => 0.9,
+        _ => 0.45,
+    }
+}
+
 /// Glass without anything behind it.
 const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
 
@@ -1174,11 +1182,10 @@ impl Scene<'_> {
     fn lights(&self) -> Vec<Light> {
         let light = |(dial, pose): (&Dial, &Pose)| {
             let (reach, strength) = match self.lit {
-                // The others' stay back a little, the same open and closed.
                 Some(lit) => {
                     let (from, t) = self.before.unwrap_or((lit, 1.0));
-                    let share = if dial.provider == lit { t } else { 0.0 } + if dial.provider == from { 1.0 - t } else { 0.0 };
-                    (80.0 + 75.0 * pose.place.scale, 0.46 * (BACK + (1.0 - BACK) * share))
+                    let share = beside(from, &dial.provider) * (1.0 - t) + beside(lit, &dial.provider) * t;
+                    (80.0 + 75.0 * pose.place.scale, 0.46 * share)
                 }
                 None => (64.0 + 66.0 * pose.place.scale, 0.52 * pose.presence),
             };
@@ -1204,9 +1211,9 @@ impl Scene<'_> {
             }
             let pool = Light {
                 x: x * 0.5 + width * 0.25,
-                // It grows with the card, so the colors lie the same way in a short one as in a tall one.
+                // High enough to reach behind the dials of a closed card too.
                 y: height * (1.0 - 0.037),
-                reach: (width * 0.95, height * 0.61),
+                reach: (width * 0.95, height + 70.0),
                 strength: POOL,
                 color,
             };
