@@ -1008,7 +1008,7 @@ final class PanelView: NSView {
                 let caption = countdown(quota.resetAt, now: now) + "重置"
                 // Next to its number where the row ends far away.
                 if Metrics.isWide(openWidth) {
-                    text(caption, in: NSRect(x: row.minX + name + 46, y: row.minY, width: row.width - name - 46, height: row.height), size: 13.5, opacity: 0.86)
+                    text(caption, in: NSRect(x: row.minX + name + 49, y: row.minY, width: row.width - name - 49, height: row.height), size: 13.5, opacity: 0.86)
                 } else { text(caption, in: row, size: 13.5, side: .right, opacity: 0.86) }
             case .group(let name): pair(name, "", in: row, weight: .semibold)
             case .note(let title, let value): pair(title, value, in: row, isClose: Metrics.isWide(openWidth))
