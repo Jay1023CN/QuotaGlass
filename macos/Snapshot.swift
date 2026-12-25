@@ -66,23 +66,24 @@ struct QuotaEvent: Decodable, Identifiable {
 
     private var name: String { ["codex": "Codex", "claude": "Claude"][provider] ?? "Antigravity" }
 
+    /// A line in the provider's own detail, which already says its name.
     func title(now: Double) -> String {
         switch kind {
-        case "natural": return "\(name) 到点重置了"
-        case "announced": return provider == "codex" ? "Tibo 重置了 Codex 额度" : "官方重置了 \(name) 额度"
-        case "card": return "已用重置券，\(name) 额度恢复"
-        case "card-likely": return "\(name) 应该是用了重置券"
-        case "card-added": return "\(name) 多了一张重置券"
-        case "card-announced": return "\(name) 发了重置券"
-        case "announcement": return provider == "codex" ? "Tibo 宣布重置 Codex 额度" : "官方宣布重置 \(name) 额度"
+        case "natural": return "到点重置了"
+        case "announced": return provider == "codex" ? "Tibo 重置了额度" : "官方重置了额度"
+        case "card": return "用重置券恢复了"
+        case "card-likely": return "应该是用了重置券"
+        case "card-added": return "多了一张重置券"
+        case "card-announced": return "官方发了重置券"
+        case "announcement": return provider == "codex" ? "Tibo 宣布重置额度" : "官方宣布重置额度"
         case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "预告的重置还没到账"
-        case "schedule-cancelled": return "\(name) 的重置预告取消了"
+        case "schedule-cancelled": return "重置预告取消了"
         case "low": return "\(name) 只剩 \(percent(left ?? 0))"
         case "empty": return "\(name) \(durationMinutes.map(durationName) ?? "")额度用完了"
         case "card-expiring": return "\(name) 重置券快到期了"
         case "public-card-expiring": return "\(name) 官方重置券快到期了"
-        default: return (to ?? 0) >= 95 ? "\(name) 额度提前重置了" : "\(name) 额度变多了"
+        default: return (to ?? 0) >= 95 ? "额度提前重置了" : "额度变多了"
         }
     }
 

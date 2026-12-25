@@ -298,7 +298,8 @@ func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: 
 }
 
 /// What makes the glass look lit rather than gray: each provider's light behind its dial, a deep blue where none of them
-/// reaches, a sheen from above, and a rim that catches it. An open detail lies in the light of its own provider.
+/// reaches, a sheen from above, and a rim that catches it. The whole card lies in the light of the provider whose detail
+/// was opened last, also after it is closed.
 final class LightView: NSView {
     private var lights: [String: CAGradientLayer] = [:]
     private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
@@ -351,9 +352,9 @@ final class LightView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// `spread` is how far the detail of `open` has come out.
+    /// `lit` colors the whole card. `spread` is how far a detail has come out.
     func show(
-        _ dials: [(spot: Spot, provider: String, strength: Double)], open: String?, spread: Double, size: NSSize, zoom: Double
+        _ dials: [(spot: Spot, provider: String, strength: Double)], lit: String?, spread: Double, size: NSSize, zoom: Double
     ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -373,12 +374,12 @@ final class LightView: NSView {
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
-        pool.opacity = isWarm ? Float(spread) : 0
-        depth.opacity = isWarm ? Float(1 - 0.7 * spread) : 1
-        if let open, spread > 0, let dial = dials.first(where: { $0.provider == open }) {
-            if poolColor != open {
-                // From one open detail to the next, the light goes over instead of jumping.
-                if !poolColor.isEmpty, spread > 0.3, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        pool.opacity = isWarm && lit != nil ? 1 : 0
+        depth.opacity = isWarm && lit != nil ? 0.3 : 1
+        if let lit, let dial = dials.first(where: { $0.provider == lit }) {
+            if poolColor != lit {
+                // From one provider to the next, the light goes over instead of jumping.
+                if !poolColor.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                     for key in ["colors", "position"] {
                         let move = CABasicAnimation(keyPath: key)
                         move.fromValue = pool.presentation()?.value(forKeyPath: key) ?? pool.value(forKeyPath: key)
@@ -387,11 +388,11 @@ final class LightView: NSView {
                         pool.add(move, forKey: key)
                     }
                 }
-                poolColor = open
-                Self.shine(pool, Tint.of(open).color(0), strength: 0.62)
+                poolColor = lit
+                Self.shine(pool, Tint.of(lit).color(0), strength: 0.62)
             }
             // Wide and low, brightest under its dial.
-            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: 330 * zoom)
+            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (250 + 80 * spread) * zoom)
             pool.position = CGPoint(x: (dial.spot.x * 0.5 + size.width * 0.25) * zoom, y: 10 * zoom)
         }
         CATransaction.commit()

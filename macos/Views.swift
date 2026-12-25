@@ -303,9 +303,17 @@ final class PanelView: NSView {
             // New lines fade in where the old ones were.
             if shown != nil, shown != id { springs["detail"] = Spring(0, speed: 16) }
             shown = id
+            model.look.lit = id
+            model.keepLook()
         }
         needsDisplay = true
         if window != nil { animate() }
+    }
+
+    /// Whose light the card lies in: the last one opened, and until then the one with the least left.
+    private var lit: String? {
+        readings.first { $0.id == model.look.lit }?.id
+            ?? readings.filter(\.isConnected).min { ($0.headline?.remaining ?? 101) < ($1.headline?.remaining ?? 101) }?.id
     }
 
     /// Skips the opening sweep, for still pictures.
@@ -723,7 +731,7 @@ final class PanelView: NSView {
                 spot.scale *= 1 + 0.06 * max(0, springs["lift " + dial.provider]?.value ?? 0)
                 return (spot, dial.provider, (dial.isStale ? 0.5 : 1) * (springs["focus " + dial.provider]?.value ?? 1))
             }
-        }, open: shown, spread: min(1, (springs["fold"]?.value ?? 0) / 90), size: size, zoom: zoom)
+        }, lit: lit, spread: min(1, (springs["fold"]?.value ?? 0) / 90), size: size, zoom: zoom)
         let scale = (window?.backingScaleFactor ?? 2) * zoom
         let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
         guard width > 0, height > 0 else { return }
