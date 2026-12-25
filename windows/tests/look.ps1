@@ -183,7 +183,8 @@ Click 246 157; Expect 'back to the first dot' 'ring' $usual
 $c = Card; Click 262 125; $d = Card; if ($d.Bottom -le $c.Bottom) { throw 'A click on the small text should open the detail' }
 Point 505 235; Start-Sleep 1; Picture 'detail'
 Click 262 125; $c = Card; Drag 262 125 302 165; Release; Start-Sleep 1; $d = Card; Same 'carried by its small text' "$($d.Left - $c.Left) $($d.Top - $c.Top)" '40 40'
-$corner = 340, 100; Drag 177 20 137 -20; Release; Start-Sleep 1; $corner = 300, 60
+# The last step of the hand has to arrive before the button comes up, or the card stays a step short of where the rest starts.
+$corner = 340, 100; Drag 177 20 137 -20; Start-Sleep -Milliseconds 200; Release; Start-Sleep 1; $corner = 300, 60
 
 # The whole card: carried by its bare glass, caught at the edge, made larger by its corner.
 $gap = 16
