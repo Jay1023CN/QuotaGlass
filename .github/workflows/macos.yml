@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [touch, states, places, widgets, sunset]
+        part: [touch, states, places, widgets, sunset, letters]
     steps:
       - uses: actions/checkout@v4
       - run: ./macos/build.sh

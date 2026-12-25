@@ -13,12 +13,18 @@ private func text(
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingTail
     style.alignment = side == .left ? .left : side == .right ? .right : .center
-    let line = NSAttributedString(string: string, attributes: [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-        .foregroundColor: color.withAlphaComponent(opacity), .paragraphStyle: style,
-    ])
+    let line = Lettering.line(string, size: size, weight: weight, color: color.withAlphaComponent(opacity), style: style)
     let bounds = line.size()
     withShadow {
+        // Words of any height and script share one baseline. Only a line that has to be cut needs its rectangle.
+        guard bounds.width > rect.width || Lettering.trial == "old" else {
+            let spare = rect.width - bounds.width
+            line.draw(with: NSRect(
+                x: rect.minX + (side == .left ? 0 : side == .right ? spare : spare / 2), y: Lettering.baseline(rect.midY, size: size),
+                width: 0, height: 0
+            ), options: [])
+            return
+        }
         line.draw(in: NSRect(x: rect.minX, y: rect.midY - bounds.height / 2, width: rect.width, height: bounds.height))
     }
     return bounds.width
@@ -51,8 +57,8 @@ private struct Words {
         self.key = key
         let full = Self.measure(rows, size: 13.5)
         // A long row takes slightly smaller letters rather than an ellipsis.
-        let (lines, titles, values, plain) = full.width > limit
-            ? Self.measure(rows, size: max(11.5, 13.5 * limit / full.width)) : full
+        let size = full.width > limit ? max(11.5, 13.5 * limit / full.width) : 13.5
+        let (lines, titles, values, plain) = size < 13.5 ? Self.measure(rows, size: size) : full
         let gap = Self.gap
         width = plain
         // Room around the words for their shadow.
@@ -64,6 +70,10 @@ private struct Words {
                 for (index, line) in lines.enumerated() {
                     let middle = margin + Spot.row * (Double(index) + 0.5)
                     func draw(_ text: NSAttributedString, at x: Double) {
+                        if Lettering.trial != "old" {
+                            text.draw(with: NSRect(x: margin + x, y: Lettering.baseline(middle, size: size), width: 0, height: 0), options: [])
+                            return
+                        }
                         text.draw(at: NSPoint(x: margin + x, y: middle - text.size().height / 2))
                     }
                     draw(line.0, at: 0)
@@ -83,10 +93,7 @@ private struct Words {
         _ rows: [Row], size: Double
     ) -> (lines: [Line], titles: Double, values: Double, width: Double) {
         func line(_ string: String, _ weight: NSFont.Weight, _ color: NSColor) -> NSAttributedString {
-            NSAttributedString(string: string, attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-                .foregroundColor: color,
-            ])
+            Lettering.line(string, size: size, weight: weight, color: color)
         }
         let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper), line($0.caption, .medium, .paper.withAlphaComponent(0.76))) }
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0

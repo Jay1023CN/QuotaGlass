@@ -74,6 +74,14 @@ swiftc "$out/sky.swift" -o "$out/sky" && "$out/sky" "$out/sky.png"; wallpaper "$
 sky() { name=$1; shift; start 平时 --date 2027-03-02 "$@"; at click 262 157; sleep 1; at move 262 600; sleep 1; shot "y-$name" 684 374; at click 431 80; sleep 1; shot "y-$name-open" 684 480; at click 431 80; sleep 1; at click 246 157; sleep 1; stop; }
 sky now; sky shaded -glassStyle shaded
 for color in blue orange; do sky $color -backdrop $color; done
+elif [ "$2" = letters ]; then
+wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
+mouse screen 1 0; left=440 top=300
+for look in old plain round; do
+  export QG_LETTERS=$look
+  start 平时 --zoom 1.5 --date 2027-03-02; shot "t-$look-rings" 946 482; at click 393 120; sleep 1; shot "t-$look-detail" 946 624; at click 393 120; sleep 1; at click 417 236; sleep 1; shot "t-$look-spotlight" 946 518; at click 369 236; sleep 1; stop
+  start 两个独立额度池 --zoom 1.5 --date 2027-03-02; at click 646 120; sleep 1; shot "t-$look-pools" 946 700; stop
+done
 elif [ "$2" = places ]; then
 # For the README, half as large again so it stays sharp: an ordinary day, a few festivals and a short film.
 wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
