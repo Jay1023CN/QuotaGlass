@@ -374,7 +374,8 @@ final class LightView: NSView {
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
-        pool.opacity = isWarm && lit != nil ? 1 : 0
+        // Closed, it has the dials' own lights to compete with.
+        pool.opacity = isWarm && lit != nil ? Float(1 - 0.27 * spread) : 0
         depth.opacity = isWarm && lit != nil ? 0.3 : 1
         if let lit, let dial = dials.first(where: { $0.provider == lit }) {
             if poolColor != lit {
@@ -389,10 +390,10 @@ final class LightView: NSView {
                     }
                 }
                 poolColor = lit
-                Self.shine(pool, Tint.of(lit).color(0), strength: 0.62)
+                Self.shine(pool, Tint.of(lit).color(0), strength: 0.85)
             }
             // Wide and low, brightest under its dial.
-            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (250 + 80 * spread) * zoom)
+            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: 330 * zoom)
             pool.position = CGPoint(x: (dial.spot.x * 0.5 + size.width * 0.25) * zoom, y: 10 * zoom)
         }
         CATransaction.commit()
