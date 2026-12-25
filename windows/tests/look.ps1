@@ -342,6 +342,26 @@ if ($reached) {
     $answer = Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\answer.json') -Raw | ConvertFrom-Json
     Same 'the released file is installed' (Hash $installed) $answer.Found.digest
     Running $installed | ForEach-Object { Stop $_ }
+
+    # Asked for in the menu, with nothing done by itself: it says so at once, fetches the new version and puts it in place.
+    function Ask($process) {
+        $c = Card; $script:corner = $c.Left, $c.Top; Point 177 20
+        [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu, update now'
+        1..4 | ForEach-Object { Key 0x26 }; Key 0x0D
+        # The capsules that come up, in order, until the program leaves or has nothing new to say.
+        $said = @(); $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (!$process.HasExited -and $clock.Elapsed.TotalSeconds -lt 40) {
+            foreach ($t in (Frames).Title | Where-Object { $_ -match '更新|下载|最新|GitHub' }) { if ($said -notcontains $t) { $said += $t; Picture "update now, line $($said.Count)" } }
+            Start-Sleep -Milliseconds 30
+        }
+        $said -join ' / '
+    }
+    $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"manualUpdates":true}'; Copy-Item $Program $installed -Force
+    $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
+    Same 'asked for an update' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
+    Start-Sleep 12; Same 'the released file is installed again' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
+    $env:QUOTAGLASS_VERSION = '99.0.0'; $old = Start-Process $Program -PassThru; Start-Sleep 4; Same 'nothing newer' (Ask $old) '正在检查更新 / 已经是最新版 99.0.0'; Stop $old
+    $env:QUOTAGLASS_VERSION = $null
 } else { Note 'GitHub did not answer, so its release was not installed' }
 
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
