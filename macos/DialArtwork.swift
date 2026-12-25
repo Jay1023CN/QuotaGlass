@@ -72,10 +72,10 @@ func withShadow(_ draw: () -> Void) {
 /// A figure with a smaller percent sign, centered as one. Its outlines come from one font size and are scaled from there:
 /// a dial on the move asks for a new size every frame, and the system would keep a font for each of them.
 func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .paper, opacity: Double) {
-    let full = 32.0, font = NSFont.monospacedDigitSystemFont(ofSize: full, weight: .bold)
+    let full = 32.0, font = Lettering.font(full, .bold, isEven: false)
     let line = NSMutableAttributedString(string: value, attributes: [.font: font])
     if value.hasSuffix("%") {
-        let small = NSFont.systemFont(ofSize: full * 0.5, weight: .bold)
+        let small = Lettering.font(full * 0.5, .semibold)
         line.addAttribute(.font, value: small, range: NSRange(location: line.length - 1, length: 1))
     }
     let bounds = line.size()

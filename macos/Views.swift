@@ -4,21 +4,27 @@ import AppKit
 
 private enum Side { case left, center, right }
 
-/// Draws one line, vertically centered in `rect`, and returns its width.
+/// Draws one line, vertically centered in `rect`, and returns its width. `beside` is the size of the words it shares a line with.
 @discardableResult
 private func text(
     _ string: String, in rect: NSRect, size: Double, weight: NSFont.Weight = .medium, side: Side = .left,
-    color: NSColor = .paper, opacity: Double = 1
+    color: NSColor = .paper, opacity: Double = 1, beside: Double? = nil
 ) -> Double {
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingTail
     style.alignment = side == .left ? .left : side == .right ? .right : .center
-    let line = NSAttributedString(string: string, attributes: [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-        .foregroundColor: color.withAlphaComponent(opacity), .paragraphStyle: style,
-    ])
+    let line = Lettering.line(string, size: size, weight: weight, color: color.withAlphaComponent(opacity), style: style)
     let bounds = line.size()
     withShadow {
+        // Words of any height and script share one baseline. Only a line that has to be cut needs its rectangle.
+        guard bounds.width > rect.width else {
+            let spare = rect.width - bounds.width
+            line.draw(with: NSRect(
+                x: rect.minX + (side == .left ? 0 : side == .right ? spare : spare / 2), y: Lettering.baseline(rect.midY, size: beside ?? size),
+                width: 0, height: 0
+            ), options: [])
+            return
+        }
         line.draw(in: NSRect(x: rect.minX, y: rect.midY - bounds.height / 2, width: rect.width, height: bounds.height))
     }
     return bounds.width
@@ -29,10 +35,10 @@ private func text(
 private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium, isClose: Bool = false) {
     if isClose, !value.isEmpty {
         let used = text(name, in: rect, size: 13.5, weight: weight, opacity: 0.86) + 10
-        text(value, in: NSRect(x: rect.minX + used, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: .bold)
+        text(value, in: NSRect(x: rect.minX + used, y: rect.minY, width: rect.width - used, height: rect.height), size: Lettering.size(of: value), weight: .bold, beside: 13.5)
         return
     }
-    let used = value.isEmpty ? 0 : text(value, in: rect, size: 13.5, weight: .bold, side: .right) + 8
+    let used = value.isEmpty ? 0 : text(value, in: rect, size: Lettering.size(of: value), weight: .bold, side: .right, beside: 13.5) + 8
     text(
         name, in: NSRect(x: rect.minX, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: weight,
         opacity: value.isEmpty ? 1 : 0.86
@@ -51,8 +57,8 @@ private struct Words {
         self.key = key
         let full = Self.measure(rows, size: 13.5)
         // A long row takes slightly smaller letters rather than an ellipsis.
-        let (lines, titles, values, plain) = full.width > limit
-            ? Self.measure(rows, size: max(11.5, 13.5 * limit / full.width)) : full
+        let size = full.width > limit ? max(11.5, 13.5 * limit / full.width) : 13.5
+        let (lines, titles, values, plain) = size < 13.5 ? Self.measure(rows, size: size) : full
         let gap = Self.gap
         width = plain
         // Room around the words for their shadow.
@@ -64,7 +70,7 @@ private struct Words {
                 for (index, line) in lines.enumerated() {
                     let middle = margin + Spot.row * (Double(index) + 0.5)
                     func draw(_ text: NSAttributedString, at x: Double) {
-                        text.draw(at: NSPoint(x: margin + x, y: middle - text.size().height / 2))
+                        text.draw(with: NSRect(x: margin + x, y: Lettering.baseline(middle, size: size), width: 0, height: 0), options: [])
                     }
                     draw(line.0, at: 0)
                     draw(line.1, at: titles + gap + values - line.1.size().width)
@@ -82,13 +88,10 @@ private struct Words {
     private static func measure(
         _ rows: [Row], size: Double
     ) -> (lines: [Line], titles: Double, values: Double, width: Double) {
-        func line(_ string: String, _ weight: NSFont.Weight, _ color: NSColor) -> NSAttributedString {
-            NSAttributedString(string: string, attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-                .foregroundColor: color,
-            ])
+        func line(_ string: String, _ weight: NSFont.Weight, _ color: NSColor, size: Double = size) -> NSAttributedString {
+            Lettering.line(string, size: size, weight: weight, color: color)
         }
-        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper), line($0.caption, .medium, .paper.withAlphaComponent(0.76))) }
+        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper, size: Lettering.size(of: $0.value, beside: size)), line($0.caption, .medium, .paper.withAlphaComponent(0.76))) }
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0
         let captions = lines.map { $0.2.size().width }.max() ?? 0
         return (
@@ -896,7 +899,7 @@ final class PanelView: NSView {
             if spot.figureAlpha > 0.01 {
                 let value = value(dial.tightest)
                 // Inside a second ring there is less room, and least for three digits.
-                let fitting = dial.hands.count < 2 ? 1 : value.count > 3 ? 0.75 : 0.91
+                let fitting = dial.hands.count < 2 ? 1.07 : value.count > 3 ? 0.8 : 0.97
                 figure(
                     value, center: NSPoint(x: center.x, y: center.y + spot.figureY * scale),
                     size: spot.figureSize * scale * fitting, color: !isClock && isLow(dial.tightest) ? .lowText : .paper,
@@ -1000,12 +1003,12 @@ final class PanelView: NSView {
                 let name = max(48, text(quota.name, in: row, size: 13.5, weight: .bold, color: title.color(0.5)) + 8)
                 text(
                     percent(quota.remaining), in: NSRect(x: row.minX + name, y: row.minY, width: row.width - name, height: row.height),
-                    size: 13.5, weight: .bold, color: quota.remaining <= 10 ? .lowText : .paper
+                    size: Lettering.size(of: percent(quota.remaining)), weight: .bold, color: quota.remaining <= 10 ? .lowText : .paper, beside: 13.5
                 )
                 let caption = countdown(quota.resetAt, now: now) + "重置"
                 // Next to its number where the row ends far away.
                 if Metrics.isWide(openWidth) {
-                    text(caption, in: NSRect(x: row.minX + name + 46, y: row.minY, width: row.width - name - 46, height: row.height), size: 13.5, opacity: 0.86)
+                    text(caption, in: NSRect(x: row.minX + name + 49, y: row.minY, width: row.width - name - 49, height: row.height), size: 13.5, opacity: 0.86)
                 } else { text(caption, in: row, size: 13.5, side: .right, opacity: 0.86) }
             case .group(let name): pair(name, "", in: row, weight: .semibold)
             case .note(let title, let value): pair(title, value, in: row, isClose: Metrics.isWide(openWidth))
