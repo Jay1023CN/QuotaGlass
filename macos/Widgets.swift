@@ -66,13 +66,17 @@ struct Landing: Equatable {
         let edges = room.insetBy(dx: Widgets.gap, dy: Widgets.gap)
         /// The smallest move that brings one of the card's edges in line with one of the others.
         func line(_ low: KeyPath<NSRect, Double>, _ high: KeyPath<NSRect, Double>, _ first: NSRectEdge, _ last: NSRectEdge) -> (move: Double, guides: [Guide])? {
-            var found: [(move: Double, guides: [Guide])] = [
-                (edges[keyPath: low] - card[keyPath: low], []), (edges[keyPath: high] - card[keyPath: high], []),
-            ]
+            // No part of it goes under the menu bar or the Dock, or off the screen.
+            let below = edges[keyPath: low] - card[keyPath: low], above = edges[keyPath: high] - card[keyPath: high]
+            if below > Widgets.gap { return (below, []) }
+            if above < -Widgets.gap { return (above, []) }
+            var found: [(move: Double, guides: [Guide])] = []
             for widget in widgets {
                 found.append((widget[keyPath: low] - card[keyPath: low], [Guide(edge: first, of: widget)]))
                 found.append((widget[keyPath: high] - card[keyPath: high], [Guide(edge: last, of: widget)]))
             }
+            // A widget comes before the edge of the screen, because it has something to show.
+            found += [(below, []), (above, [])]
             return found.filter { abs($0.move) <= Self.edgeReach }.min { abs($0.move) < abs($1.move) }
         }
         var place = card

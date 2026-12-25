@@ -449,12 +449,13 @@ final class PanelView: NSView {
         }
 
         let isHeart = if !isClock, case .heart = festival?.shape { true } else { false }
+        let isDressed = !isClock && (festival.map { $0.hangs != nil || $0.crown != nil || $0.hasSnow } ?? false)
         for (index, dial) in dials.enumerated() {
             let id = dial.provider
             func place(_ arrangement: Arrangement) -> Spot {
                 Spot(
                     arrangement, index: index, count: dials.count, rows: dial.hands.count,
-                    wordsWidth: words[id]?.width ?? 0, isHeart: isHeart
+                    wordsWidth: words[id]?.width ?? 0, isHeart: isHeart, isDressed: isDressed
                 )
             }
             let goal = pull?.share.map { Spot.between(place(.gauges), place(.rings), $0) } ?? place(arrangement)
@@ -565,7 +566,7 @@ final class PanelView: NSView {
         if isSearching, expanded != nil { setNeedsDisplay(refreshButton) }
         if ease("edge", from: 0, to: pull != nil ? 1 : isAtEdge ? 0.7 : 0, speed: 16, seconds) {
             moving = true
-            setNeedsDisplay(NSRect(x: 0, y: size.height - 12, width: size.width, height: 12))
+            setNeedsDisplay(NSRect(x: 0, y: size.height - 14, width: size.width, height: 14))
         }
         if ease("corner", from: 0, to: stretch != nil ? 1 : isAtCorner ? 0.8 : isInside && !isPulling ? 0.35 : 0, speed: 16, seconds) {
             moving = true
@@ -871,7 +872,8 @@ final class PanelView: NSView {
     }
 
     private func drawDots() {
-        let shown = springs["dots"]?.value ?? 0
+        // The handle of the lower edge takes their place.
+        let shown = (springs["dots"]?.value ?? 0) * (1 - (springs["edge"]?.value ?? 0))
         guard shown > 0.01 else { return }
         for (index, choice) in choices.enumerated() {
             let center = dot(index), chosen = springs["dot \(choice)"]?.value ?? 0, side = 5 + 0.8 * chosen
@@ -985,7 +987,7 @@ final class PanelView: NSView {
     private func words(at point: NSPoint) -> String? { readings.first { wordsArea($0.id).contains(point) }?.id }
 
     private func isEdge(_ point: NSPoint) -> Bool {
-        arrangement != .spotlight && !isClock && point.y > size.height - 8 && point.y < size.height + 4
+        arrangement != .spotlight && !isClock && !choices.indices.contains { isDot($0, at: point) } && point.y > size.height - 8 && point.y < size.height + 4
             && point.x > Metrics.radius && point.x < size.width - Metrics.radius
     }
 

@@ -42,31 +42,32 @@ struct Spot {
 
     static let row = 19.0
 
-    init(_ arrangement: Arrangement, index: Int, count: Int, rows: Int, wordsWidth: Double, isHeart: Bool) {
+    init(_ arrangement: Arrangement, index: Int, count: Int, rows: Int, wordsWidth: Double, isHeart: Bool, isDressed: Bool = false) {
         if arrangement == .spotlight, index > 0 {
-            x = 338
+            x = 326
             y = count < 3 ? 82 : index == 1 ? 47 : 117
             scale = 0.6
             logoSize = 28
             figureSize = 20
             figureAlpha = 0
-            wordsX = 44
+            wordsX = 40
             wordsY = -Self.row * Double(rows) / 2
         } else {
             // Where the words begin, under the dial or to its right.
             var words = NSPoint.zero
             switch arrangement {
             case .spotlight:
-                (x, y, scale) = (84, 82, 1.28)
-                words = NSPoint(x: 80, y: -Self.row * Double(rows) / 2)
+                (x, y, scale) = (79, 82, isDressed ? 1.1 : 1.21)
+                words = NSPoint(x: 72, y: -Self.row * Double(rows) / 2)
                 (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             case .gauges:
-                (y, scale) = (76, 1.15)
+                (y, scale) = (76, isDressed ? 1.04 : 1.15)
                 words = NSPoint(x: -wordsWidth / 2, y: 34)
                 (opening, logoY, logoSize, figureY, figureSize) = (1, -19.5, 17, 5, 28)
             case .rings:
-                (y, scale) = (61, 0.96)
-                words = NSPoint(x: -wordsWidth / 2, y: 54)
+                // What hangs around a dressed ring needs room above it and above the words.
+                (y, scale) = isDressed ? (63, 0.84) : (61, 0.96)
+                words = NSPoint(x: -wordsWidth / 2, y: 115 - y)
                 (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             }
             if arrangement != .spotlight { x = Self.column(index, of: count, width: arrangement.width(count)) }
