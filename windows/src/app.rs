@@ -910,10 +910,9 @@ impl App {
     fn hold(&mut self, window: HWND, take: impl FnOnce(&mut Panel, POINT, &Screen, &Content)) {
         let content = content!(self);
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window) else { return };
-        let mut at = POINT::default();
+        let at = message_point();
         self.escaped = false;
         unsafe {
-            GetCursorPos(&mut at);
             // Forget an Escape from before.
             GetAsyncKeyState(VK_ESCAPE as i32);
             SetCapture(window);
@@ -925,8 +924,7 @@ impl App {
         let content = content!(self);
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.is_held()) else { return };
         // The button may come up before Windows has told of the last bit of the way.
-        let mut at = POINT::default();
-        unsafe { GetCursorPos(&mut at) };
+        let at = message_point();
         p.drag_to(at, &system::screen_at(at), &content);
         let zoom = p.zoom();
         let clicked = p.release(&content);
@@ -1363,6 +1361,11 @@ fn show_menu(owner: HWND) {
             with_app(|app| app.command(chosen as u32, owner));
         }
     }
+}
+
+/// Where on the screen the pointer was when the button went down or came up. On a busy computer it has moved on since.
+fn message_point() -> POINT {
+    point(unsafe { GetMessagePos() } as LPARAM)
 }
 
 fn point(lparam: LPARAM) -> POINT {
