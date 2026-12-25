@@ -217,21 +217,25 @@ pub fn detect_events(
         };
 
         if let Some(old) = old {
+            let announced = latest.filter(|l| {
+                l.kind == "regular" && l.at > now - 3.0 * DAY && old.explained_by.as_ref() != Some(&l.id)
+            });
             // Deadlines are rounded, and a reading may fall just before one.
-            let on_time = |before: &Reading| before.reset_at <= now + MINUTE;
+            // An unknown one was probably reached, unless something else explains it.
+            let on_time = |w: &Quota| {
+                old.windows.get(&w.id).is_some_and(|before| before.reset_at <= now + MINUTE)
+                    || w.reset_unknown && (announced.is_none() || w.minutes() <= 1440)
+            };
             let risen = longest(p.windows.iter().filter(|w| {
                 live && old.windows.get(&w.id).is_some_and(|before| {
                     // A short window coming back on time is routine.
-                    w.remaining - before.remaining >= 5.0 && (!on_time(before) || w.minutes() > 1440)
+                    w.remaining - before.remaining >= 5.0 && (!on_time(w) || w.minutes() > 1440)
                 })
             }));
             if let Some(w) = risen {
                 let before = &old.windows[&w.id];
-                let announced = latest.filter(|l| {
-                    l.kind == "regular" && l.at > now - 3.0 * DAY && old.explained_by.as_ref() != Some(&l.id)
-                });
                 let unused = card.filter(|c| old.used_card.as_ref() != Some(&c.id));
-                let kind = if on_time(before) {
+                let kind = if on_time(w) {
                     "natural"
                 } else if count.is_some_and(|c| old.cards.is_some_and(|o| o > c)) {
                     "card"
@@ -294,7 +298,7 @@ pub fn detect_events(
                     found.push(Event {
                         duration_minutes: w.duration_minutes,
                         left: Some(w.remaining),
-                        reset_at: Some(w.reset_at),
+                        reset_at: w.known_reset(),
                         runs_out_at: w.runs_out_at(),
                         ..event(if empty.is_some() { "empty" } else { "low" })
                     });

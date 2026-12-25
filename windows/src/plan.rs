@@ -23,6 +23,9 @@ pub struct Quota {
     pub reset_at: f64,
     pub duration_minutes: Option<i64>,
     pub observed_at: f64,
+    /// Nobody said when it resets: `reset_at` is only the latest moment it can be.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset_unknown: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,6 +43,7 @@ impl Quota {
             reset_at: reset.filter(|r| *r > 0.0)?,
             duration_minutes: minutes,
             observed_at: at,
+            reset_unknown: false,
             group: None,
             plan: None,
         })
@@ -48,6 +52,10 @@ impl Quota {
     /// When the allowance runs out, if that comes before the reset.
     pub fn runs_out_at(&self) -> Option<f64> {
         self.plan.as_ref()?.eta.filter(|eta| *eta < self.reset_at)
+    }
+
+    pub fn known_reset(&self) -> Option<f64> {
+        (!self.reset_unknown).then_some(self.reset_at)
     }
 
     pub fn budget(&self) -> Option<f64> {
@@ -100,6 +108,9 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
     let (left, deadline) = (window.remaining, window.reset_at);
     if deadline <= now {
         return plan("awaiting-reset", deadline, None, None);
+    }
+    if window.reset_unknown && left > 0.0 {
+        return plan("measuring", deadline, None, None);
     }
     let budget = (left * ((next_midnight(now) - now) / (deadline - now)).min(1.0)).clamp(0.0, left);
     if left == 0.0 {

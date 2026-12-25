@@ -38,8 +38,8 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
     let previous = previous.unwrap_or_default();
     let Readings { mut providers, feeds } = readings;
     for p in &mut providers {
+        let old = previous.providers.iter().find(|x| x.id == p.id);
         if p.status == "unavailable" {
-            let old = previous.providers.iter().find(|x| x.id == p.id);
             let kept: Vec<Quota> = old.into_iter().flat_map(|o| &o.windows).filter(|w| w.reset_at > now).cloned().collect();
             if !kept.is_empty() {
                 p.status = "stale".into();
@@ -51,6 +51,7 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
             p.bank_plan = bank_plan(weekly, p.banked.as_ref(), history, now);
         }
         for w in &mut p.windows {
+            keep_known_reset(w, old, now);
             w.plan = Some(forecast(w, history, now));
         }
     }
@@ -71,6 +72,14 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
         baseline: Some(baseline),
         events,
         ..Default::default()
+    }
+}
+
+/// A reset time read earlier holds for a reading without one, until it passes or the quota comes back before it.
+fn keep_known_reset(w: &mut Quota, old: Option<&Provider>, now: f64) {
+    let same = |o: &&Quota| o.id == w.id && !o.reset_unknown && o.reset_at > now && w.remaining < o.remaining + 5.0;
+    if let Some(known) = old.filter(|_| w.reset_unknown).and_then(|o| o.windows.iter().find(same)) {
+        (w.reset_at, w.reset_unknown) = (known.reset_at, false);
     }
 }
 
@@ -139,4 +148,30 @@ pub fn demo(now: f64) -> State {
         ..Default::default()
     });
     state
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reading_without_a_reset_time() {
+        let now = 1_798_170_000_000.0;
+        let week = |used, reset: Option<f64>| {
+            let q = Quota::new("claude:seven_day".into(), "7d", Some(used), Some(reset.unwrap_or(now + 168.0 * HOUR)), Some(10080), now).unwrap();
+            Readings { providers: vec![provider("claude", "live", vec![Quota { reset_unknown: reset.is_none(), ..q }])], feeds: Feeds::new() }
+        };
+        let known = |s: &State| s.providers[0].windows[0].known_reset();
+        let first = assemble(week(42.0, None), None, &[], now);
+        assert_eq!((known(&first), first.providers[0].windows[0].budget()), (None, None));
+        let text = serde_json::to_string(&first).unwrap();
+        let later = assemble(week(1.0, None), serde_json::from_str(&text).ok(), &[], now + HOUR);
+        assert_eq!(later.events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["natural"]);
+
+        // Once it was read, it stays, until the quota is back early.
+        let read = assemble(week(42.0, Some(now + 60.0 * HOUR)), None, &[], now);
+        let next = assemble(week(43.0, None), Some(read), &[], now + HOUR);
+        assert_eq!(known(&next), Some(now + 60.0 * HOUR));
+        assert_eq!(known(&assemble(week(1.0, None), Some(next), &[], now + 2.0 * HOUR)), None);
+    }
 }

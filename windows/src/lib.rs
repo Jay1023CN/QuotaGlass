@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod charms;
 pub mod festival;
 pub mod layout;
