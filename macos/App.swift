@@ -428,6 +428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             updates.start()
             let arguments = CommandLine.arguments
+            if arguments.contains("--update-now") { updates.check() }
             if let index = arguments.firstIndex(of: "--update"), arguments.count > index + 2 {
                 updates.install(archive: URL(fileURLWithPath: arguments[index + 1]), version: arguments[index + 2])
             }
@@ -627,6 +628,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return entry
         }
         add(model.refreshing ? "正在刷新…" : "刷新额度", #selector(refresh), enabled: !model.refreshing)
+        add(updates.waiting.map { "立即更新到 \($0)" } ?? "立即更新", #selector(checkUpdates), enabled: !model.demo)
         menu.addItem(.separator())
         let readings = model.readings(now: Date().timeIntervalSince1970 * 1000), count = model.visible(readings).count
         for arrangement in Arrangement.allCases where arrangement != .spotlight || count > 1 {
@@ -677,11 +679,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             entry.representedObject = page
         }
         menu.addItem(withTitle: "重置公告", action: nil, keyEquivalent: "").submenu = newsMenu
-        if let version = updates.waiting {
-            add("现在更新到 \(version)", #selector(checkUpdates))
-        } else {
-            add("检查更新", #selector(checkUpdates), enabled: !model.demo)
-        }
         add("自动安装更新", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo)
         add("更新日志", #selector(openUpdateNotes))
         menu.addItem(.separator())

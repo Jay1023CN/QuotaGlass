@@ -12,6 +12,8 @@ final class Updates {
     private let queue = DispatchQueue(label: "com.quotaglass.updates")
     private let defaults = UserDefaults.standard
     private var checking = false
+    /// Someone chose the menu item while a look was already under way.
+    private var askedMeanwhile = false
     private var timers: [Timer] = []
     /// A newer version that is not installed yet, and whether it is downloaded and checked.
     private(set) var waiting: String?
@@ -68,7 +70,8 @@ final class Updates {
     /// `asked` comes from the menu: it answers, and installs right away.
     func check(asked: Bool = true) {
         if asked, let staged { return swap(staged) }
-        guard !checking else { return }
+        if asked { say("正在检查更新") }
+        guard !checking else { return askedMeanwhile = askedMeanwhile || asked }
         checking = true
         let automatic = automaticallyInstalls, refused = defaults.string(forKey: "refusedUpdate")
         queue.async {
@@ -93,6 +96,11 @@ final class Updates {
                 let isNew = self.waiting != found?.version
                 self.waiting = found?.version
                 self.staged = staged
+                if self.askedMeanwhile {
+                    self.askedMeanwhile = false
+                    // Ready, or look again: this look may have skipped a version that only a person may retry.
+                    if !asked { return staged.map(self.swap) ?? self.check() }
+                }
                 if asked {
                     if let problem { self.say(problem) } else if let staged { self.swap(staged) } else { self.say("已经是最新版 \(Self.installed)") }
                 } else if let found, isNew, !automatic { self.say("新版 \(found.version) 可以更新，右键图标") }
