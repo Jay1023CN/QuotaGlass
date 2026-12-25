@@ -902,6 +902,15 @@ pub struct Sheet {
     parts: Vec<(Area, Part)>,
     /// Dials were passing over each other last time.
     is_untidy: bool,
+    /// The glass with the lights on it, kept once they stay the same from one frame to the next.
+    lit: Option<Canvas>,
+}
+
+/// What a panel showed when it came to rest, without any of its pixels: Windows keeps those of the window itself.
+pub struct Still {
+    size: (usize, usize),
+    lights: Vec<Light>,
+    parts: Vec<(Area, Part)>,
 }
 
 impl Sheet {
@@ -921,13 +930,21 @@ impl Sheet {
             }
         }
         glass(&mut fresh, missing, size, RADIUS, scale, grows_up, backdrop);
-        Sheet { glass: fresh, lights: Vec::new(), grows_up, parts: Vec::new(), is_untidy: false }
+        Sheet { glass: fresh, lights: Vec::new(), grows_up, parts: Vec::new(), is_untidy: false, lit: None }
     }
 }
 
 impl Sheet {
+    /// Let go of the pixels.
+    pub fn rest(self) -> Option<Still> {
+        (!self.is_untidy).then_some(Still { size: (self.glass.width, self.glass.height), lights: self.lights, parts: self.parts })
+    }
+
     /// A piece of the glass with each provider's light on it.
     fn lit(&self, area: Area, scale: f64) -> Canvas {
+        if let Some(lit) = &self.lit {
+            return lit.piece(area);
+        }
         let mut piece = self.glass.piece(area);
         for light in &self.lights {
             let (x, y) = ((MARGIN + light.x) * scale - area.left as f64, (MARGIN + light.y) * scale - area.top as f64);
@@ -1193,6 +1210,11 @@ impl Scene<'_> {
         if self.grows_up { 3.5 } else { self.size.1 - 3.5 }
     }
 
+    /// Nothing has changed since `still`.
+    pub fn is_same(&self, ink: &mut Ink, still: &Still) -> bool {
+        !self.is_loose && pixel_size(self.size, ink.scale) == still.size && self.lights() == still.lights && self.parts(ink) == still.parts
+    }
+
     /// Bring `picture` up to date, drawing only what changed since last time. Returns the area touched.
     /// Without a sheet, everything is new: pass none when the picture, the backdrop or the scale is.
     pub fn paint(&self, ink: &mut Ink, backdrop: Option<&Backdrop>, sheet: &mut Option<Sheet>, picture: &mut [[u8; 4]]) -> Option<Area> {
@@ -1207,7 +1229,7 @@ impl Scene<'_> {
         let parts = self.parts(ink);
         let lights = self.lights();
         if sheet.lights != lights {
-            (sheet.lights, sheet.is_untidy) = (lights, true);
+            (sheet.lights, sheet.is_untidy, sheet.lit) = (lights, true, None);
         }
         if self.is_loose {
             // Dials pass over each other, so everything goes down in order.
@@ -1228,7 +1250,11 @@ impl Scene<'_> {
         // A part that went away leaves bare glass, and one that reaches into a new one's place is drawn there again.
         let gone = sheet.parts.iter().map(|p| p.0).filter(|area| !parts.iter().any(|(a, _)| a == area));
         let new = parts.iter().filter(|part| !sheet.parts.contains(part)).map(|p| p.0);
-        for area in gone.chain(new).collect::<Vec<_>>() {
+        let changed: Vec<_> = gone.chain(new).collect();
+        if touched.is_none() && !changed.is_empty() && sheet.lit.is_none() {
+            sheet.lit = Some(sheet.lit(sheet.glass.area(), scale));
+        }
+        for area in changed {
             let mut piece = sheet.lit(area, scale);
             for (_, part) in parts.iter().filter(|p| p.0.overlaps(area)) {
                 self.draw(part, (area.left, area.top), &mut piece, ink);

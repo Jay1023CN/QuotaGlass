@@ -154,6 +154,8 @@ struct App {
     refresh: Option<(Child, Instant)>,
     /// The running refresh was asked for, as opposed to the one every five minutes.
     asked: bool,
+    /// How many refreshes in a row found the same as before.
+    quiet: u32,
     /// What each ring showed last.
     seen: RefCell<HashMap<String, f64>>,
     popup: Option<Panel>,
@@ -241,6 +243,7 @@ impl App {
             options,
             refresh: None,
             asked: false,
+            quiet: 0,
             seen: RefCell::default(),
             popup: None,
             popup_closed: None,
@@ -281,7 +284,7 @@ impl App {
             return;
         }
         // A short process of its own does the reading, so its memory goes back to Windows each time.
-        let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").creation_flags(0x0800_0000).spawn());
+        let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").args(asked.then_some("--asked")).creation_flags(0x0800_0000).spawn());
         match started {
             Ok(child) => (self.refresh, self.asked) = (Some((child, Instant::now())), asked),
             Err(_) => self.failed(),
@@ -297,7 +300,13 @@ impl App {
         let Some((mut child, _)) = self.refresh.take() else { return };
         if child.wait().is_ok_and(|status| status.success()) {
             self.failure = None;
-            self.state = read_json(&state_file()).or(self.state.take());
+            let old = self.state.take();
+            self.state = read_json(&state_file());
+            let shares = |s: &Option<State>| -> Vec<(String, f64)> {
+                s.iter().flat_map(|s| &s.providers).flat_map(|p| &p.windows).map(|w| (w.id.clone(), w.used)).collect()
+            };
+            self.quiet = if shares(&self.state) == shares(&old) { self.quiet + 1 } else { 0 };
+            self.state = self.state.take().or(old);
         } else {
             self.failed();
         }
@@ -312,9 +321,10 @@ impl App {
             }
             return;
         }
-        // Away from the computer, half an hour between looks is enough.
+        // Away from the computer, half an hour between looks is enough, and ten minutes while nothing is used.
         let age = self.state.as_ref().map_or(f64::MAX, |s| when::now() - s.updated_at);
-        if system::idle_minutes() < 30 || age > 29.0 * MINUTE {
+        let pause = if system::idle_minutes() >= 30 { 29.0 } else if self.quiet >= 6 { 9.0 } else { 0.0 };
+        if age > pause * MINUTE {
             self.refresh(false);
         }
     }
@@ -818,6 +828,9 @@ impl App {
                     self.look_behind_pinned();
                 } else {
                     self.redraw();
+                }
+                if let Some(p) = self.panel(window) {
+                    p.rest();
                 }
             }
             _ => {}

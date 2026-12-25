@@ -150,7 +150,8 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
     plan(if eta < deadline { "depleting" } else { "lasts-to-reset" }, deadline, Some(eta), Some(budget))
 }
 
-fn bin(q: &Quota) -> i64 {
+/// The quarter hour a reading belongs to.
+pub fn bin(q: &Quota) -> i64 {
     (q.observed_at / (15.0 * MINUTE)).floor() as i64
 }
 

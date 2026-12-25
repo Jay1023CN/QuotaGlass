@@ -24,7 +24,7 @@ fn main() -> std::process::ExitCode {
         Some("--check-update" | "--download-update") => {}
         Some("--refresh") => {
             system::end_children_with_me();
-            if refresh::run(system::fetch).is_err() {
+            if refresh::run(system::fetch, arguments.iter().any(|a| a == "--asked")).is_err() {
                 return 1.into();
             }
         }

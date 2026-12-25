@@ -439,6 +439,11 @@ foreach ($mood in 'warm', 'deep') {
     Drag 265 60 (265 - $c.Left + 24) (60 - $c.Top + 27); Start-Sleep -Milliseconds 300; Picture "$folder in the hand"; Release; Start-Sleep 1; Picture "$folder landed"
     $c = Card 1.5; Same "$mood, landed" "$($c.Left) $($c.Top)" '16 16'
     Work $p "$mood, at rest" 3; Memory $p "$mood, after all this"
+    if ($mood -eq 'warm') {
+        # Left alone, it lets go of its pixels. Windows still shows them, and the next touch draws them again.
+        Portrait 'before the rest'; Start-Sleep 65; Portrait 'resting'; Memory $p 'resting'; Work $p 'resting' 40
+        Portrait 'touched after the rest' ($c.Left + 180) ($c.Top + 120) 700; Memory $p 'touched after the rest'
+    }
     Stop $p
 }
 [void][Display]::Set($start.Width, $start.Height)

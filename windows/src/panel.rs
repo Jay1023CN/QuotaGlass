@@ -254,6 +254,9 @@ pub struct Panel {
     /// The canvas corner the picture behind starts at, in screen pixels, and its scale.
     behind: ((i32, i32), f64),
     sheet: Option<Sheet>,
+    /// What the window shows while neither its picture nor the sheet is kept.
+    still: Option<Still>,
+    drawn_at: Instant,
     picture: Option<Picture>,
     /// Where and how strongly the picture was last shown.
     shown: (i32, i32, f64),
@@ -372,7 +375,7 @@ impl Panel {
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
-            clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
+            clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None, still: None, drawn_at: now,
             picture: None, shown: (0, 0, 0.0), sky: None,
         };
         panel.notice(content);
@@ -538,7 +541,7 @@ impl Panel {
             if let Some(ink) = &mut self.ink {
                 ink.rescale(scale);
             }
-            self.sheet = None;
+            self.renew();
             self.move_on();
         }
     }
@@ -598,7 +601,7 @@ impl Panel {
         let carry = self.carry.take();
         if self.stretch.take().is_some() {
             // The wide picture was only needed on the way.
-            self.sheet = None;
+            self.renew();
         }
         if let Some(landing) = carry.as_ref().filter(|c| c.is_moving).and_then(|c| c.landing) {
             self.slide_to(landing.shift);
@@ -718,7 +721,8 @@ impl Panel {
     pub fn has_landed(&mut self) -> bool {
         let has_landed = self.slide.as_ref().is_some_and(|s| s.x.is_resting() && s.y.is_resting());
         if has_landed {
-            (self.slide, self.mark, self.sheet) = (None, None, None);
+            (self.slide, self.mark) = (None, None);
+            self.renew();
         }
         has_landed
     }
@@ -885,18 +889,32 @@ impl Panel {
         if picture.is_some() && (self.behind != (at, scale) || !picture.as_ref().zip(self.backdrop.as_ref()).is_some_and(|(a, b)| a.is_like(b))) {
             self.backdrop = picture;
             self.behind = (at, scale);
-            self.sheet = None;
+            self.renew();
         }
     }
 
     pub fn forget_backdrop(&mut self) {
         self.backdrop = None;
-        self.sheet = None;
+        self.renew();
     }
 
     /// Draw the glass itself again.
     pub fn repaint(&mut self) {
-        self.sheet = None;
+        self.renew();
+    }
+
+    fn renew(&mut self) {
+        (self.sheet, self.still) = (None, None);
+    }
+
+    /// Once nothing has changed for a while, let go of all pixels. The next change draws them again.
+    pub fn rest(&mut self) {
+        if self.is_moving || self.is_held() || self.is_carried() || self.is_open || self.drawn_at.elapsed().as_secs() < 10 {
+            return;
+        }
+        if let Some(still) = self.sheet.take().and_then(Sheet::rest) {
+            (self.still, self.picture, self.ink) = (Some(still), None, None);
+        }
     }
 
     /// Move one value toward its target. Returns whether it is still on its way.
@@ -1222,26 +1240,32 @@ impl Panel {
             let view = (((left - margin - x) as f64 / scale, (top - margin - y) as f64 / scale), self.scale / scale, content.tint);
             // While the card is carried, everything behind it moves.
             if (self.carry.is_some() || self.slide.is_some() || self.stretch.is_some() || b.tint != content.tint) && (b.offset, b.zoom, b.tint) != view {
-                self.sheet = None;
+                (self.sheet, self.still) = (None, None);
             }
             (b.offset, b.zoom, b.tint) = view;
+        }
+        let place = (left - margin, top - margin, self.alpha());
+        let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
+        if let Some(still) = self.still.take() {
+            if place == self.shown && self.scene(content, |s| s.is_same(&mut ink, &still)) {
+                (self.still, self.ink) = (Some(still), Some(ink));
+                return;
+            }
         }
         if self.picture.as_ref().is_none_or(|p| (p.width, p.height) != (width, height)) {
             self.picture = Picture::new(width, height);
         }
         // Taken out while the scene borrows the rest of the panel.
         let Some(mut picture) = self.picture.take() else { return };
-        let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
         let mut sheet = self.sheet.take();
         let touched = self.scene(content, |s| {
             s.paint(&mut ink, self.backdrop.as_ref(), &mut sheet, picture.pixels_mut())
         });
         (self.ink, self.sheet) = (Some(ink), sheet);
 
-        let place = (left - margin, top - margin, self.alpha());
         if touched.is_some() || place != self.shown {
             present(self.window, &picture, place.0, place.1, place.2, touched);
-            self.shown = place;
+            (self.shown, self.drawn_at) = (place, Instant::now());
         }
         self.picture = Some(picture);
         self.throw_confetti();
