@@ -89,7 +89,7 @@ for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   start 平时; at click 262 80; sleep 1; shot "w-$name" 684 460; stop
   start 平时 -backdrop deep; shot "bc-$name" 684 374; at click 262 80; sleep 1; shot "b-$name" 684 460; stop
 done
-start 平时; at right 180 170; sleep 1.5; screencapture -x "$out/menu.png"; stop
+start 平时; at right 180 100; sleep 1.5; screencapture -x "$out/menu.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
 mouse click $((left + 262)) $((height - dock - 125)); sleep 1; screencapture -x "$out/low-closed.png"; stop
 # The card has to stay in sight when the screen changes its size, near whichever edges it was.
