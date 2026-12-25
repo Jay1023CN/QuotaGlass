@@ -70,15 +70,15 @@ final class Updates {
     /// `asked` comes from the menu: it answers, and installs right away.
     func check(asked: Bool = true) {
         if asked, let staged { return swap(staged) }
-        if asked { say("正在检查更新") }
+        if asked, !askedMeanwhile { say("正在检查更新") }
         guard !checking else { return askedMeanwhile = askedMeanwhile || asked }
+        askedMeanwhile = false
         checking = true
         let automatic = automaticallyInstalls, refused = defaults.string(forKey: "refusedUpdate")
         queue.async {
             var found: Release?, staged: Staged?, problem: String?
             do {
-                let data = try Self.fetch("https://api.github.com/repos/\(Self.repository)/releases?per_page=12")
-                found = try JSONDecoder().decode([Release].self, from: data).filter {
+                found = try Self.releases().filter {
                     !$0.draft && !$0.prerelease
                         && $0.assets.contains { $0.name == Self.assetName && $0.digest != nil }
                         && $0.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
@@ -96,11 +96,9 @@ final class Updates {
                 let isNew = self.waiting != found?.version
                 self.waiting = found?.version
                 self.staged = staged
-                if self.askedMeanwhile {
-                    self.askedMeanwhile = false
-                    // Ready, or look again: this look may have skipped a version that only a person may retry.
-                    if !asked { return staged.map(self.swap) ?? self.check() }
-                }
+                // Ready, or look again: this look may have skipped a version that only a person may retry.
+                if self.askedMeanwhile, !asked { return staged.map(self.swap) ?? self.check() }
+                self.askedMeanwhile = false
                 if asked {
                     if let problem { self.say(problem) } else if let staged { self.swap(staged) } else { self.say("已经是最新版 \(Self.installed)") }
                 } else if let found, isNew, !automatic { self.say("新版 \(found.version) 可以更新，右键图标") }
@@ -161,9 +159,29 @@ final class Updates {
     private static let previous = folder.appendingPathComponent("previous.app")
     private static let alive = folder.appendingPathComponent("alive")
 
-    private static func fetch(_ url: String, to file: URL? = nil) throws -> Data {
+    /// The API answers only 60 times an hour for everyone behind one address, which a shared proxy uses up. The pages have
+    /// no such limit, so they say what the newest version is when the API does not.
+    private static func releases() throws -> [Release] {
+        if let data = try? fetch("https://api.github.com/repos/\(repository)/releases?per_page=12"),
+           let releases = try? JSONDecoder().decode([Release].self, from: data) { return releases }
+        let pages = "https://github.com/\(repository)/releases"
+        let address = String(decoding: try fetch("\(pages)/latest", reading: "%{url_effective}"), as: UTF8.self)
+        guard let tag = address.components(separatedBy: "/tag/").last, tag != address,
+              tag.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
+        else { throw Problem("没有查到新版本，稍后再试") }
+        let page = String(decoding: try fetch("\(pages)/expanded_assets/\(tag)"), as: UTF8.self)
+        guard let name = page.range(of: assetName),
+              let digest = page.range(of: "sha256:[0-9a-f]{64}", options: .regularExpression, range: name.upperBound..<page.endIndex)
+        else { throw Problem("没有查到新版本，稍后再试") }
+        let asset = Release.Asset(name: assetName, digest: String(page[digest]))
+        return [Release(tag_name: tag, assets: [asset], draft: false, prerelease: false)]
+    }
+
+    /// `reading` asks for something about the answer, such as where it came from, in place of its text.
+    private static func fetch(_ url: String, to file: URL? = nil, reading: String? = nil) throws -> Data {
         var arguments = ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", file == nil ? "15" : "120"]
         if let file { arguments += ["--output", file.path] }
+        if let reading { arguments += ["--output", "/dev/null", "--write-out", reading] }
         do { return try run("/usr/bin/curl", arguments + [url]) }
         catch { throw Problem("连不上 GitHub，稍后再试") }
     }

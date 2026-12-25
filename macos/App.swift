@@ -428,7 +428,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             updates.start()
             let arguments = CommandLine.arguments
-            if arguments.contains("--update-now") { updates.check() }
+            if arguments.contains("--update-now") {
+                let say = updates.say
+                updates.say = { print($0); fflush(stdout); say($0) }
+                updates.check()
+            }
             if let index = arguments.firstIndex(of: "--update"), arguments.count > index + 2 {
                 updates.install(archive: URL(fileURLWithPath: arguments[index + 1]), version: arguments[index + 2])
             }
