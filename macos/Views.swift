@@ -303,9 +303,17 @@ final class PanelView: NSView {
             // New lines fade in where the old ones were.
             if shown != nil, shown != id { springs["detail"] = Spring(0, speed: 16) }
             shown = id
+            model.look.lit = id
+            model.keepLook()
         }
         needsDisplay = true
         if window != nil { animate() }
+    }
+
+    /// Whose light the card lies in: the last one opened, and until then the one with the least left.
+    private var lit: String? {
+        readings.first { $0.id == model.look.lit }?.id
+            ?? readings.filter(\.isConnected).min { ($0.headline?.remaining ?? 101) < ($1.headline?.remaining ?? 101) }?.id
     }
 
     /// Skips the opening sweep, for still pictures.
@@ -688,14 +696,16 @@ final class PanelView: NSView {
     private func isLow(_ hand: Hand) -> Bool { (hand.remaining ?? 100) <= 10 }
 
     private func write(_ dial: Dial) {
+        // In light of its own color, a title has to be paler to stand out.
+        let paler = dial.provider == lit && light?.backdrop == .warm ? 0.55 : 0
         let rows = dial.hands.enumerated().map { index, hand in
             let tint = index == dial.hands.count - 1 ? Tint.of(dial.provider) : Tint.of(dial.provider).inner
             return (
-                color: tint.color(0.5), title: hand.title, value: hand.remaining == nil ? "" : value(hand),
+                color: tint.color(0.5).blended(withFraction: paler, of: .white) ?? .white, title: hand.title, value: hand.remaining == nil ? "" : value(hand),
                 caption: hand.caption, isLow: !isClock && isLow(hand)
             )
         }
-        let key = rows.map { "\($0.title) \($0.value) \($0.caption)" }.joined(separator: "/")
+        let key = rows.map { "\($0.title) \($0.value) \($0.caption)" }.joined(separator: "/") + " \(paler)"
         if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: 146) }
     }
 
@@ -723,7 +733,7 @@ final class PanelView: NSView {
                 spot.scale *= 1 + 0.06 * max(0, springs["lift " + dial.provider]?.value ?? 0)
                 return (spot, dial.provider, (dial.isStale ? 0.5 : 1) * (springs["focus " + dial.provider]?.value ?? 1))
             }
-        }, open: shown, spread: min(1, (springs["fold"]?.value ?? 0) / 90), size: size, zoom: zoom)
+        }, lit: lit, spread: min(1, (springs["fold"]?.value ?? 0) / 90), size: size, zoom: zoom)
         let scale = (window?.backingScaleFactor ?? 2) * zoom
         let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
         guard width > 0, height > 0 else { return }

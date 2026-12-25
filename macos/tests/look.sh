@@ -110,6 +110,9 @@ for day in 2026-12-25 2026-12-31 2027-01-01 2027-02-05 2027-02-06 2027-02-20 202
   start 平时 --date $day; shot "d-$day" 684 374
   at shake 176 10; shot "e-$day" 684 374; stop
 done
+# Closed again, the card keeps the color of the one that was open.
+for x in 92 262 431; do start 平时 --date 2027-03-02; at click $x 80; sleep 1; shot "k-$x-open" 684 480; at click $x 80; sleep 1.2; shot "k-$x" 684 374; stop; done
+start "Antigravity 官方重置" --date 2027-03-02; at click 431 80; sleep 1; shot "o-Antigravity 官方重置" 684 480; stop
 start 平时 --date 2027-03-02; at shake 176 10; shot "e-ordinary" 684 374; sleep 1; shot "e-ordinary-2" 684 374; stop
 fi
 exit 0
