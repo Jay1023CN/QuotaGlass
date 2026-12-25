@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures> <touch|states|places|widgets>
+# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures> <touch|states|places|widgets|sunset>
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 out="$1"; mkdir -p "$out/states"
@@ -60,28 +60,6 @@ carry far 700 440
 screencapture -x -V 7 -R0,0,1300,700 "$out/n-film.mov" & camera=$!; sleep 1.5; at drag 176 10 -140 -330; sleep 1; left=376 top=46; at drag 176 10 380 420; wait $camera; stop
 # A card a little off comes into line when the app starts.
 left=385 top=46; start 平时 --date 2027-03-02; screen n-start; stop
-elif [ "$2" = memory ]; then
-# A display with a color profile of its own, as most have.
-cat > "$out/profile.swift" <<'SWIFT'
-import AppKit
-import ColorSync
-let id = CGDisplayCreateUUIDFromDisplayID(CGMainDisplayID()).takeRetainedValue()
-let url = URL(fileURLWithPath: CommandLine.arguments[1])
-print(ColorSyncDeviceSetCustomProfiles(kColorSyncDisplayDeviceClass.takeUnretainedValue(), id, [kColorSyncDeviceDefaultProfileID.takeUnretainedValue() as String: url] as CFDictionary))
-sleep(2)
-print(NSScreen.main?.colorSpace?.localizedName ?? "?")
-SWIFT
-swiftc "$out/profile.swift" -o "$out/profile"
-tables() { heap -s $pid 2>/dev/null | grep -o '27[0-9]KB\[[0-9]*\]' | tr '\n' ' '; footprint $pid | sed -n 2p; }
-play() { for i in 1 2 3 4; do for x in 92 262 431; do at click $x 80; sleep 0.3; done; done; at shake 176 10; sleep 2; }
-for icc in AdobeRGB1998 "Generic RGB Profile"; do
-  "$out/profile" "/System/Library/ColorSync/Profiles/$icc.icc"
-  for mode in NO YES; do start 平时 --date 2027-03-02 -srgbWindow $mode; echo "TABLES $icc $mode"; tables; play; tables; play; tables; stop; done
-done
-"$out/profile" "/System/Library/ColorSync/Profiles/AdobeRGB1998.icc"
-export MallocStackLogging=lite
-for mode in NO YES; do start 平时 --date 2027-03-02 -srgbWindow $mode; play; malloc_history $pid -allBySize 2>/dev/null | grep TRC > "$out/history-$mode.txt"; stop; done
-unset MallocStackLogging
 elif [ "$2" = sunset ]; then
 # The card's color over a purple evening sky, closed and open.
 cat > "$out/sky.swift" <<'SWIFT'

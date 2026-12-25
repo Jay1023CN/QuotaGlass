@@ -168,7 +168,8 @@ final class GlassPanel: NSPanel {
             backing: .buffered, defer: false
         )
         title = "QuotaGlass"
-        if UserDefaults.standard.bool(forKey: "srgbWindow") { colorSpace = .sRGB }
+        // The one all our colors are in. In the display's own, the system converts each of them and keeps the tables.
+        colorSpace = .sRGB
         makeClear()
         let root = PaneView(frame: .zero)
         root.addSubview(pane)

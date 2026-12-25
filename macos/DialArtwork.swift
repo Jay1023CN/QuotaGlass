@@ -396,7 +396,7 @@ final class LightView: NSView {
             // Wide, brightest under its dial, or on the right without one, and high enough to reach behind the dials of a
             // closed card too.
             let x = dials.first { $0.provider == lit }?.spot.x ?? size.width * 0.83
-            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (size.height + 300) * zoom)
+            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (size.height * 2 + 140) * zoom)
             pool.position = CGPoint(x: (x * 0.5 + size.width * 0.25) * zoom, y: size.height * 0.037 * zoom)
         }
         CATransaction.commit()
