@@ -66,23 +66,21 @@ cat > "$out/profile.swift" <<'SWIFT'
 import AppKit
 import ColorSync
 let id = CGDisplayCreateUUIDFromDisplayID(CGMainDisplayID()).takeRetainedValue()
-let url = URL(fileURLWithPath: "/System/Library/ColorSync/Profiles/Display P3.icc")
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
 print(ColorSyncDeviceSetCustomProfiles(kColorSyncDisplayDeviceClass.takeUnretainedValue(), id, [kColorSyncDeviceDefaultProfileID.takeUnretainedValue() as String: url] as CFDictionary))
 sleep(2)
 print(NSScreen.main?.colorSpace?.localizedName ?? "?")
 SWIFT
-swiftc "$out/profile.swift" -o "$out/profile" && "$out/profile"
-export MallocStackLogging=lite
-for mode in NO YES; do
-  start 平时 --date 2027-03-02 -srgbWindow $mode
-  for round in 0 1 2; do
-    footprint $pid | sed -n 2p; heap -s -H $pid 2>/dev/null | grep -E '2[67][0-9]{4}|27[0-9]K' | head -5; heap $pid 2>/dev/null | grep -i 'total\|nodes' | head -3
-    malloc_history $pid -allBySize 2>/dev/null | grep -c 'TRC'
-    for i in 1 2 3 4 5 6; do for x in 92 262 431; do at click $x 80; sleep 0.4; done; done; at shake 176 10; sleep 3
-  done
-  malloc_history $pid -allBySize > "$out/history-$mode.txt" 2>/dev/null; grep 'TRC' "$out/history-$mode.txt" | cut -c1-3000 | head -20
-  stop
+swiftc "$out/profile.swift" -o "$out/profile"
+tables() { heap -s $pid 2>/dev/null | grep -o '27[0-9]KB\[[0-9]*\]' | tr '\n' ' '; footprint $pid | sed -n 2p; }
+play() { for i in 1 2 3 4; do for x in 92 262 431; do at click $x 80; sleep 0.3; done; done; at shake 176 10; sleep 2; }
+for icc in AdobeRGB1998 "Generic RGB Profile"; do
+  "$out/profile" "/System/Library/ColorSync/Profiles/$icc.icc"
+  for mode in NO YES; do start 平时 --date 2027-03-02 -srgbWindow $mode; echo "TABLES $icc $mode"; tables; play; tables; play; tables; stop; done
 done
+"$out/profile" "/System/Library/ColorSync/Profiles/AdobeRGB1998.icc"
+export MallocStackLogging=lite
+for mode in NO YES; do start 平时 --date 2027-03-02 -srgbWindow $mode; play; malloc_history $pid -allBySize 2>/dev/null | grep TRC > "$out/history-$mode.txt"; stop; done
 unset MallocStackLogging
 elif [ "$2" = sunset ]; then
 # The card's color over a purple evening sky, closed and open.
@@ -97,7 +95,7 @@ SWIFT
 swiftc "$out/sky.swift" -o "$out/sky" && "$out/sky" "$out/sky.png"; wallpaper "$PWD/$out/sky.png"
 sky() { name=$1; shift; start 平时 --date 2027-03-02 "$@"; at click 262 157; sleep 1; at move 262 600; sleep 1; shot "y-$name" 684 374; at click 431 80; sleep 1; shot "y-$name-open" 684 480; at click 431 80; sleep 1; at click 246 157; sleep 1; stop; }
 sky now; sky shaded -glassStyle shaded
-for v in "a 120 0.6" "b 160 0.45" "c 200 0.3"; do set -- $v; sky "$1" -poolBase $2 -others $3; sky "$1-shaded" -poolBase $2 -others $3 -glassStyle shaded; done
+for color in blue orange; do sky $color -backdrop $color; done
 elif [ "$2" = places ]; then
 # For the README, half as large again so it stays sharp: an ordinary day, a few festivals and a short film.
 wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"

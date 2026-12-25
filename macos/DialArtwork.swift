@@ -351,6 +351,10 @@ final class LightView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// Purple turns blue at the far end of the card and blue turns purple. Every other light steps back, or it breaks the
+    /// color in two.
+    private static let partners = ["antigravity": "codex", "codex": "antigravity"]
+
     /// `lit` colors the whole card; the deep backdrop has none.
     func show(
         _ dials: [(spot: Spot, provider: String, strength: Double)], lit: String?, size: NSSize, zoom: Double
@@ -370,7 +374,7 @@ final class LightView: NSView {
             let light = lights[dial.provider] ?? add(dial.provider), reach = (lit != nil ? 80 + 75 * dial.spot.scale : 64 + 66 * dial.spot.scale) * zoom
             light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
-            light.opacity = Float(dial.strength)
+            light.opacity = Float(dial.strength * (lit == nil || lit == dial.provider ? 1 : Self.partners[lit!] == dial.provider ? 0.9 : 0.45))
         }
         pool.opacity = lit == nil ? 0 : 0.73
         depth.opacity = lit == nil ? 1 : 0.3
@@ -389,12 +393,10 @@ final class LightView: NSView {
                 poolColor = lit
                 Self.shine(pool, Tint.of(lit).color(0), strength: 0.85)
             }
-            // Wide and low, brightest under its dial, or on the right without one. It grows with the card, so the colors lie
-            // the same way in a short one as in a tall one.
+            // Wide, brightest under its dial, or on the right without one, and high enough to reach behind the dials of a
+            // closed card too.
             let x = dials.first { $0.provider == lit }?.spot.x ?? size.width * 0.83
-            let tune = UserDefaults.standard, base = tune.object(forKey: "poolBase") == nil ? 0 : tune.double(forKey: "poolBase")
-            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (base == 0 ? size.height * 1.22 : 2 * base + size.height) * zoom)
-            if base != 0 { for (id, light) in lights where id != lit { light.opacity *= Float(tune.double(forKey: "others")) } }
+            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (size.height + 300) * zoom)
             pool.position = CGPoint(x: (x * 0.5 + size.width * 0.25) * zoom, y: size.height * 0.037 * zoom)
         }
         CATransaction.commit()
