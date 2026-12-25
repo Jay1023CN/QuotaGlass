@@ -131,8 +131,28 @@ foreach ($paper in $white, $dark, $grey) {
     Wallpaper $paper; Start-Sleep 1; Picture $name; Click 262 82; Picture "$name, detail"; Click 262 82
 }
 Wallpaper $bright
-$other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'; Stop $other
-Stop $p
+$other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'
+
+# Carried, it is above every program and follows the hand exactly. An outline shows where it lands, and once there it is below again.
+$c = Card; $corner = $c.Left, $c.Top
+function Landed($step, $wanted) { Start-Sleep 1; $c = Card; Same $step "$($c.Left - $work.Left) $($c.Top - $work.Top) $($work.Right - $c.Right) $($work.Bottom - $c.Bottom)" $wanted; $script:corner = $c.Left, $c.Top }
+function Mark { @(Frames | Where-Object Title -eq 'QuotaGlass landing').Count }
+$right = $work.Right - $work.Left - 524 - 16; $low = $work.Bottom - $work.Top - 164 - 16
+Drag 177 20 (177 - 300) 170; Start-Sleep -Milliseconds 100; $d = Card
+Same 'in the hand' "$($d.Left - $c.Left) $($d.Top - $c.Top), above $(IsAbove), outlines $(Mark)" '-300 150, above True, outlines 0'
+Picture 'carried over a program'
+1..25 | ForEach-Object { Point (-123 + (300 - 11) * $_ / 25) (170 + ($low - 16 - 150 - 13) * $_ / 25) }; Start-Sleep -Milliseconds 300
+$d = Card; Same 'not caught before it is let go' "$($d.Left - $work.Left) $($d.Top - $work.Top), outlines $(Mark)" "$($right - 11) $($low - 13), outlines 1"
+# The line runs 2 to 5 points outside the place, here on its right.
+function Brightness($x, $y) { $dot = New-Object System.Drawing.Bitmap 1, 1; [System.Drawing.Graphics]::FromImage($dot).CopyFromScreen([int]$x, [int]$y, 0, 0, $dot.Size); $p = $dot.GetPixel(0, 0); [int]$p.R + $p.G + $p.B }
+$x = $work.Left + $right + 524 + 3; $y = $work.Top + $low + 100
+Same 'the outline shows' ((Brightness $x $y) -gt (Brightness ($x + 6) $y) + 60) $true; Picture 'before landing'
+Release; Landed 'landed' "$right $low 16 16"; Same 'below again' "$(IsAbove), outlines $(Mark)" 'False, outlines 0'; Picture 'landed'
+Drag 177 20 (177 - 200) (20 - 150); Release; Landed 'put down in the open' "$($right - 200) $($low - 150) 216 166"
+[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Drag 346 145 (346 + 206) (145 + 156); Same 'no outline with the control key' (Mark) 0; Release; Landed 'left where it was put' "$($right + 6) $($low + 6) 10 10"; [Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+Drag 177 20 (177 + 200) 20; Release; Landed 'back from beyond the edge' "$right $low 16 16"
+Drag 177 20 100 -100; Key 0x1B; Release; Landed 'back where it came from' "$right $low 16 16"
+Stop $other; Stop $p
 
 # Everything from here is in points from the card's corner, at the standard size.
 $corner = 300, 60
@@ -140,9 +160,9 @@ Settings '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true,"zoom":
 $p = Start-Process $Program -PassThru
 Start-Sleep 4; Point 177 -40; Picture 'layout ring'
 Drag 262 82 25 85; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout hero'; Memory $p 'after dragging'
-Drag 131 95 262 95; Release; Start-Sleep 1; Point 177 -40; Picture 'dragged back'
-Drag 262 211 262 172; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout gauge'
-Click 262 86; Picture 'clicked'; Click 262 86
+Drag 79 82 262 82; Release; Start-Sleep 1; Point 177 -40; Picture 'dragged back'
+Drag 180 161 180 117; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout gauge'
+Click 262 76; Picture 'clicked'; Click 262 76
 function Expect($step, $layout, $order) {
     $look = (Saved).look
     Same $step "$($look.layout), $($look.order -join ' ')" "$layout, $order"
@@ -150,19 +170,19 @@ function Expect($step, $layout, $order) {
 function Windows($step, $count) { Same $step "$(@(Frames).Count) windows" "$count windows" }
 $usual = 'codex claude antigravity'
 Expect 'edge pulled up' 'gauge' $usual
-Click 278 167; Expect 'third dot' 'hero' $usual
-Click 262 227; Expect 'second dot' 'gauge' $usual
-Click 246 167; Expect 'first dot' 'ring' $usual
+Click 278 157; Expect 'third dot' 'hero' $usual
+Click 262 157; Expect 'second dot' 'gauge' $usual
+Click 246 157; Expect 'first dot' 'ring' $usual
 Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
-Drag 262 211 262 172; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
+Drag 180 161 180 117; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
 1..4 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-Click 246 227; Expect 'back to the first dot' 'ring' $usual
+Click 246 157; Expect 'back to the first dot' 'ring' $usual
 
 # The small text carries the card, and a click on it opens the detail.
-$c = Card; Click 262 165; $d = Card; if ($d.Bottom -le $c.Bottom) { throw 'A click on the small text should open the detail' }
-Point 505 285; Start-Sleep 1; Picture 'detail'
-Click 262 165; $c = Card; Drag 262 165 302 205; Release; Start-Sleep 1; $d = Card; Same 'carried by its small text' "$($d.Left - $c.Left) $($d.Top - $c.Top)" '40 40'
+$c = Card; Click 262 125; $d = Card; if ($d.Bottom -le $c.Bottom) { throw 'A click on the small text should open the detail' }
+Point 505 235; Start-Sleep 1; Picture 'detail'
+Click 262 125; $c = Card; Drag 262 125 302 165; Release; Start-Sleep 1; $d = Card; Same 'carried by its small text' "$($d.Left - $c.Left) $($d.Top - $c.Top)" '40 40'
 $corner = 340, 100; Drag 177 20 137 -20; Release; Start-Sleep 1; $corner = 300, 60
 
 # The whole card: carried by its bare glass, caught at the edge, made larger by its corner.
@@ -171,9 +191,9 @@ Drag 177 20 123 200; Picture 'carrying the card'; Key 0x1B; Start-Sleep 1; Relea
 Drag 177 20 ($work.Left + $gap + 5 - 300 + 177) ($work.Top + $gap - 6 - 60 + 20); Release; Start-Sleep 1
 $c = Card; Same 'caught in the corner' "$($c.Left - $work.Left) $($c.Top - $work.Top)" "$gap $gap"
 $corner = $c.Left, $c.Top
-Drag 519 209 619 250; Picture 'making it larger'; Release; Start-Sleep 1; $c = Card 1.19; Same 'made larger' ((Saved).zoom) 1.19
-Drag 618 249 518 209; Release; Start-Sleep 1; Same 'back to the usual size' ((Saved).zoom) 1
-Drag 177 20 363 ($work.Bottom - $corner[1] - 214 - $gap + 20 + 4); Release; Start-Sleep 1
+Drag 519 159 619 200; Picture 'making it larger'; Release; Start-Sleep 1; $c = Card 1.19; Same 'made larger' ((Saved).zoom) 1.19
+Drag 618 190 518 150; Release; Start-Sleep 1; Same 'back to the usual size' ((Saved).zoom) 1
+Drag 177 20 363 ($work.Bottom - $corner[1] - 164 - $gap + 20 + 4); Release; Start-Sleep 1
 $c = Card; Same 'caught at the lower edge' ($work.Bottom - $c.Bottom) $gap
 $corner = $c.Left, $c.Top; Click 262 82; Picture 'opens upward'; $d = Card; Same 'the lower edge stays' ($work.Bottom - $d.Bottom) $gap
 if ($d.Top -ge $c.Top) { throw 'The card should have grown upward' }
@@ -379,14 +399,17 @@ foreach ($mood in 'warm', 'deep') {
     Point 140 123; Press; Release; Start-Sleep -Milliseconds 100; Portrait "$folder switching" -wait 0
     Portrait "$folder switched"
     # Over the refresh button, with a dial held down, and while the dials change places.
-    $c = Card 1.5; Portrait "$folder over refresh" ($c.Right - 88) ($c.Top + 349)
+    $c = Card 1.5; Portrait "$folder over refresh" ($c.Right - 88) ($c.Top + 274)
     Point 140 123; Press; Start-Sleep -Milliseconds 500; Portrait "$folder pressed" -wait 0; Release; Start-Sleep 1
-    if (((Card 1.5).Bottom - $c.Top) -gt 400) { Click 140 123 }
-    $x = ($c.Right - $c.Left) / 2; $y = (Card 1.5).Bottom - $c.Top - 16
+    if (((Card 1.5).Bottom - $c.Top) -gt 300) { Click 140 123 }
+    $x = ($c.Right - $c.Left) / 2; $y = (Card 1.5).Bottom - $c.Top - 10
     Point ($x + 24) $y; Start-Sleep -Milliseconds 600; Portrait "$folder dots" -wait 0
     Press; Release; Start-Sleep -Milliseconds 60; Portrait "$folder rearranging" -wait 0
     Portrait "$folder rearranged"
     Same "$mood is remembered" (Saved).background $mood
+    $c = Card 1.5; $corner = $c.Left, $c.Top
+    Drag 265 60 (265 - $c.Left + 24) (60 - $c.Top + 27); Start-Sleep -Milliseconds 300; Picture "$folder in the hand"; Release; Start-Sleep 1; Picture "$folder landed"
+    $c = Card 1.5; Same "$mood, landed" "$($c.Left) $($c.Top)" '16 16'
     Work $p "$mood, at rest" 3; Memory $p "$mood, after all this"
     Stop $p
 }

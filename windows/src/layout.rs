@@ -18,30 +18,27 @@ pub enum Layout {
 
 pub const LAYOUTS: [(Layout, &str); 3] = [(Layout::Ring, "三家等宽"), (Layout::Gauge, "半圆仪表"), (Layout::Hero, "一大两小")];
 
-/// With all three. Everything grows with the size you choose for the card.
-pub const WIDTH: f64 = 524.0;
+/// Room around the card, as between two widgets on the Mac.
+pub const GAP: f64 = 16.0;
+/// The part of the glass that holds the dials is as high as a small widget on the Mac in every layout.
+/// Everything grows with the size you choose for the card.
+pub const HEIGHT: f64 = 164.0;
+/// With all three.
+pub const WIDTH: f64 = cells(3);
+
+/// As wide as this many small widgets with the gaps between them.
+const fn cells(count: usize) -> f64 {
+    count as f64 * (HEIGHT + GAP) - GAP
+}
 
 impl Layout {
-    /// The part of the glass that holds the dials.
-    pub fn height(self) -> f64 {
-        match self {
-            Layout::Ring => 214.0,
-            Layout::Gauge => 178.0,
-            Layout::Hero => 238.0,
-        }
-    }
-
     pub fn width(self, count: usize) -> f64 {
-        match count {
-            0 | 1 => 176.0,
-            2 if self != Layout::Hero => 352.0,
-            _ => WIDTH,
-        }
+        if count == 2 && self == Layout::Hero { WIDTH } else { cells(count.clamp(1, 3)) }
     }
 
     /// With a detail under the dials, which needs some room.
     pub fn open_width(self, count: usize) -> f64 {
-        self.width(count).max(352.0)
+        self.width(count).max(cells(2))
     }
 }
 
@@ -89,8 +86,16 @@ impl Place {
     }
 }
 
+/// What the day does to the dials.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dress {
+    pub in_heart: bool,
+    /// Something hangs around the rings, which are a little smaller to leave it room.
+    pub is_hung: bool,
+}
+
 /// The place of dial `i` of `count`, whose small text has `rows` lines and is `width` wide.
-pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, in_heart: bool) -> Place {
+pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, dress: Dress) -> Place {
     // Three columns stand a little apart from the edges, two and one in the middle of their share.
     let inset = if count > 2 { 8.0 } else { 0.0 };
     let across = inset + (layout.width(count) - 2.0 * inset) * (i as f64 + 0.5) / count.max(1) as f64;
@@ -101,16 +106,25 @@ pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, in
     };
     let mut p = match layout {
         Layout::Hero if i > 0 => {
-            let y = if count < 3 { 113.0 } else if i == 1 { 66.0 } else { 160.0 };
-            new(312.0, y, 0.72, 0.0, 0.0, 28.0, 0.0, 20.0, 0.0, 369.0, y - ROW * rows as f64 / 2.0)
+            let y = if count < 3 { 82.0 } else if i == 1 { 47.0 } else { 117.0 };
+            new(326.0, y, 0.6, 0.0, 0.0, 28.0, 0.0, 20.0, 0.0, 366.0, y - ROW * rows as f64 / 2.0)
         }
-        Layout::Hero => new(131.0, 95.0, 1.3, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, 131.0 - width / 2.0, 180.0),
-        Layout::Gauge => new(across, 86.0, 1.15, 1.0, -19.5, 17.0, 5.0, 28.0, 1.0, across - width / 2.0, 120.0),
-        Layout::Ring => new(across, 82.0, 1.07, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, across - width / 2.0, 156.0),
+        Layout::Hero => {
+            let scale = if dress.is_hung { 1.1 } else { 1.21 };
+            new(79.0, 82.0, scale, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, 151.0, 82.0 - ROW * rows as f64 / 2.0)
+        }
+        Layout::Gauge => {
+            let scale = if dress.is_hung { 1.04 } else { 1.15 };
+            new(across, 76.0, scale, 1.0, -19.5, 17.0, 5.0, 28.0, 1.0, across - width / 2.0, 110.0)
+        }
+        Layout::Ring => {
+            let (y, scale) = if dress.is_hung { (63.0, 0.84) } else { (61.0, 0.96) };
+            new(across, y, scale, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, across - width / 2.0, 115.0)
+        }
     };
     // A heart narrows downward, so the number moves up and the mark goes under it.
     // Two hearts leave room for the mark alone; the rows below still say every number.
-    if in_heart && p.gauge == 0.0 {
+    if dress.in_heart && p.gauge == 0.0 {
         if rows > 1 {
             (p.logo_y, p.logo_size, p.number_alpha) = (1.0, 19.0, 0.0);
         } else {
@@ -226,11 +240,11 @@ impl Arrangement {
         let count = shown.len();
         let Some(at) = shown.iter().position(|p| p == provider) else { return };
         let layout = self.layout(count);
-        let is_first = if layout == Layout::Hero { x < if at == 0 { 212.0 } else { 168.0 } } else { count > 1 && x < 50.0 };
+        let is_first = if layout == Layout::Hero { x < if at == 0 { 236.0 } else { 190.0 } } else { count > 1 && x < 50.0 };
         let (layout, to) = if is_first {
             (Layout::Hero, 0)
         } else if layout == Layout::Hero && at > 0 {
-            (Layout::Hero, if count < 3 || y < 113.0 { 1 } else { 2 })
+            (Layout::Hero, if count < 3 || y < HEIGHT / 2.0 { 1 } else { 2 })
         } else {
             let to = (x / layout.width(count) * count as f64).floor().clamp(0.0, count as f64 - 1.0) as usize;
             (self.upright, to)
@@ -260,16 +274,18 @@ impl Arrangement {
     }
 }
 
-/// How far the free edge has been pulled, from half dials at 0 to full ones at 1. It gives a little at both ends.
-pub fn pulled(height: f64) -> f64 {
-    let (low, high) = (Layout::Gauge.height(), Layout::Ring.height());
-    let give = |over: f64| 0.18 * (1.0 - (-over / 25.0).exp());
-    if height < low {
-        -give(low - height)
-    } else if height > high {
-        1.0 + give(height - high)
+/// Pulling the free edge this far turns half dials into full ones.
+pub const PULL: f64 = 44.0;
+
+/// How far that has come, from half dials at 0 to full ones at 1. It gives a little at both ends.
+pub fn pulled(share: f64) -> f64 {
+    let give = |over: f64| 0.18 * (1.0 - (-over * 1.5).exp());
+    if share < 0.0 {
+        -give(-share)
+    } else if share > 1.0 {
+        1.0 + give(share - 1.0)
     } else {
-        (height - low) / (high - low)
+        share
     }
 }
 
@@ -298,7 +314,7 @@ mod tests {
         assert_eq!((a.layout, a.order[0].as_str()), (Layout::Hero, "claude"));
         // It stays large until it is well past where it became so.
         let shown = names(&a);
-        a.drag("claude", (190.0, 60.0), &shown);
+        a.drag("claude", (220.0, 60.0), &shown);
         assert_eq!(a.layout, Layout::Hero);
         a.drag("claude", (262.0, 60.0), &shown);
         assert_eq!((a.layout, a.order[1].as_str()), (Layout::Gauge, "claude"));
@@ -329,8 +345,8 @@ mod tests {
 
     #[test]
     fn the_edge_gives_a_little_and_snaps() {
-        assert_eq!((pulled(178.0), pulled(214.0)), (0.0, 1.0));
-        assert!(pulled(100.0) > -0.18 && pulled(400.0) < 1.18);
+        assert_eq!((pulled(0.0), pulled(1.0)), (0.0, 1.0));
+        assert!(pulled(-2.0) > -0.18 && pulled(6.0) < 1.18);
         assert_eq!((released(0.2, 0.0), released(0.2, 400.0)), (Layout::Gauge, Layout::Ring));
     }
 
@@ -339,11 +355,11 @@ mod tests {
         for count in 1..=3 {
             for (layout, _) in LAYOUTS.into_iter().filter(|(l, _)| count > 1 || *l != Layout::Hero) {
                 for i in 0..count {
-                    let p = place(layout, i, count, 2, 150.0, false);
+                    let p = place(layout, i, count, 2, 146.0, Dress::default());
                     let (left, right) = (p.x - 53.0 * p.scale, p.x + 53.0 * p.scale);
                     assert!(left >= 8.0 && right <= layout.width(count) - 8.0, "{layout:?} {i}/{count}");
-                    assert!(p.x + p.rows_x >= 3.0 && p.x + p.rows_x + 150.0 <= layout.width(count) - 3.0, "{layout:?} {i}/{count}");
-                    assert!(p.y + p.rows_y + 2.0 * ROW <= layout.height() - 12.0);
+                    assert!(p.x + p.rows_x >= 3.0 && p.x + p.rows_x + 146.0 <= layout.width(count) - 3.0, "{layout:?} {i}/{count}");
+                    assert!(p.y + p.rows_y + 2.0 * ROW <= HEIGHT - 10.0);
                 }
             }
         }
