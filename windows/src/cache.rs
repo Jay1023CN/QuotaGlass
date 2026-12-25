@@ -1,4 +1,4 @@
-//! The web cache of the Claude app on Windows: SQLite files that the app holds open and locked while it runs.
+//! The web cache of the Claude app on Windows: SQLite files, which nobody else can open while the app runs.
 //! Only plain reads happen here, and only of the rows for one address. Nothing is copied, locked or changed.
 
 use std::collections::HashMap;

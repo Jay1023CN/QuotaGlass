@@ -360,17 +360,18 @@ fn claude_answer(body: &[u8], at: f64) -> Option<Vec<Quota>> {
     }).collect())
 }
 
-/// What the app itself wrote down last, with the reset times from its newest answers: the notes hold only percentages.
-/// A window that is still open is the one the percentage is about.
+/// What the app itself wrote down last. Its notes hold only percentages, so the reset times come from `known`,
+/// its answers that are still at hand. A window that is still open is the one the percentage is about.
 #[cfg(any(windows, test))]
-fn claude_noted(sample: &Value, answers: &[Vec<u8>], now: f64) -> Vec<Quota> {
+fn claude_noted(sample: &Value, known: &[Quota], now: f64) -> Vec<Quota> {
     let Some(at) = sample["t"].as_f64() else { return vec![] };
-    let known: Vec<Quota> = answers.iter().filter_map(|a| claude_answer(a, at)).flatten().collect();
-    ["claude:five_hour", "claude:seven_day"].into_iter().zip(["fh", "sd"]).filter_map(|(id, used)| {
-        let window = known.iter().filter(|w| w.id == id).max_by(|a, b| a.reset_at.total_cmp(&b.reset_at))?;
-        let minutes = window.duration_minutes?;
-        let is_open = window.reset_at > now && at >= window.reset_at - (minutes + 1) as f64 * MINUTE;
-        Quota::new(id.into(), &window.label, sample["u"][used].as_f64(), Some(window.reset_at), Some(minutes), at).filter(|_| is_open)
+    [("five_hour", "fh", 300, "5h"), ("seven_day", "sd", 10080, "7d")].into_iter().filter_map(|(key, used, minutes, label)| {
+        let id = format!("claude:{key}");
+        let length = minutes as f64 * MINUTE;
+        let open = known.iter().filter(|w| w.id == id && w.reset_at > now && at >= w.reset_at - length - MINUTE);
+        let reset = open.map(|w| w.reset_at).max_by(f64::total_cmp);
+        let noted = Quota::new(id, label, sample["u"][used].as_f64(), Some(reset.unwrap_or(at + length)), Some(minutes), at)?;
+        Some(Quota { reset_unknown: reset.is_none(), ..noted })
     }).collect()
 }
 
@@ -382,13 +383,15 @@ fn claude_desktop(dir: &Path) -> Vec<Vec<Quota>> {
     if org.len() != 36 || !org.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
         return vec![];
     }
-    // Newer apps keep their cache in a database, older ones in a file for each answer.
-    let answers = crate::cache::answers(&dir.join("Cache/Cache_Data"), &format!("/api/organizations/{org}/usage"));
-    let noted = claude_noted(sample, &answers, now());
-    ["?via=plan&pace=1", "?cedar_ember=1&skip_spend=1", "?starry_waterfall=code_usage_band&skip_spend=1", ""]
+    let mut found: Vec<Vec<Quota>> = ["?via=plan&pace=1", "?cedar_ember=1&skip_spend=1", "?starry_waterfall=code_usage_band&skip_spend=1", ""]
         .into_iter().filter_map(|query| desktop_entry(dir, &format!("1/0/https://claude.ai/api/organizations/{org}/usage{query}")))
-        .chain([noted])
-        .collect()
+        .collect();
+    // Newer apps keep their cache in a database, and lock it while they run.
+    let answers = crate::cache::answers(&dir.join("Cache/Cache_Data"), &format!("/api/organizations/{org}/usage"));
+    let kept = answers.iter().filter_map(|a| claude_answer(a, 0.0)).flatten();
+    let known: Vec<Quota> = found.iter().flatten().cloned().chain(kept).collect();
+    found.push(claude_noted(sample, &known, now()));
+    found
 }
 
 /// What the usage tool saved for Antigravity.
@@ -426,7 +429,9 @@ fn newest(id: &str, sources: Vec<Vec<Quota>>, now: f64) -> Provider {
             (windows, time) = (rows, read);
         }
     }
-    provider(id, if windows.is_empty() { "unavailable" } else if now - time > STALE { "stale" } else { "live" }, windows)
+    // The Claude app writes its percentages down every fifteen minutes.
+    let stale = if id == "claude" { 2.0 * STALE } else { STALE };
+    provider(id, if windows.is_empty() { "unavailable" } else if now - time > stale { "stale" } else { "live" }, windows)
 }
 
 fn read_at(windows: &[Quota]) -> f64 {
@@ -670,10 +675,14 @@ mod tests {
         let sample = json!({ "t": now - 7.0 * MINUTE, "org": "", "u": { "fh": 44, "sd": 41 } });
         let older = br#"{"five_hour":{"utilization":12,"resets_at":"2026-12-25T02:00:00Z"},"seven_day":{"utilization":35,"resets_at":"2026-12-31T03:00:00Z"}}"#;
         let newer = br#"{"five_hour":{"utilization":40,"resets_at":"2026-12-25T07:00:00Z"},"seven_day":null}"#;
-        let read = |answers: &[Vec<u8>]| claude_noted(&sample, answers, now).into_iter().map(|w| (w.id, w.remaining)).collect::<Vec<_>>();
-        assert_eq!(read(&[older.to_vec(), newer.to_vec()]), [("claude:five_hour".into(), 56.0), ("claude:seven_day".into(), 59.0)]);
-        assert_eq!(read(&[older.to_vec()]), [("claude:seven_day".into(), 59.0)]);
-        assert!(read(&[]).is_empty());
+        let read = |answers: &[&[u8]]| {
+            let known: Vec<Quota> = answers.iter().filter_map(|a| claude_answer(a, 0.0)).flatten().collect();
+            claude_noted(&sample, &known, now).into_iter().map(|w| (w.remaining, w.known_reset())).collect::<Vec<_>>()
+        };
+        let (soon, thursday) = (parse_iso("2026-12-25T07:00:00Z"), parse_iso("2026-12-31T03:00:00Z"));
+        assert_eq!(read(&[older, newer]), [(56.0, soon), (59.0, thursday)]);
+        assert_eq!(read(&[older]), [(56.0, None), (59.0, thursday)]);
+        assert_eq!(read(&[]), [(56.0, None), (59.0, None)]);
     }
 
     /// The Claude app is a browser, and this is how it keeps one answer.

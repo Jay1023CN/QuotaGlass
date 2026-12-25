@@ -115,7 +115,7 @@ impl Reading {
             }
         }
         let row = |w: &&Quota| {
-            let text = [quota_name(w), percent(w.remaining), countdown(w.reset_at, now) + "重置"];
+            let text = [quota_name(w), percent(w.remaining), w.known_reset().map_or("重置时间未知".into(), |t| countdown(t, now) + "重置")];
             Line::Window { text, is_inner: w.minutes() < 10080, is_low: w.remaining <= 10.0 }
         };
         let (mut windows, mut lines): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
@@ -192,7 +192,7 @@ impl Reading {
                 remaining: Some(w.remaining),
                 value: percent(w.remaining),
                 title,
-                caption: roughly(w.reset_at, now),
+                caption: w.known_reset().map(|t| roughly(t, now)).unwrap_or_default(),
             };
             // Separate pools of the same length share a ring, which follows the tighter one.
             match hands.iter_mut().find(|h| h.id == hand.id) {
@@ -312,8 +312,10 @@ pub fn event_line(e: &Event, now: f64) -> String {
         "schedule-cancelled" => format!("{name} 的重置预告取消了"),
         "low" => match e.runs_out_at {
             Some(t) => format!("{name} 只剩 {}，约 {}用完", percent(e.left.unwrap_or(0.0)), countdown(t, now)),
+            None if e.reset_at.is_none() => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
             None => format!("{name} 只剩 {}，{}重置", percent(e.left.unwrap_or(0.0)), time(e.reset_at)),
         },
+        "empty" if e.reset_at.is_none() => event_title(e, now),
         "empty" => format!("{name} {}用完了，{}恢复", e.duration_minutes.map(duration_name).unwrap_or_default(), time(e.reset_at)),
         "card-expiring" => format!("{name} 重置券 {}到期", time(e.expires_at)),
         "public-card-expiring" => format!("{name} 重置券 {}到期", time(e.expires_at)),
