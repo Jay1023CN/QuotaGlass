@@ -10,7 +10,7 @@ use crate::refresh::State;
 use crate::system::{backdrop, backdrop_behind, present, reduce_motion, Screen};
 use serde::{Deserialize, Serialize};
 use crate::text::{Fonts, Picture};
-use crate::view::{clock_dials, lit, updated_text, Dial, Hand, Reading};
+use crate::view::{clock_dials, updated_text, Dial, Hand, Reading};
 use crate::when::{local, now};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -227,8 +227,8 @@ pub struct Panel {
     /// The button of the detail under the pointer.
     over: Option<Hit>,
     /// The provider in whose light the card lies, the one before, and since when it is not.
-    lit: Option<usize>,
-    before: Option<(usize, Instant)>,
+    lit: Option<String>,
+    before: Option<(String, Instant)>,
     /// How far the arrow of a refresh has turned.
     spin: f64,
     pub focus: Option<usize>,
@@ -307,6 +307,8 @@ pub struct Content<'a> {
     pub look: &'a RefCell<Arrangement>,
     /// The glass' own color.
     pub tint: Tinge,
+    /// The card turns to the color of whoever is opened, and keeps it.
+    pub follows: bool,
 }
 
 impl Content<'_> {
@@ -314,8 +316,10 @@ impl Content<'_> {
         if self.failure.is_some() { FAILURE } else { 0.0 }
     }
 
-    fn lit(&self) -> Option<usize> {
-        lit(self.readings, self.look.borrow().lit.as_deref())
+    /// Whose light the whole card lies in, if any.
+    fn lit(&self) -> Option<String> {
+        let own = self.tint.mood.provider()?;
+        Some(self.look.borrow().lit.clone().filter(|_| self.follows).unwrap_or_else(|| own.to_owned()))
     }
 
     fn layout(&self) -> Layout {
@@ -422,7 +426,7 @@ impl Panel {
             // New lines fade in where the old ones were.
             self.springs.insert(("detail", String::new()), Spring::from_to(0.0, 1.0, 16.0));
         }
-        if let Some(i) = detail {
+        if let Some(i) = detail.filter(|_| content.follows) {
             content.look.borrow_mut().lit = Some(content.readings[i].id.clone());
         }
         self.follow_light(content, at_once);
@@ -440,7 +444,7 @@ impl Panel {
     fn follow_light(&mut self, content: &Content, at_once: bool) {
         let lit = content.lit();
         if lit != self.lit {
-            self.before = self.lit.filter(|_| !at_once).map(|old| (old, Instant::now()));
+            self.before = self.lit.take().filter(|_| !at_once && lit.is_some()).map(|old| (old, Instant::now()));
             self.lit = lit;
         }
     }
@@ -1031,7 +1035,7 @@ impl Panel {
             moving |= self.ease("over", what, 0.0, (self.is_open && self.over == Some(button)) as u8 as f64, 18.0, seconds);
         }
         self.follow_light(content, still);
-        self.before = self.before.filter(|(_, since)| !still && since.elapsed().as_secs_f64() < GO_OVER);
+        self.before = self.before.take().filter(|(_, since)| !still && since.elapsed().as_secs_f64() < GO_OVER);
         // The arrow turns until the answer is in, and then finishes its round.
         if is_searching {
             self.spin = (self.spin + 5.0 * seconds) % TAU;
@@ -1192,6 +1196,7 @@ impl Panel {
             place: placed(self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, Dress::default()), Mover::place)),
         };
         let held = self.grab.as_ref().filter(|g| g.is_drag);
+        let lit = content.lit().map(|own| self.lit.clone().unwrap_or(own));
         use_scene(Scene {
             readings: content.readings,
             poses: &dials.iter().map(pose).collect::<Vec<_>>(),
@@ -1216,11 +1221,10 @@ impl Panel {
             failure: content.failure,
             is_clock: self.clock_until.is_some(),
             festival: self.festival,
-            mood: content.tint.mood,
-            lit: self.lit.or_else(|| content.lit()),
-            before: self.before.map(|(old, since)| {
+            lit: lit.as_deref(),
+            before: self.before.as_ref().map(|(old, since)| {
                 let left = 1.0 - (since.elapsed().as_secs_f64() / GO_OVER).min(1.0);
-                (old, 1.0 - left * left * left)
+                (old.as_str(), 1.0 - left * left * left)
             }),
             dots: self.value("dots", "").unwrap_or(0.0).clamp(0.0, 1.0),
             over: ["refresh", "more"].map(|b| self.value("over", b).unwrap_or(0.0).clamp(0.0, 1.0)),

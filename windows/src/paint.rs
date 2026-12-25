@@ -32,25 +32,40 @@ const PLAIN: f64 = 13.5;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// Numbers of an allowance that is nearly gone.
 const LOW_TEXT: [f64; 3] = [1.0, 0.74, 0.70];
-/// How strong the light of one provider under the whole card is in the middle, and which part of that is left with an
-/// open detail. Closed, it has the dials' own lights to compete with.
-const POOL: f64 = 0.85;
-const POOL_OPEN: f64 = 0.73;
+/// How strong the light of one provider under the whole card is in the middle, open and closed.
+const POOL: f64 = 0.85 * 0.73;
+/// What is left of the light behind the other dials.
+const BACK: f64 = 0.86;
 /// Glass without anything behind it.
 const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
 
-/// The light in the glass. Warm lets the three lights run into each other and puts the whole card into that of the
-/// provider opened last.
-/// Deep keeps one blue through the whole card, with each light close behind its dial.
+/// The light in the glass. The first three let the dials' lights run into each other and lay the whole card in one
+/// provider's. Deep keeps one blue through the whole card, with each light close behind its dial.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mood {
+    /// Saved under the name it had up to 0.6.4, which an older version still understands.
     #[default]
-    Warm,
+    #[serde(rename = "warm", alias = "purple")]
+    Purple,
+    Blue,
+    Orange,
     Deep,
 }
 
-pub const MOODS: [(Mood, &str); 2] = [(Mood::Warm, "暖色"), (Mood::Deep, "深蓝")];
+pub const MOODS: [(Mood, &str); 4] = [(Mood::Purple, "紫色"), (Mood::Blue, "蓝色"), (Mood::Orange, "橙色"), (Mood::Deep, "深蓝")];
+
+impl Mood {
+    /// Whose light it is.
+    pub fn provider(self) -> Option<&'static str> {
+        match self {
+            Mood::Purple => Some("antigravity"),
+            Mood::Blue => Some("codex"),
+            Mood::Orange => Some("claude"),
+            Mood::Deep => None,
+        }
+    }
+}
 
 /// What the glass itself is tinted with: how much of it, from clear to solid, and in which light.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,7 +76,7 @@ pub struct Tinge {
 
 impl Default for Tinge {
     fn default() -> Self {
-        Self { clear: 1, mood: Mood::Warm }
+        Self { clear: 1, mood: Mood::default() }
     }
 }
 
@@ -70,8 +85,8 @@ impl Tinge {
     /// or grey. Glass that opens keeps what it has.
     fn at(self, y: f64, height: f64, grows_up: bool) -> ([f64; 3], f64) {
         let ([above, below], shares, more, far) = match self.mood {
-            Mood::Warm => ([[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]], [0.12, 0.22, 0.4], 0.45, 330.0),
             Mood::Deep => ([[0.204, 0.314, 0.847], [0.106, 0.122, 0.439]], [0.34, 0.5, 0.64], 0.5, 240.0),
+            _ => ([[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]], [0.12, 0.22, 0.4], 0.45, 330.0),
         };
         let down = if grows_up { 1.0 - (height - y) / far } else { y / far }.clamp(0.0, 1.0);
         (mix(above, below, down), shares[self.clear.min(2)] * (1.0 + more * down))
@@ -1018,12 +1033,10 @@ pub struct Scene<'a> {
     /// What the rings wear today, and for how long already.
     pub festival: Option<Festival>,
     pub age: f64,
-    /// The light in the glass.
-    pub mood: Mood,
-    /// The provider in whose light the whole card lies.
-    pub lit: Option<usize>,
+    /// The provider in whose light the whole card lies, also when it has no dial. The deep blue has none.
+    pub lit: Option<&'a str>,
     /// The one before, and how far the light has gone over from there.
-    pub before: Option<(usize, f64)>,
+    pub before: Option<(&'a str, f64)>,
     /// How clearly the dots show, and what lies behind the two buttons of a detail.
     pub dots: f64,
     pub over: [f64; 2],
@@ -1114,8 +1127,7 @@ impl Scene<'_> {
             parts.push((area(place.x - reach, place.y - reach, place.x + reach, bottom), face));
             let focus = self.focus == Some(index);
             // In light of its own color, a title has to be paler to stand out.
-            let is_lit = self.mood == Mood::Warm && self.lit.is_some_and(|i| self.readings[i].id == dial.provider);
-            let paler = if is_lit { 0.55 } else { 0.0 };
+            let paler = if self.lit == Some(&dial.provider) { 0.55 } else { 0.0 };
             let rows = area(left - 3.0, top - 1.0, left + across + 3.0, top + ROW * lines.len() as f64 + 5.0);
             parts.push((rows, Part::Rows { provider: dial.provider.clone(), lines, columns, corner: (left, top), low, alpha: alpha * pose.rows, focus, paler }));
         }
@@ -1158,37 +1170,44 @@ impl Scene<'_> {
         parts
     }
 
-    /// One light behind each dial. Warm glass lies in a wide pool of the light of one provider.
+    /// One light behind each dial. Unless it is deep, the glass lies in a wide pool of the light of one provider.
     fn lights(&self) -> Vec<Light> {
         let light = |(dial, pose): (&Dial, &Pose)| {
-            let (reach, strength) = match self.mood {
-                Mood::Warm => (80.0 + 75.0 * pose.place.scale, 0.46),
-                Mood::Deep => (64.0 + 66.0 * pose.place.scale, 0.52),
+            let (reach, strength) = match self.lit {
+                // The others' stay back a little, the same open and closed.
+                Some(lit) => {
+                    let (from, t) = self.before.unwrap_or((lit, 1.0));
+                    let share = if dial.provider == lit { t } else { 0.0 } + if dial.provider == from { 1.0 - t } else { 0.0 };
+                    (80.0 + 75.0 * pose.place.scale, 0.46 * (BACK + (1.0 - BACK) * share))
+                }
+                None => (64.0 + 66.0 * pose.place.scale, 0.52 * pose.presence),
             };
             Light {
                 x: pose.place.x,
                 y: pose.place.y,
                 reach: (reach, reach),
                 color: tint(&dial.provider, false, 0.0),
-                strength: strength * if dial.is_stale { 0.5 } else { 1.0 } * pose.presence,
+                strength: strength * if dial.is_stale { 0.5 } else { 1.0 },
             }
         };
         let mut lights: Vec<Light> = self.dials.iter().zip(self.poses).map(light).collect();
         let (width, height) = self.size;
-        let opening = ((height - self.stage) / 90.0).clamp(0.0, 1.0);
-        // The dials may stand in another order than the readings.
-        let under = |reading: usize| lights.iter().zip(self.dials).find(|(_, d)| d.provider == self.readings[reading].id).map(|(l, _)| (l.x, l.color));
-        let lit = self.lit.filter(|_| self.mood == Mood::Warm).and_then(under);
-        if let Some((mut x, mut color)) = lit {
+        // Brightest under its dial, or on the right without one.
+        let under = |provider: &str| {
+            let x = lights.iter().zip(self.dials).find(|(_, d)| d.provider == provider).map_or(width * 0.83, |(l, _)| l.x);
+            (x, tint(provider, false, 0.0))
+        };
+        if let Some((mut x, mut color)) = self.lit.map(under) {
             // From one provider to the next, the light goes over instead of jumping.
-            if let Some(((from, old), t)) = self.before.and_then(|(i, t)| Some((under(i)?, t))) {
+            if let Some(((from, old), t)) = self.before.map(|(old, t)| (under(old), t)) {
                 (x, color) = (from + (x - from) * t, mix(old, color, t));
             }
             let pool = Light {
                 x: x * 0.5 + width * 0.25,
-                y: height - 10.0,
-                reach: (width * 0.95, 165.0),
-                strength: POOL * (1.0 - (1.0 - POOL_OPEN) * opening),
+                // It grows with the card, so the colors lie the same way in a short one as in a tall one.
+                y: height * (1.0 - 0.037),
+                reach: (width * 0.95, height * 0.61),
+                strength: POOL,
                 color,
             };
             lights.insert(0, pool);

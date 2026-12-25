@@ -229,15 +229,6 @@ pub fn shown(mut readings: Vec<Reading>) -> Vec<Reading> {
     readings
 }
 
-/// In whose light the card lies: the one opened last, and until then the one with the least left.
-pub fn lit(readings: &[Reading], last: Option<&str>) -> Option<usize> {
-    let least = || {
-        let known = readings.iter().enumerate().filter_map(|(i, r)| Some((i, r.headline?)));
-        known.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
-    };
-    readings.iter().position(|r| Some(r.id.as_str()) == last).or_else(least)
-}
-
 pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
     ["codex", "claude", "antigravity"]
         .into_iter()
