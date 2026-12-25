@@ -142,10 +142,14 @@ Drag 177 20 (177 - 300) 170; Start-Sleep -Milliseconds 100; $d = Card
 Same 'in the hand' "$($d.Left - $c.Left) $($d.Top - $c.Top), above $(IsAbove), outlines $(Mark)" '-300 150, above True, outlines 0'
 Picture 'carried over a program'
 1..25 | ForEach-Object { Point (-123 + (300 - 11) * $_ / 25) (170 + ($low - 16 - 150 - 13) * $_ / 25) }; Start-Sleep -Milliseconds 300
-$d = Card; Same 'not caught before it is let go' "$($d.Left - $work.Left) $($d.Top - $work.Top), outlines $(Mark)" "$($right - 11) $($low - 13), outlines 1"; Picture 'before landing'
+$d = Card; Same 'not caught before it is let go' "$($d.Left - $work.Left) $($d.Top - $work.Top), outlines $(Mark)" "$($right - 11) $($low - 13), outlines 1"
+# The line runs 2 to 5 points outside the place, here on its right.
+function Brightness($x, $y) { $dot = New-Object System.Drawing.Bitmap 1, 1; [System.Drawing.Graphics]::FromImage($dot).CopyFromScreen([int]$x, [int]$y, 0, 0, $dot.Size); $p = $dot.GetPixel(0, 0); [int]$p.R + $p.G + $p.B }
+$x = $work.Left + $right + 524 + 3; $y = $work.Top + $low + 100
+Same 'the outline shows' ((Brightness $x $y) -gt (Brightness ($x + 6) $y) + 60) $true; Picture 'before landing'
 Release; Landed 'landed' "$right $low 16 16"; Same 'below again' "$(IsAbove), outlines $(Mark)" 'False, outlines 0'; Picture 'landed'
 Drag 177 20 (177 - 200) (20 - 150); Release; Landed 'put down in the open' "$($right - 200) $($low - 150) 216 166"
-[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Drag 346 20 (346 + 206) (20 + 156); Same 'no outline with the control key' (Mark) 0; Release; Landed 'left where it was put' "$($right + 6) $($low + 6) 10 10"; [Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Drag 346 145 (346 + 206) (145 + 156); Same 'no outline with the control key' (Mark) 0; Release; Landed 'left where it was put' "$($right + 6) $($low + 6) 10 10"; [Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
 Drag 177 20 (177 + 200) 20; Release; Landed 'back from beyond the edge' "$right $low 16 16"
 Drag 177 20 100 -100; Key 0x1B; Release; Landed 'back where it came from' "$right $low 16 16"
 Stop $other; Stop $p

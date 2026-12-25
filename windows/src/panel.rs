@@ -727,7 +727,8 @@ impl Panel {
                 m.at = (left, top);
                 if unsafe { IsWindowVisible(m.sky.window) } == 0 {
                     let level = if was_above { self.window } else { HWND_BOTTOM };
-                    present(m.sky.window, &m.sky.picture, left - m.room, top - m.room, 0.0, None);
+                    let all = Area { left: 0, top: 0, right: m.sky.picture.width, bottom: m.sky.picture.height };
+                    present(m.sky.window, &m.sky.picture, left - m.room, top - m.room, 0.0, Some(all));
                     unsafe { SetWindowPos(m.sky.window, level, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
                 }
             }
