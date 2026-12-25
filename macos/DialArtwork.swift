@@ -392,7 +392,9 @@ final class LightView: NSView {
             // Wide and low, brightest under its dial, or on the right without one. It grows with the card, so the colors lie
             // the same way in a short one as in a tall one.
             let x = dials.first { $0.provider == lit }?.spot.x ?? size.width * 0.83
-            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: size.height * 1.22 * zoom)
+            let tune = UserDefaults.standard, base = tune.object(forKey: "poolBase") == nil ? 0 : tune.double(forKey: "poolBase")
+            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (base == 0 ? size.height * 1.22 : 2 * base + size.height) * zoom)
+            if base != 0 { for (id, light) in lights where id != lit { light.opacity *= Float(tune.double(forKey: "others")) } }
             pool.position = CGPoint(x: (x * 0.5 + size.width * 0.25) * zoom, y: size.height * 0.037 * zoom)
         }
         CATransaction.commit()

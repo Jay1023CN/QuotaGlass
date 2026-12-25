@@ -168,6 +168,7 @@ final class GlassPanel: NSPanel {
             backing: .buffered, defer: false
         )
         title = "QuotaGlass"
+        if UserDefaults.standard.bool(forKey: "srgbWindow") { colorSpace = .sRGB }
         makeClear()
         let root = PaneView(frame: .zero)
         root.addSubview(pane)
