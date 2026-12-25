@@ -229,6 +229,15 @@ pub fn shown(mut readings: Vec<Reading>) -> Vec<Reading> {
     readings
 }
 
+/// In whose light the card lies: the one opened last, and until then the one with the least left.
+pub fn lit(readings: &[Reading], last: Option<&str>) -> Option<usize> {
+    let least = || {
+        let known = readings.iter().enumerate().filter_map(|(i, r)| Some((i, r.headline?)));
+        known.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+    };
+    readings.iter().position(|r| Some(r.id.as_str()) == last).or_else(least)
+}
+
 pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
     ["codex", "claude", "antigravity"]
         .into_iter()
@@ -267,28 +276,29 @@ pub fn summary(readings: &[Reading]) -> String {
     parts.join("\n")
 }
 
+/// A line in the provider's own detail, which already says its name.
 pub fn event_title(e: &Event, now: f64) -> String {
     let name = short_name(&e.provider);
     let codex = e.provider == "codex";
     match e.kind.as_str() {
-        "natural" => format!("{name} 到点重置了"),
-        "announced" if codex => "Tibo 重置了 Codex 额度".into(),
-        "announced" => format!("官方重置了 {name} 额度"),
-        "card" => format!("已用重置券，{name} 额度恢复"),
-        "card-likely" => format!("{name} 应该是用了重置券"),
-        "card-added" => format!("{name} 多了一张重置券"),
-        "card-announced" => format!("{name} 发了重置券"),
-        "announcement" if codex => "Tibo 宣布重置 Codex 额度".into(),
-        "announcement" => format!("官方宣布重置 {name} 额度"),
+        "natural" => "到点重置了".into(),
+        "announced" if codex => "Tibo 重置了额度".into(),
+        "announced" => "官方重置了额度".into(),
+        "card" => "用重置券恢复了".into(),
+        "card-likely" => "应该是用了重置券".into(),
+        "card-added" => "多了一张重置券".into(),
+        "card-announced" => "官方发了重置券".into(),
+        "announcement" if codex => "Tibo 宣布重置额度".into(),
+        "announcement" => "官方宣布重置额度".into(),
         "scheduled" => format!("{name} 预计 {}重置", countdown(e.reset_at.unwrap_or(now), now)),
         "schedule-missed" => "预告的重置还没到账".into(),
-        "schedule-cancelled" => format!("{name} 的重置预告取消了"),
+        "schedule-cancelled" => "重置预告取消了".into(),
         "low" => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
         "empty" => format!("{name} {}额度用完了", e.duration_minutes.map(duration_name).unwrap_or_default()),
         "card-expiring" => format!("{name} 重置券快到期了"),
         "public-card-expiring" => format!("{name} 官方重置券快到期了"),
-        _ if e.to.unwrap_or(0.0) >= 95.0 => format!("{name} 额度提前重置了"),
-        _ => format!("{name} 额度变多了"),
+        _ if e.to.unwrap_or(0.0) >= 95.0 => "额度提前重置了".into(),
+        _ => "额度变多了".into(),
     }
 }
 

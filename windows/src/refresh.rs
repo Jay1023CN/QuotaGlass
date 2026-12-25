@@ -1,6 +1,6 @@
 //! One refresh: read every source, plan, explain changes, save. Runs in a short-lived process of its own.
 
-use crate::plan::{bank_plan, forecast, prune_history, Quota};
+use crate::plan::{bank_plan, bin, forecast, prune_history, Quota};
 use crate::resets::*;
 use crate::sources::{self, data_dir, provider, read_json, write_json};
 use crate::when::HOUR;
@@ -17,6 +17,8 @@ pub struct State {
     pub announcements: Feeds,
     pub baseline: Option<Baselines>,
     pub events: Vec<Event>,
+    /// When the optional usage tool was last run, and whether it knew something the others did not.
+    pub tool: Option<(f64, bool)>,
     /// Set only by `--state` files, to show a situation that is not live.
     #[serde(skip_serializing)]
     pub failure: Option<String>,
@@ -83,7 +85,7 @@ fn keep_known_reset(w: &mut Quota, old: Option<&Provider>, now: f64) {
     }
 }
 
-pub fn run(fetch: fn(&str, &str) -> Option<Vec<u8>>) -> std::io::Result<()> {
+pub fn run(fetch: fn(&str, &str) -> Option<Vec<u8>>, asked: bool) -> std::io::Result<()> {
     let previous: Option<State> = read_json(&state_file());
     let feeds_off = std::env::var("QUOTAGLASS_DISABLE_RESET_FEED").is_ok_and(|v| v == "1");
     let web = {
@@ -104,24 +106,34 @@ pub fn run(fetch: fn(&str, &str) -> Option<Vec<u8>>) -> std::io::Result<()> {
     let started = crate::when::now();
     let codex = std::env::var_os("CODEX_HOME").map_or_else(|| sources::home().join(".codex"), PathBuf::from);
     let recent = sources::recent_codex_history(&codex.join("sessions"), started);
-    let providers = sources::read_providers(&recent);
+    // It takes a while to start, so when it was of no use it is not tried again right away.
+    let tool = previous.as_ref().and_then(|p| p.tool);
+    let may_ask_tool = asked || tool.is_none_or(|(at, helped)| helped || started - at > HOUR / 2.0);
+    let (providers, helped) = sources::read_providers(&recent, may_ask_tool);
     let feeds = web.join().unwrap_or_default();
     let now = crate::when::now();
 
     let history_file = data_dir().join("history.json");
     let mut history: Vec<Quota> = read_json(&history_file).unwrap_or_default();
-    let before = history.len();
-    let newest = history.iter().map(|h| h.observed_at).fold(0.0, f64::max);
+    let before = history.clone();
     history.extend(recent);
-    let state = assemble(Readings { providers, feeds }, previous, &history, now);
+    let mut state = assemble(Readings { providers, feeds }, previous, &history, now);
+    state.tool = helped.map(|helped| (started, helped)).or(tool);
     for p in state.providers.iter().filter(|p| p.status == "live") {
         history.extend(p.windows.iter().cloned());
     }
     let history = prune_history(history, now);
-    if history.len() != before || history.iter().any(|h| h.observed_at > newest) {
+    if !says_the_same(&before, &history) {
         write_json(&history_file, &history)?;
     }
     write_json(&state_file(), &state)
+}
+
+/// Only the time within a quarter hour is different, which is not worth writing the file again.
+fn says_the_same(old: &[Quota], new: &[Quota]) -> bool {
+    old.len() == new.len() && old.iter().zip(new).all(|(a, b)| {
+        a.id == b.id && a.used == b.used && bin(a) == bin(b) && (a.reset_at - b.reset_at).abs() <= 120_000.0
+    })
 }
 
 /// Sample data for `--demo`, clearly apart from the real files.
