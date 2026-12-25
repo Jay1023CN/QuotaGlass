@@ -10,7 +10,7 @@ use crate::refresh::State;
 use crate::system::{backdrop, backdrop_behind, present, reduce_motion, Screen};
 use serde::{Deserialize, Serialize};
 use crate::text::{Fonts, Picture};
-use crate::view::{clock_dials, updated_text, Dial, Hand, Reading};
+use crate::view::{clock_dials, lit, updated_text, Dial, Hand, Reading};
 use crate::when::{local, now};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -226,7 +226,8 @@ pub struct Panel {
     hovered: Option<usize>,
     /// The button of the detail under the pointer.
     over: Option<Hit>,
-    /// The detail that was open before this one, and since when it is not.
+    /// The provider in whose light the card lies, the one before, and since when it is not.
+    lit: Option<usize>,
     before: Option<(usize, Instant)>,
     /// How far the arrow of a refresh has turned.
     spin: f64,
@@ -253,6 +254,9 @@ pub struct Panel {
     /// The canvas corner the picture behind starts at, in screen pixels, and its scale.
     behind: ((i32, i32), f64),
     sheet: Option<Sheet>,
+    /// What the window shows while neither its picture nor the sheet is kept.
+    still: Option<Still>,
+    drawn_at: Instant,
     picture: Option<Picture>,
     /// Where and how strongly the picture was last shown.
     shown: (i32, i32, f64),
@@ -310,6 +314,10 @@ impl Content<'_> {
         if self.failure.is_some() { FAILURE } else { 0.0 }
     }
 
+    fn lit(&self) -> Option<usize> {
+        lit(self.readings, self.look.borrow().lit.as_deref())
+    }
+
     fn layout(&self) -> Layout {
         self.look.borrow().layout(self.readings.len())
     }
@@ -365,9 +373,9 @@ impl Panel {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
             stage: Spring::new(HEIGHT, SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, mark: None, stretch: None,
-            is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
+            is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
-            clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
+            clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None, still: None, drawn_at: now,
             picture: None, shown: (0, 0, 0.0), sky: None,
         };
         panel.notice(content);
@@ -413,8 +421,11 @@ impl Panel {
         if detail.is_some() && self.is_open && detail != self.detail {
             // New lines fade in where the old ones were.
             self.springs.insert(("detail", String::new()), Spring::from_to(0.0, 1.0, 16.0));
-            self.before = self.detail.map(|old| (old, Instant::now()));
         }
+        if let Some(i) = detail {
+            content.look.borrow_mut().lit = Some(content.readings[i].id.clone());
+        }
+        self.follow_light(content, at_once);
         self.is_open = detail.is_some();
         self.detail = detail.or(self.detail);
         if at_once {
@@ -423,6 +434,15 @@ impl Panel {
             self.across = Spring::new(content.width(), SPEED);
         }
         self.move_on();
+    }
+
+    /// From one provider to the next, the light goes over instead of jumping.
+    fn follow_light(&mut self, content: &Content, at_once: bool) {
+        let lit = content.lit();
+        if lit != self.lit {
+            self.before = self.lit.filter(|_| !at_once).map(|old| (old, Instant::now()));
+            self.lit = lit;
+        }
     }
 
     /// How far below the dials the glass should go.
@@ -521,7 +541,7 @@ impl Panel {
             if let Some(ink) = &mut self.ink {
                 ink.rescale(scale);
             }
-            self.sheet = None;
+            self.renew();
             self.move_on();
         }
     }
@@ -581,7 +601,7 @@ impl Panel {
         let carry = self.carry.take();
         if self.stretch.take().is_some() {
             // The wide picture was only needed on the way.
-            self.sheet = None;
+            self.renew();
         }
         if let Some(landing) = carry.as_ref().filter(|c| c.is_moving).and_then(|c| c.landing) {
             self.slide_to(landing.shift);
@@ -701,7 +721,8 @@ impl Panel {
     pub fn has_landed(&mut self) -> bool {
         let has_landed = self.slide.as_ref().is_some_and(|s| s.x.is_resting() && s.y.is_resting());
         if has_landed {
-            (self.slide, self.mark, self.sheet) = (None, None, None);
+            (self.slide, self.mark) = (None, None);
+            self.renew();
         }
         has_landed
     }
@@ -868,18 +889,32 @@ impl Panel {
         if picture.is_some() && (self.behind != (at, scale) || !picture.as_ref().zip(self.backdrop.as_ref()).is_some_and(|(a, b)| a.is_like(b))) {
             self.backdrop = picture;
             self.behind = (at, scale);
-            self.sheet = None;
+            self.renew();
         }
     }
 
     pub fn forget_backdrop(&mut self) {
         self.backdrop = None;
-        self.sheet = None;
+        self.renew();
     }
 
     /// Draw the glass itself again.
     pub fn repaint(&mut self) {
-        self.sheet = None;
+        self.renew();
+    }
+
+    fn renew(&mut self) {
+        (self.sheet, self.still) = (None, None);
+    }
+
+    /// Once nothing has changed for a while, let go of all pixels. The next change draws them again.
+    pub fn rest(&mut self) {
+        if self.is_moving || self.is_held() || self.is_carried() || self.is_open || self.drawn_at.elapsed().as_secs() < 10 {
+            return;
+        }
+        if let Some(still) = self.sheet.take().and_then(Sheet::rest) {
+            (self.still, self.picture, self.ink) = (Some(still), None, None);
+        }
     }
 
     /// Move one value toward its target. Returns whether it is still on its way.
@@ -995,6 +1030,7 @@ impl Panel {
         for (what, button) in [("refresh", Hit::Refresh), ("more", Hit::More)] {
             moving |= self.ease("over", what, 0.0, (self.is_open && self.over == Some(button)) as u8 as f64, 18.0, seconds);
         }
+        self.follow_light(content, still);
         self.before = self.before.filter(|(_, since)| !still && since.elapsed().as_secs_f64() < GO_OVER);
         // The arrow turns until the answer is in, and then finishes its round.
         if is_searching {
@@ -1181,6 +1217,7 @@ impl Panel {
             is_clock: self.clock_until.is_some(),
             festival: self.festival,
             mood: content.tint.mood,
+            lit: self.lit.or_else(|| content.lit()),
             before: self.before.map(|(old, since)| {
                 let left = 1.0 - (since.elapsed().as_secs_f64() / GO_OVER).min(1.0);
                 (old, 1.0 - left * left * left)
@@ -1203,26 +1240,32 @@ impl Panel {
             let view = (((left - margin - x) as f64 / scale, (top - margin - y) as f64 / scale), self.scale / scale, content.tint);
             // While the card is carried, everything behind it moves.
             if (self.carry.is_some() || self.slide.is_some() || self.stretch.is_some() || b.tint != content.tint) && (b.offset, b.zoom, b.tint) != view {
-                self.sheet = None;
+                (self.sheet, self.still) = (None, None);
             }
             (b.offset, b.zoom, b.tint) = view;
+        }
+        let place = (left - margin, top - margin, self.alpha());
+        let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
+        if let Some(still) = self.still.take() {
+            if place == self.shown && self.scene(content, |s| s.is_same(&mut ink, &still)) {
+                (self.still, self.ink) = (Some(still), Some(ink));
+                return;
+            }
         }
         if self.picture.as_ref().is_none_or(|p| (p.width, p.height) != (width, height)) {
             self.picture = Picture::new(width, height);
         }
         // Taken out while the scene borrows the rest of the panel.
         let Some(mut picture) = self.picture.take() else { return };
-        let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
         let mut sheet = self.sheet.take();
         let touched = self.scene(content, |s| {
             s.paint(&mut ink, self.backdrop.as_ref(), &mut sheet, picture.pixels_mut())
         });
         (self.ink, self.sheet) = (Some(ink), sheet);
 
-        let place = (left - margin, top - margin, self.alpha());
         if touched.is_some() || place != self.shown {
             present(self.window, &picture, place.0, place.1, place.2, touched);
-            self.shown = place;
+            (self.shown, self.drawn_at) = (place, Instant::now());
         }
         self.picture = Some(picture);
         self.throw_confetti();

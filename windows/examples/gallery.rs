@@ -15,7 +15,7 @@ fn main() -> std::io::Result<()> {
     use quotaglass::sources::read_json;
     use quotaglass::text::Fonts;
     use quotaglass::updates;
-    use quotaglass::view::{event_line, readings, shown, updated_text};
+    use quotaglass::view::{event_line, lit, readings, shown, updated_text};
     use quotaglass::when::{days_from_civil, Local};
     use std::path::PathBuf;
     use std::time::Instant;
@@ -86,7 +86,7 @@ fn main() -> std::io::Result<()> {
             left: 0.0, across: Layout::Ring.width(count), open_width: Layout::Ring.open_width(count), grows_up: false, from_right: false,
             detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated,
             failure: state.failure.as_deref(), is_clock: false, festival, age: festival::PLAY_TIME,
-            mood, before: None, dots: 0.0, over: [0.0; 2], spin: 0.0,
+            mood, lit: lit(&readings, state.provider.as_deref()), before: None, dots: 0.0, over: [0.0; 2], spin: 0.0,
         };
         let backdrop = |size: (f64, f64)| {
             let (w, h) = Backdrop::size(size.0, size.1);

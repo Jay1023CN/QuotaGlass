@@ -162,7 +162,7 @@ Start-Sleep 4; Point 177 -40; Picture 'layout ring'
 Drag 262 82 25 85; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout hero'; Memory $p 'after dragging'
 Drag 79 82 262 82; Release; Start-Sleep 1; Point 177 -40; Picture 'dragged back'
 Drag 180 161 180 117; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout gauge'
-Click 262 76; Picture 'clicked'; Click 262 76
+Click 262 76; Picture 'clicked'; Click 262 76; Same 'keeps the light of' (Saved).look.lit 'claude'
 function Expect($step, $layout, $order) {
     $look = (Saved).look
     Same $step "$($look.layout), $($look.order -join ' ')" "$layout, $order"
@@ -414,6 +414,9 @@ foreach ($mood in 'warm', 'deep') {
     $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
     Start-Sleep 12
     Portrait "$folder card"
+    # Closed again, the card keeps the light of the one that was open.
+    $c = Card 1.5; $corner = $c.Left, $c.Top
+    foreach ($x in 140, 393, 646) { Click $x 123; Portrait "$folder $x, detail"; Click $x 123; Portrait "$folder $x, closed" }
     $c = Card 1.5; $corner = $c.Left, $c.Top; Click 393 123; Portrait "$folder detail"
     foreach ($paper in $white, $dark, $grey) {
         $name = "$folder " + [IO.Path]::GetFileNameWithoutExtension($paper)
@@ -436,6 +439,11 @@ foreach ($mood in 'warm', 'deep') {
     Drag 265 60 (265 - $c.Left + 24) (60 - $c.Top + 27); Start-Sleep -Milliseconds 300; Picture "$folder in the hand"; Release; Start-Sleep 1; Picture "$folder landed"
     $c = Card 1.5; Same "$mood, landed" "$($c.Left) $($c.Top)" '16 16'
     Work $p "$mood, at rest" 3; Memory $p "$mood, after all this"
+    if ($mood -eq 'warm') {
+        # Left alone, it lets go of its pixels. Windows still shows them, and the next touch draws them again.
+        Portrait 'before the rest'; Start-Sleep 65; Portrait 'resting'; Memory $p 'resting'; Work $p 'resting' 40
+        Portrait 'touched after the rest' ($c.Left + 180) ($c.Top + 120) 700; Memory $p 'touched after the rest'
+    }
     Stop $p
 }
 [void][Display]::Set($start.Width, $start.Height)

@@ -460,8 +460,8 @@ fn read_local(recent: &[Quota], now: f64) -> Vec<Provider> {
     vec![newest("codex", vec![logged, saved("codex")], now), newest("claude", claude, now), newest("antigravity", antigravity, now)]
 }
 
-/// Ask every provider. `recent` is what Codex logged lately.
-pub fn read_providers(recent: &[Quota]) -> Vec<Provider> {
+/// Ask every provider. `recent` is what Codex logged lately. Also returns whether the usage tool helped, if it was run.
+pub fn read_providers(recent: &[Quota], may_ask_tool: bool) -> (Vec<Provider>, Option<bool>) {
     let (codex, antigravity) = (std::thread::spawn(read_codex), std::thread::spawn(read_antigravity));
     let mut all: Vec<Provider> = [
         ("codex", codex.join().ok().flatten()),
@@ -472,18 +472,24 @@ pub fn read_providers(recent: &[Quota]) -> Vec<Provider> {
     .map(|(id, found)| found.unwrap_or_else(|| provider(id, "unavailable", Vec::new())))
     .collect();
     // Whoever did not answer is read from what its own app saved here, then from the optional usage tool.
-    let tool = || read_usage_tool().into_values().collect();
-    for spare in [&(|| read_local(recent, now())) as &dyn Fn() -> Vec<Provider>, &tool] {
-        if all.iter().all(|p| p.status == "live") {
-            break;
-        }
-        for other in spare() {
-            if let Some(p) = all.iter_mut().find(|p| p.id == other.id && p.status != "live" && read_at(&other.windows) > read_at(&p.windows)) {
-                *p = other;
-            }
+    let is_live = |all: &[Provider]| all.iter().all(|p| p.status == "live");
+    if !is_live(&all) {
+        take_newer(&mut all, read_local(recent, now()));
+    }
+    let helped = (may_ask_tool && !is_live(&all)).then(|| take_newer(&mut all, read_usage_tool().into_values().collect()));
+    (all, helped)
+}
+
+/// Returns whether any was.
+fn take_newer(all: &mut [Provider], others: Vec<Provider>) -> bool {
+    let mut any = false;
+    for other in others {
+        if let Some(p) = all.iter_mut().find(|p| p.id == other.id && p.status != "live" && read_at(&other.windows) > read_at(&p.windows)) {
+            *p = other;
+            any = true;
         }
     }
-    all
+    any
 }
 
 /// Recent quota readings Codex already logged here. Only today's and yesterday's folders are looked at,

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 final class Model {
     var onChange: (() -> Void)?
@@ -42,6 +42,9 @@ final class Model {
     private let source: URL
     private var task: Process?
     private var timer: Timer?
+    /// Reasons why nobody can see the card: the display sleeps, the screen is locked, or someone else is logged in.
+    private var hidden: Set<String> = []
+    private var refreshed = Date.distantPast
 
     /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>,
     /// --zoom <0.75...1.8>.
@@ -113,7 +116,23 @@ final class Model {
     func start() {
         if still { return }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            if let self, hidden.isEmpty { refresh() }
+        }
+        timer?.tolerance = 30
+        let workspace = NSWorkspace.shared.notificationCenter, system = DistributedNotificationCenter.default()
+        watch(workspace, "display", from: NSWorkspace.screensDidSleepNotification, to: NSWorkspace.screensDidWakeNotification)
+        watch(workspace, "user", from: NSWorkspace.sessionDidResignActiveNotification, to: NSWorkspace.sessionDidBecomeActiveNotification)
+        watch(system, "lock", from: .init("com.apple.screenIsLocked"), to: .init("com.apple.screenIsUnlocked"))
+    }
+
+    /// A refresh starts three programs, so it waits until there is someone to see the answer.
+    private func watch(_ center: NotificationCenter, _ reason: String, from start: Notification.Name, to end: Notification.Name) {
+        center.addObserver(forName: start, object: nil, queue: .main) { [weak self] _ in self?.hidden.insert(reason) }
+        center.addObserver(forName: end, object: nil, queue: .main) { [weak self] _ in
+            guard let self, hidden.remove(reason) != nil, hidden.isEmpty, Date().timeIntervalSince(refreshed) > 240 else { return }
+            refresh()
+        }
     }
 
     func stop() {
@@ -133,7 +152,7 @@ final class Model {
         let resources = Bundle.main.resourceURL!
         let process = Process()
         process.executableURL = URL(fileURLWithPath: node)
-        process.arguments = [resources.appendingPathComponent("src/refresh.mjs").path] + (demo ? ["--demo"] : [])
+        process.arguments = [resources.appendingPathComponent("src/refresh.mjs").path] + (demo ? ["--demo"] : asked ? [] : ["--scheduled"])
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -145,6 +164,7 @@ final class Model {
             DispatchQueue.main.async { self?.finish(succeeded: process.terminationStatus == 0) }
         }
         refreshing = true
+        refreshed = Date()
         failure = nil
         task = process
         onChange?()

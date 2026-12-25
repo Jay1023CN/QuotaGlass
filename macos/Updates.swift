@@ -14,10 +14,17 @@ final class Updates {
     private var checking = false
     /// Someone chose the menu item while a look was already under way.
     private var askedMeanwhile = false
-    private var timers: [Timer] = []
+    /// Runs only while a downloaded version waits for its moment.
+    private var watch: Timer?
     /// A newer version that is not installed yet, and whether it is downloaded and checked.
     private(set) var waiting: String?
-    private var staged: Staged?
+    private var staged: Staged? {
+        didSet {
+            watch?.invalidate()
+            watch = staged == nil ? nil : Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.installIfResting() }
+            watch?.tolerance = 5
+        }
+    }
     /// Nothing here opens a window. What is worth knowing goes through the menu bar icon.
     var say: (String) -> Void = { _ in }
     /// Someone has the card open or in hand.
@@ -60,11 +67,7 @@ final class Updates {
             }
         }
         check(asked: false)
-        timers = [
-            Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in self?.check(asked: false) },
-            Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.installIfResting() },
-        ]
-        timers.forEach { $0.tolerance = $0.timeInterval / 4 }
+        Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in self?.check(asked: false) }.tolerance = 3 * 3600
     }
 
     /// `asked` comes from the menu: it answers, and installs right away.
