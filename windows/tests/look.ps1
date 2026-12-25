@@ -194,6 +194,15 @@ Click 246 157; Expect 'back to the first dot' 'ring' $usual
 # The small text carries the card, and a click on it opens the detail.
 $c = Card; Click 262 125; $d = Card; if ($d.Bottom -le $c.Bottom) { throw 'A click on the small text should open the detail' }
 Point 505 235; Start-Sleep 1; Picture 'detail'
+# Left alone, the detail closes by itself: soon once the pointer is gone, later while it lies still on the card, and not under a menu.
+function Height { $c = Card; $c.Bottom - $c.Top }
+Click 262 125; $closed = Height; Click 262 125; Start-Sleep 11; Same 'open under a still pointer' ((Height) -gt $closed) 'True'
+Start-Sleep 11; Same 'closed under a still pointer' (Height) $closed
+Click 262 125; Point 262 500; Start-Sleep 5; Same 'open just after the pointer left' ((Height) -gt $closed) 'True'
+Start-Sleep 5; Same 'closed after the pointer left' (Height) $closed
+Click 262 125; Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Point 177 600; Start-Sleep 22
+Same 'open under a menu' ((Height) -gt $closed) 'True'; Key 0x1B; Start-Sleep 11; Same 'closed after the menu' (Height) $closed
+Click 262 125
 Click 262 125; $c = Card; Drag 262 125 302 165; Release; Start-Sleep 1; $d = Card; Same 'carried by its small text' "$($d.Left - $c.Left) $($d.Top - $c.Top)" '40 40'
 # The last step of the hand has to arrive before the button comes up, or the card stays a step short of where the rest starts.
 $corner = 340, 100; Drag 177 20 137 -20; Start-Sleep -Milliseconds 200; Release; Start-Sleep 1; $corner = 300, 60
