@@ -1,7 +1,7 @@
 name: Probe
 on:
   push:
-    paths: ['.github/probe/**']
+    paths: ['.github/**']
 permissions:
   contents: read
 jobs:

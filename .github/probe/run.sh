@@ -12,3 +12,4 @@ sleep 6; s 3gallery
 /tmp/mouse click 1200 760; sleep 3; s 6clicked
 /tmp/tool keys 53; sleep 2; s 7closed
 exit 0
+# 3
