@@ -4,11 +4,11 @@ import AppKit
 
 private enum Side { case left, center, right }
 
-/// Draws one line, vertically centered in `rect`, and returns its width.
+/// Draws one line, vertically centered in `rect`, and returns its width. `beside` is the size of the words it shares a line with.
 @discardableResult
 private func text(
     _ string: String, in rect: NSRect, size: Double, weight: NSFont.Weight = .medium, side: Side = .left,
-    color: NSColor = .paper, opacity: Double = 1
+    color: NSColor = .paper, opacity: Double = 1, beside: Double? = nil
 ) -> Double {
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingTail
@@ -20,7 +20,7 @@ private func text(
         guard bounds.width > rect.width || Lettering.trial == "old" else {
             let spare = rect.width - bounds.width
             line.draw(with: NSRect(
-                x: rect.minX + (side == .left ? 0 : side == .right ? spare : spare / 2), y: Lettering.baseline(rect.midY, size: size),
+                x: rect.minX + (side == .left ? 0 : side == .right ? spare : spare / 2), y: Lettering.baseline(rect.midY, size: beside ?? size),
                 width: 0, height: 0
             ), options: [])
             return
@@ -35,10 +35,10 @@ private func text(
 private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium, isClose: Bool = false) {
     if isClose, !value.isEmpty {
         let used = text(name, in: rect, size: 13.5, weight: weight, opacity: 0.86) + 10
-        text(value, in: NSRect(x: rect.minX + used, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: .bold)
+        text(value, in: NSRect(x: rect.minX + used, y: rect.minY, width: rect.width - used, height: rect.height), size: Lettering.value, weight: .bold, beside: 13.5)
         return
     }
-    let used = value.isEmpty ? 0 : text(value, in: rect, size: 13.5, weight: .bold, side: .right) + 8
+    let used = value.isEmpty ? 0 : text(value, in: rect, size: Lettering.value, weight: .bold, side: .right, beside: 13.5) + 8
     text(
         name, in: NSRect(x: rect.minX, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: weight,
         opacity: value.isEmpty ? 1 : 0.86
@@ -92,10 +92,10 @@ private struct Words {
     private static func measure(
         _ rows: [Row], size: Double
     ) -> (lines: [Line], titles: Double, values: Double, width: Double) {
-        func line(_ string: String, _ weight: NSFont.Weight, _ color: NSColor) -> NSAttributedString {
+        func line(_ string: String, _ weight: NSFont.Weight, _ color: NSColor, size: Double = size) -> NSAttributedString {
             Lettering.line(string, size: size, weight: weight, color: color)
         }
-        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper), line($0.caption, .medium, .paper.withAlphaComponent(0.76))) }
+        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper, size: size * Lettering.value / 13.5), line($0.caption, .medium, .paper.withAlphaComponent(0.76))) }
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0
         let captions = lines.map { $0.2.size().width }.max() ?? 0
         return (
@@ -906,7 +906,7 @@ final class PanelView: NSView {
                 let fitting = dial.hands.count < 2 ? 1 : value.count > 3 ? 0.75 : 0.91
                 figure(
                     value, center: NSPoint(x: center.x, y: center.y + spot.figureY * scale),
-                    size: spot.figureSize * scale * fitting, color: !isClock && isLow(dial.tightest) ? .lowText : .paper,
+                    size: spot.figureSize * scale * fitting * (Lettering.trial == "old" ? 1 : 1.07), color: !isClock && isLow(dial.tightest) ? .lowText : .paper,
                     opacity: spot.figureAlpha
                 )
             }
@@ -1007,7 +1007,7 @@ final class PanelView: NSView {
                 let name = max(48, text(quota.name, in: row, size: 13.5, weight: .bold, color: title.color(0.5)) + 8)
                 text(
                     percent(quota.remaining), in: NSRect(x: row.minX + name, y: row.minY, width: row.width - name, height: row.height),
-                    size: 13.5, weight: .bold, color: quota.remaining <= 10 ? .lowText : .paper
+                    size: Lettering.value, weight: .bold, color: quota.remaining <= 10 ? .lowText : .paper, beside: 13.5
                 )
                 let caption = countdown(quota.resetAt, now: now) + "重置"
                 // Next to its number where the row ends far away.

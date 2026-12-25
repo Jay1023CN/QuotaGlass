@@ -5,6 +5,9 @@ enum Lettering {
     // TRIAL: one of these stays.
     static let trial = ProcessInfo.processInfo.environment["QG_LETTERS"] ?? "round"
 
+    /// Numbers are a little larger than the 13.5 points of the words around them.
+    static let value = trial == "old" ? 13.5 : 15.0
+
     private static var fonts: [String: NSFont] = [:]
 
     /// The system's letters. Numbers of one line of text are all equally wide, so columns line up and nothing jumps.
