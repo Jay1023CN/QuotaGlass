@@ -176,7 +176,7 @@ Click 246 157; Expect 'first dot' 'ring' $usual
 Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
 Drag 180 161 180 117; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
-1..4 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
+1..5 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
 Click 246 157; Expect 'back to the first dot' 'ring' $usual
 
 # The small text carries the card, and a click on it opens the detail.
@@ -320,9 +320,8 @@ Same 'no box to click away' $windows.Count 0
 Same 'the old version is back' (Hash $second) $before; Same 'nothing is left over' @(Get-ChildItem $home2).Count 2
 if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Stop $new
 
-# A real one from GitHub, as if this were 0.4.0. Runners share an address, and GitHub may have had enough of it.
-$reached = try { (Invoke-WebRequest 'https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=1').StatusCode -eq 200 } catch { $false }
-if ($reached) {
+# A real one from GitHub, as if this were 0.4.0.
+. {
     # Switched to manual: one line, and what is new after a click on it.
     $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"offDesktop":true,"manualUpdates":true}'; Copy-Item $Program $installed -Force
     $old = Start-Process $installed -PassThru; Start-Sleep 25
@@ -342,7 +341,32 @@ if ($reached) {
     $answer = Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\answer.json') -Raw | ConvertFrom-Json
     Same 'the released file is installed' (Hash $installed) $answer.Found.digest
     Running $installed | ForEach-Object { Stop $_ }
-} else { Note 'GitHub did not answer, so its release was not installed' }
+
+    # Asked for in the menu, with nothing done by itself: it says so at once, fetches the new version and puts it in place.
+    function Ask($process) {
+        $c = Card; $script:corner = $c.Left, $c.Top; Point 177 20
+        [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu, update now'
+        1..2 | ForEach-Object { Key 0x28 }; Key 0x0D
+        # The capsules that come up, in order, until the program leaves or has nothing new to say.
+        $said = @(); $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (!$process.HasExited -and $clock.Elapsed.TotalSeconds -lt 40) {
+            foreach ($t in (Frames).Title | Where-Object { $_ -match '更新|下载|最新|GitHub' }) { if ($said -notcontains $t) { $said += $t; Picture "update now, line $($said.Count)" } }
+            Start-Sleep -Milliseconds 30
+        }
+        $said -join ' / '
+    }
+    $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"manualUpdates":true}'; Copy-Item $Program $installed -Force
+    $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
+    Same 'asked for an update' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
+    Start-Sleep 12; Same 'the released file is installed again' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
+    # The same when GitHub's API refuses, which it does after 60 questions an hour from one address.
+    $env:QUOTAGLASS_WITHOUT_API = '1'; $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"manualUpdates":true}'; Copy-Item $Program $installed -Force
+    $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
+    Same 'asked for an update without the API' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
+    Start-Sleep 12; Same 'the released file is installed once more' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
+    $env:QUOTAGLASS_VERSION = '99.0.0'; $old = Start-Process $Program -PassThru; Start-Sleep 4; Same 'nothing newer' (Ask $old) '正在检查更新 / 已经是最新版 99.0.0'; Stop $old
+    $env:QUOTAGLASS_VERSION = $null; $env:QUOTAGLASS_WITHOUT_API = $null
+}
 
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
 foreach ($name in '展开明细', '快用完了') {

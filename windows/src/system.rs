@@ -29,14 +29,20 @@ pub fn wide(text: &str) -> Vec<u16> {
 
 /// GET over HTTPS without following redirects. Uses the proxy set in Windows, if any.
 pub fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
-    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_NEVER)
+    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_NEVER).map(|(body, _)| body)
+}
+
+/// The address a page leads to in the end.
+pub fn address_of(host: &str, path: &str) -> Option<String> {
+    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP).map(|(_, address)| address)
 }
 
 pub fn fetch_release_asset(host: &str, path: &str) -> Option<Vec<u8>> {
-    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP)
+    fetch_https(host, path, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP).map(|(body, _)| body)
 }
 
-fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> {
+/// What came back, and the address it came from after all redirects.
+fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<(Vec<u8>, String)> {
     struct Handle(*mut c_void);
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -61,6 +67,12 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> 
         if status != 200 {
             return None;
         }
+        let mut address = [0u16; 1024];
+        let mut length = size_of_val(&address) as u32;
+        if WinHttpQueryOption(request.0, WINHTTP_OPTION_URL, address.as_mut_ptr().cast(), &mut length) == 0 {
+            return None;
+        }
+        let address = String::from_utf16_lossy(address.split(|c| *c == 0).next().unwrap_or_default());
         let mut body = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
@@ -69,7 +81,7 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<Vec<u8>> 
                 return None;
             }
             if read == 0 {
-                return Some(body);
+                return Some((body, address));
             }
             body.extend_from_slice(&chunk[..read as usize]);
             if body.len() > 4 << 20 {
