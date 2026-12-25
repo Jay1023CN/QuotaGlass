@@ -34,7 +34,7 @@ private let marks: [String: NSImage] = Dictionary(uniqueKeysWithValues: ["codex"
     guard let url = Bundle.main.url(forResource: id, withExtension: "svg"), let image = NSImage(contentsOf: url) else { return nil }
     let white = NSImage(size: image.size, flipped: false) { rect in
         image.draw(in: rect)
-        NSColor.white.set()
+        NSColor.paper.set()
         rect.fill(using: .sourceAtop)
         return true
     }
@@ -61,7 +61,7 @@ func drawLogo(_ id: String, center: NSPoint, size: Double, opacity: Double = 1) 
 func withShadow(_ draw: () -> Void) {
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
-    shadow.shadowColor = NSColor.black.withAlphaComponent(0.34)
+    shadow.shadowColor = NSColor.ink.withAlphaComponent(0.34)
     shadow.shadowBlurRadius = 4
     shadow.shadowOffset = NSSize(width: 0, height: -1)
     shadow.set()
@@ -71,7 +71,7 @@ func withShadow(_ draw: () -> Void) {
 
 /// A figure with a smaller percent sign, centered as one. Its outlines come from one font size and are scaled from there:
 /// a dial on the move asks for a new size every frame, and the system would keep a font for each of them.
-func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .white, opacity: Double) {
+func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .paper, opacity: Double) {
     let full = 32.0, font = NSFont.monospacedDigitSystemFont(ofSize: full, weight: .bold)
     let line = NSMutableAttributedString(string: value, attributes: [.font: font])
     if value.hasSuffix("%") {
@@ -104,7 +104,7 @@ func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .wh
 func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint: Tint, isLow: Bool, look: Festival, glow: Glow) {
     let count = 72, unlit = NSBezierPath(), clear = 0.3
     // What is used up stays in the provider's light color, or the ring turns gray on a gray background.
-    let pale = tint.inner.color(0).blended(withFraction: 0.35, of: .white) ?? .white
+    let pale = tint.inner.color(0).paler(0.35)
     unlit.lineWidth = 1.5
     unlit.lineCapStyle = .round
     for index in 0..<count {
@@ -126,7 +126,7 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
             color = tint.color(isLow ? 0 : min(1, Double(index) / max(1, lit - 1)) * 0.75)
             let party = look.glow(index, phase: glow.partyPhase, strength: glow.party)
             let bright = max(party, light, isLow ? glow.warning : 0, glow.flash) * 0.7
-            if bright > 0 { color = color.blended(withFraction: bright, of: .white) ?? color }
+            if bright > 0 { color = color.paler(bright) }
         } else {
             opacity += 0.5 * light
         }
@@ -172,7 +172,7 @@ func drawFestival(_ look: Festival, opening: Double, age: Double) {
         NSGraphicsContext.saveGraphicsState()
         drift.addClip()
         drift.transform(using: AffineTransform(translationByX: 0, byY: -1.3))
-        NSColor.white.withAlphaComponent(whole).set()
+        NSColor.paper.withAlphaComponent(whole).set()
         drift.fill()
         drift.stroke()
         NSGraphicsContext.restoreGraphicsState()
@@ -259,7 +259,7 @@ func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: 
         oval(size * 1.75, size * 1.75).fill()
         color.withAlphaComponent(opacity).setFill()
         oval(size, size).fill()
-        NSColor.white.withAlphaComponent(opacity * 0.75).setFill()
+        NSColor.paper.withAlphaComponent(opacity * 0.75).setFill()
         NSBezierPath(ovalIn: NSRect(x: center.x - size * 0.55, y: center.y - size * 0.6, width: size * 0.65, height: size * 0.65)).fill()
     case .lantern:
         oval(size * 1.5, size * 1.25).fill()
@@ -298,14 +298,14 @@ func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: 
 }
 
 /// What makes the glass look lit rather than gray: each provider's light behind its dial, a deep blue where none of them
-/// reaches, a sheen from above, and a rim that catches it. The whole card lies in the light of the provider whose detail
-/// was opened last, also after it is closed.
+/// reaches, a sheen from above, and a rim that catches it. The whole card lies in one provider's light, the same open and
+/// closed.
 final class LightView: NSView {
     private var lights: [String: CAGradientLayer] = [:]
     private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
     private let pool = CAGradientLayer()
     private var poolColor = ""
-    var backdrop = Backdrop.warm {
+    var backdrop = Backdrop.purple {
         didSet { if backdrop != oldValue { dress() } }
     }
 
@@ -316,9 +316,9 @@ final class LightView: NSView {
         layer.masksToBounds = true
         layer.cornerCurve = .continuous
         edge.cornerCurve = .continuous
-        edge.borderColor = NSColor.black.cgColor
+        edge.borderColor = NSColor.ink.cgColor
         rim.mask = edge
-        Self.shine(pool, .white, strength: 0)
+        Self.shine(pool, .paper, strength: 0)
         for (part, order) in [(depth, -2.0), (pool, -1), (sheen, 1), (rim, 2)] {
             part.zPosition = order
             layer.addSublayer(part)
@@ -334,27 +334,26 @@ final class LightView: NSView {
             gradient.startPoint = CGPoint(x: 0.3, y: 1)
             gradient.endPoint = CGPoint(x: 0.7, y: 0)
         }
-        fill(sheen, [(.white, 0.1), (.white, 0.03), (.white, 0)], at: [0, 0.3, 0.55])
-        switch backdrop {
-        case .warm:
+        fill(sheen, [(.paper, 0.1), (.paper, 0.03), (.paper, 0)], at: [0, 0.3, 0.55])
+        if backdrop != .deep {
             fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
-            fill(rim, [(.white, 0.6), (.white, 0.16), (.white, 0.1), (.white, 0.3)], at: [0, 0.35, 0.7, 1])
-        case .deep:
+            fill(rim, [(.paper, 0.6), (.paper, 0.16), (.paper, 0.1), (.paper, 0.3)], at: [0, 0.35, 0.7, 1])
+        } else {
             fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
-            fill(rim, [(.white, 0.7), (.white, 0.1), (.white, 0.04), (.white, 0.36)], at: [0, 0.3, 0.75, 1])
+            fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
         for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }
     }
 
-    private var strength: Double { backdrop == .warm ? 0.46 : 0.52 }
+    private var strength: Double { backdrop == .deep ? 0.52 : 0.46 }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// `lit` colors the whole card. `spread` is how far a detail has come out.
+    /// `lit` colors the whole card; the deep backdrop has none.
     func show(
-        _ dials: [(spot: Spot, provider: String, strength: Double)], lit: String?, spread: Double, size: NSSize, zoom: Double
+        _ dials: [(spot: Spot, provider: String, strength: Double)], lit: String?, size: NSSize, zoom: Double
     ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -367,17 +366,15 @@ final class LightView: NSView {
             light.removeFromSuperlayer()
             lights[id] = nil
         }
-        let isWarm = backdrop == .warm
         for dial in dials {
-            let light = lights[dial.provider] ?? add(dial.provider), reach = (isWarm ? 80 + 75 * dial.spot.scale : 64 + 66 * dial.spot.scale) * zoom
+            let light = lights[dial.provider] ?? add(dial.provider), reach = (lit != nil ? 80 + 75 * dial.spot.scale : 64 + 66 * dial.spot.scale) * zoom
             light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
-        // Closed, it has the dials' own lights to compete with.
-        pool.opacity = isWarm && lit != nil ? Float(1 - 0.27 * spread) : 0
-        depth.opacity = isWarm && lit != nil ? 0.3 : 1
-        if let lit, let dial = dials.first(where: { $0.provider == lit }) {
+        pool.opacity = lit == nil ? 0 : 0.73
+        depth.opacity = lit == nil ? 1 : 0.3
+        if let lit {
             if poolColor != lit {
                 // From one provider to the next, the light goes over instead of jumping.
                 if !poolColor.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -392,9 +389,11 @@ final class LightView: NSView {
                 poolColor = lit
                 Self.shine(pool, Tint.of(lit).color(0), strength: 0.85)
             }
-            // Wide and low, brightest under its dial.
-            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: 330 * zoom)
-            pool.position = CGPoint(x: (dial.spot.x * 0.5 + size.width * 0.25) * zoom, y: 10 * zoom)
+            // Wide and low, brightest under its dial, or on the right without one. It grows with the card, so the colors lie
+            // the same way in a short one as in a tall one.
+            let x = dials.first { $0.provider == lit }?.spot.x ?? size.width * 0.83
+            pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: size.height * 1.22 * zoom)
+            pool.position = CGPoint(x: (x * 0.5 + size.width * 0.25) * zoom, y: size.height * 0.037 * zoom)
         }
         CATransaction.commit()
     }
@@ -418,6 +417,16 @@ final class LightView: NSView {
 
 extension NSColor {
     /// Numbers of a quota that is nearly gone.
+    /// White and black in the same color space as everything else here. The system's own are in a gray one, and it keeps
+    /// tables for each pair it converts between.
+    static let paper = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), ink = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+
+    /// Mixed with white. `blended` would answer in another color space.
+    func paler(_ share: Double) -> NSColor {
+        func mix(_ part: Double) -> Double { part + (1 - part) * share }
+        return NSColor(srgbRed: mix(redComponent), green: mix(greenComponent), blue: mix(blueComponent), alpha: alphaComponent)
+    }
+
     static let lowText = NSColor(srgbRed: 1, green: 0.74, blue: 0.7, alpha: 1)
 
     convenience init(hex: Int) {

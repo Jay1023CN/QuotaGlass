@@ -121,7 +121,7 @@ private extension NSRect {
 /// Shows where the card will land: an outline beside a widget, or thin lines along the edges that meet.
 private final class LandingMark {
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let line = 3.0, offset = 3.5, ink = NSColor.white.withAlphaComponent(0.42).cgColor
+    private let line = 3.0, offset = 3.5, ink = NSColor.paper.withAlphaComponent(0.42).cgColor
     private var landing: Landing?
 
     init(under card: NSWindow) {

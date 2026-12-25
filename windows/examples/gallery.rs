@@ -1,5 +1,5 @@
 //! Draws saved situations over a stand-in wallpaper, to look at without a desktop.
-//! cargo run --example gallery -- <folder of state files> <output folder> [scale] [white|dark|violet]
+//! cargo run --example gallery -- <folder of state files> <output folder> [scale] [colors|white|dark|violet] [purple|blue|orange|deep]
 
 #[cfg(not(windows))]
 fn main() {}
@@ -15,7 +15,7 @@ fn main() -> std::io::Result<()> {
     use quotaglass::sources::read_json;
     use quotaglass::text::Fonts;
     use quotaglass::updates;
-    use quotaglass::view::{event_line, lit, readings, shown, updated_text};
+    use quotaglass::view::{event_line, readings, shown, updated_text};
     use quotaglass::when::{days_from_civil, Local};
     use std::path::PathBuf;
     use std::time::Instant;
@@ -28,7 +28,7 @@ fn main() -> std::io::Result<()> {
         "dark" => Some([20.0, 21.0, 26.0]),
         _ => None,
     });
-    let mood = if arguments.get(5).is_some_and(|m| m == "deep") { Mood::Deep } else { Mood::Warm };
+    let mood: Mood = arguments.get(5).and_then(|m| serde_json::from_value(m.as_str().into()).ok()).unwrap_or_default();
     let is_violet = arguments.get(4).is_some_and(|name| name == "violet");
     std::fs::create_dir_all(&to)?;
 
@@ -86,7 +86,7 @@ fn main() -> std::io::Result<()> {
             left: 0.0, across: Layout::Ring.width(count), open_width: Layout::Ring.open_width(count), grows_up: false, from_right: false,
             detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated,
             failure: state.failure.as_deref(), is_clock: false, festival, age: festival::PLAY_TIME,
-            mood, lit: lit(&readings, state.provider.as_deref()), before: None, dots: 0.0, over: [0.0; 2], spin: 0.0,
+            lit: mood.provider(), before: None, dots: 0.0, over: [0.0; 2], spin: 0.0,
         };
         let backdrop = |size: (f64, f64)| {
             let (w, h) = Backdrop::size(size.0, size.1);

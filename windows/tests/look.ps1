@@ -162,7 +162,7 @@ Start-Sleep 4; Point 177 -40; Picture 'layout ring'
 Drag 262 82 25 85; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout hero'; Memory $p 'after dragging'
 Drag 79 82 262 82; Release; Start-Sleep 1; Point 177 -40; Picture 'dragged back'
 Drag 180 161 180 117; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout gauge'
-Click 262 76; Picture 'clicked'; Click 262 76; Same 'keeps the light of' (Saved).look.lit 'claude'
+Click 262 76; Picture 'clicked'; Click 262 76; Same 'keeps its own color' (Saved).look.lit ''
 function Expect($step, $layout, $order) {
     $look = (Saved).look
     Same $step "$($look.layout), $($look.order -join ' ')" "$layout, $order"
@@ -177,6 +177,18 @@ Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'af
 Drag 180 161 180 117; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
 1..5 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
+# The backgrounds are the ninth line; the switch comes after the four colors.
+function Background($down) {
+    Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
+    1..9 | ForEach-Object { Key 0x28 }; Key 0x27; Start-Sleep -Milliseconds 400
+    if ($down) { 1..$down | ForEach-Object { Key 0x28 } }
+    Picture "menu, background $down"; Key 0x0D; Start-Sleep 1
+}
+Background 1; Same 'menu, blue' (Saved).background 'blue'
+Background 4; Same 'menu, change when opened' (Saved).backgroundFollows 'True'
+Click 60 76; Click 60 76; Same 'took the color of' (Saved).look.lit 'codex'
+Background 0; Same 'menu, purple again' "$((Saved).background) $((Saved).look.lit)" 'warm '
+Background 4; Same 'menu, stays when opened' (Saved).backgroundFollows 'False'
 Click 246 157; Expect 'back to the first dot' 'ring' $usual
 
 # The small text carries the card, and a click on it opens the detail.
@@ -407,14 +419,26 @@ function Portrait($name, $x = 100, $y = 900, $wait = 2000) {
     [System.Drawing.Graphics]::FromImage($image).CopyFromScreen([int]$c.Left - 80, [int]$c.Top - 80, 0, 0, $image.Size)
     $image.Save((Join-Path $Out "$name.png"))
 }
-# Both backgrounds from the same angle.
+# The other two colors, and one that changes with the dial that was opened, also after a new start.
+foreach ($color in 'blue', 'orange', 'follows') {
+    $follows = if ($color -eq 'follows') { ',"backgroundFollows":true' }
+    $mood = if ($follows) { 'warm' } else { $color }
+    Settings ('{"opened":true,"zoom":1.5,"background":"' + $mood + '"' + $follows + ',"place":{"screen":"","x":567,"y":200,"fromRight":false,"growsUp":false}}')
+    $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
+    Start-Sleep 8; $c = Card 1.5; $corner = $c.Left, $c.Top
+    Portrait "$color card"; Click 393 123; Portrait "$color detail"; Click 393 123; Portrait "$color closed"
+    Same "$color, lit by" (Saved).look.lit $(if ($follows) { 'claude' })
+    Stop $p
+    if ($follows) { $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru; Start-Sleep 8; Portrait "$color again"; Stop $p }
+}
+# Both kinds of background from the same angle.
 foreach ($mood in 'warm', 'deep') {
     $folder = @{ warm = 'readme'; deep = 'deep' }[$mood]
     Settings ('{"opened":true,"zoom":1.5,"background":"' + $mood + '","place":{"screen":"","x":567,"y":200,"fromRight":false,"growsUp":false}}')
     $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
     Start-Sleep 12
     Portrait "$folder card"
-    # Closed again, the card keeps the light of the one that was open.
+    # Open or closed, the card keeps its color.
     $c = Card 1.5; $corner = $c.Left, $c.Top
     foreach ($x in 140, 393, 646) { Click $x 123; Portrait "$folder $x, detail"; Click $x 123; Portrait "$folder $x, closed" }
     $c = Card 1.5; $corner = $c.Left, $c.Top; Click 393 123; Portrait "$folder detail"
