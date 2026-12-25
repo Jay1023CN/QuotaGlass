@@ -172,7 +172,7 @@ final class PanelView: NSView {
     private let showMenu: () -> Void
     /// Called for each step of the way when the panel grows or shrinks.
     var onSize: (() -> Void)?
-    /// The card was carried somewhere else.
+    /// The card was carried somewhere and has arrived.
     var onCarried: (() -> Void)?
     var refresh: () -> Void = {}
     weak var light: LightView?
@@ -220,7 +220,8 @@ final class PanelView: NSView {
     /// The lower edge under the pointer's button.
     private struct Pull {
         let from: NSPoint
-        let height: Double
+        /// Where the edge was when it was taken, 0 for gauges and 1 for rings.
+        let start: Double
         var share: Double?
     }
     private var hold: Hold?
@@ -345,13 +346,15 @@ final class PanelView: NSView {
     private var arrangement: Arrangement { model.look.arrangement(for: readings.count) }
     private var failureHeight: Double { model.failure == nil ? 0 : Metrics.failure }
     private var openWidth: Double { arrangement.openWidth(readings.count) }
-    private var stage: Double { springs["stage"]?.value ?? arrangement.height }
+    private var stage: Double { springs["stage"]?.value ?? Arrangement.height }
+    /// What the card takes up on the desktop while no detail is open.
+    var closedSize: NSSize { NSSize(width: arrangement.width(readings.count) * zoom, height: Arrangement.height * zoom) }
 
     private var sizeGoals: [(String, Double)] {
         // A small card opens as wide as its detail needs.
         let across = arrangement.width(readings.count), width = expanded == nil ? across : openWidth
         let detail = readings.first { $0.id == expanded }.map { Metrics.detail($0, width: openWidth) } ?? 0
-        return [("stage", arrangement.height), ("across", across), ("fold", detail), ("width", width), ("failure", failureHeight)]
+        return [("stage", Arrangement.height), ("across", across), ("fold", detail), ("width", width), ("failure", failureHeight)]
     }
 
     private func takeSize() {
@@ -361,11 +364,10 @@ final class PanelView: NSView {
     }
 
     private func updateRoom() {
-        let stage = Arrangement.allCases.filter { $0 != .spotlight || readings.count > 1 }.map(\.height).max() ?? 0
         // The edge gives a little beyond its end.
         let needed = NSSize(
             width: Arrangement.fullWidth,
-            height: stage + (readings.map { Metrics.detail($0, width: 0) }.max() ?? 0) + Metrics.failure + 10
+            height: Arrangement.height + (readings.map { Metrics.detail($0, width: 0) }.max() ?? 0) + Metrics.failure + 10
         )
         guard needed != room else { return }
         room = needed
@@ -387,7 +389,7 @@ final class PanelView: NSView {
     var isPulling: Bool { hold?.isDragging == true || pull?.share != nil || stretch != nil }
 
     /// Closed and still, so nothing is lost if the app starts again.
-    var isAtRest: Bool { expanded == nil && hold == nil && pull == nil && stretch == nil && cheer == nil && globe == nil && frames == nil }
+    var isAtRest: Bool { expanded == nil && carry == nil && hold == nil && pull == nil && stretch == nil && cheer == nil && globe == nil && frames == nil }
 
     private func animate() {
         guard frames == nil else { return }
@@ -434,7 +436,7 @@ final class PanelView: NSView {
         var moving = false, resized = false
         for (key, goal) in sizeGoals {
             if key == "stage", let share = pull?.share {
-                let height = Arrangement.gauges.height + (Arrangement.rings.height - Arrangement.gauges.height) * share
+                let height = Arrangement.height + pullLength * (share - min(1, max(0, share)))
                 resized = resized || springs[key]?.value != height
                 springs[key] = Spring(height, speed: 13)
             } else if ease(key, from: goal, to: goal, speed: 13, seconds) {
@@ -861,7 +863,7 @@ final class PanelView: NSView {
     private var choices: [Arrangement] { Arrangement.allCases.filter { $0 != .spotlight || readings.count > 1 } }
 
     private func dot(_ index: Int) -> NSPoint {
-        NSPoint(x: (springs["across"]?.value ?? arrangement.width(readings.count)) / 2 + (Double(index) - Double(choices.count - 1) / 2) * 16, y: stage - 11)
+        NSPoint(x: (springs["across"]?.value ?? arrangement.width(readings.count)) / 2 + (Double(index) - Double(choices.count - 1) / 2) * 16, y: stage - 7)
     }
 
     private func isDot(_ index: Int, at point: NSPoint) -> Bool {
@@ -1038,7 +1040,7 @@ final class PanelView: NSView {
             stretch = (Double(event.locationInWindow.x), zoom)
         } else if isEdge(point) {
             window?.makeKey()
-            pull = Pull(from: point, height: stage)
+            pull = Pull(from: point, start: arrangement == .rings ? 1 : 0)
             animate()
         } else if let id = dial(at: point), let spot = spot(id) {
             window?.makeKey()
@@ -1049,7 +1051,7 @@ final class PanelView: NSView {
             refresh()
         } else if window?.isMovableByWindowBackground == true {
             window?.makeKey()
-            carry = window.map(Carry.init)
+            carry = Carry(window)
             carry?.onShake = { [weak self] in self?.shake() }
         } else if let id = words(at: point) {
             toggle(id)
@@ -1072,7 +1074,7 @@ final class PanelView: NSView {
         pointer = pointerNow
         trail = trail.suffix(4) + [(event.timestamp, pointer)]
         if let pull {
-            var share = edgeShare(height: pull.height + pointer.y - pull.from.y)
+            var share = edgeShare(pull.start + (pointer.y - pull.from.y) / pullLength)
             if reduceMotion { share = share > 0.5 ? 1 : 0 }
             if pull.share != nil || abs(pointer.y - pull.from.y) >= 2 { self.pull?.share = share }
         } else if let held = hold {
@@ -1120,7 +1122,7 @@ final class PanelView: NSView {
         // The words open their dial's detail, and carry the card when dragged.
         if let carry {
             self.carry = nil
-            if carry.hasMoved { onCarried?() }
+            if carry.hasMoved { carry.drop { [weak self] in self?.onCarried?() } }
             if !carry.hasMoved, !isClock, let id = words(at: pointerNow) { toggle(id) }
         } else if stretch != nil {
             stretch = nil
@@ -1151,7 +1153,7 @@ final class PanelView: NSView {
     /// Escape puts everything back. Says whether there was anything to put back.
     func cancelDrag() -> Bool {
         if let carry {
-            carry.goBack()
+            carry.goBack { [weak self] in self?.onCarried?() }
             self.carry = nil
             return true
         }

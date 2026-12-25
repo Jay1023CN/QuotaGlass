@@ -40,51 +40,204 @@ enum Widgets {
     }
 }
 
-/// Moves the card with the pointer and catches it where it lines up with a widget.
+/// Where the card goes when it is let go. Measured on the system's own widgets in macOS 26: next to one of them it takes the
+/// place beside it, further away it only lines up with their edges, and anywhere else it stays where it was put.
+struct Landing: Equatable {
+    /// An edge the card shares with something else, as long as the thing it belongs to.
+    struct Guide: Equatable {
+        let edge: NSRectEdge
+        let of: NSRect
+    }
+
+    var card: NSRect
+    /// The place is beside a widget, and gets an outline.
+    var isSlot = false
+    var guides: [Guide] = []
+
+    private static let slotReach = 82.0, edgeReach = 16.0
+
+    init(_ card: NSRect, among widgets: [NSRect], in room: NSRect) {
+        self.card = card
+        if let slot = Self.slot(for: card, among: widgets, in: room, reach: Self.slotReach) {
+            self.card = slot
+            isSlot = true
+            return
+        }
+        let edges = room.insetBy(dx: Widgets.gap, dy: Widgets.gap)
+        /// The smallest move that brings one of the card's edges in line with one of the others.
+        func line(_ low: KeyPath<NSRect, Double>, _ high: KeyPath<NSRect, Double>, _ first: NSRectEdge, _ last: NSRectEdge) -> (move: Double, guides: [Guide])? {
+            var found: [(move: Double, guides: [Guide])] = [
+                (edges[keyPath: low] - card[keyPath: low], []), (edges[keyPath: high] - card[keyPath: high], []),
+            ]
+            for widget in widgets {
+                found.append((widget[keyPath: low] - card[keyPath: low], [Guide(edge: first, of: widget)]))
+                found.append((widget[keyPath: high] - card[keyPath: high], [Guide(edge: last, of: widget)]))
+            }
+            return found.filter { abs($0.move) <= Self.edgeReach }.min { abs($0.move) < abs($1.move) }
+        }
+        var place = card
+        let across = line(\.left, \.right, .minX, .maxX), along = line(\.bottom, \.top, .minY, .maxY)
+        place.origin.x += across?.move ?? 0
+        place.origin.y += along?.move ?? 0
+        // Not on top of a widget for the sake of a straight line.
+        guard !widgets.contains(where: { $0.intersects(place) }) || widgets.contains(where: { $0.intersects(card) }) else { return }
+        self.card = place
+        for guide in (across?.guides ?? []) + (along?.guides ?? []) { guides += [guide, Guide(edge: guide.edge, of: place)] }
+    }
+
+    /// The nearest free place beside a widget, on the grid that starts at that widget.
+    static func slot(for card: NSRect, among widgets: [NSRect], in room: NSRect, reach: Double) -> NSRect? {
+        let gap = Widgets.gap, cell = Arrangement.height + gap
+        /// The value nearest to `now` that is a whole number of cells away from `start`.
+        func onGrid(_ now: Double, from start: Double) -> Double { start + ((now - start) / cell).rounded() * cell }
+        var slots: [NSRect] = []
+        for widget in widgets {
+            // By either edge; the two differ for a card that has another size.
+            let ys = [onGrid(card.minY, from: widget.minY), onGrid(card.maxY, from: widget.maxY) - card.height]
+            let xs = [onGrid(card.minX, from: widget.minX), onGrid(card.maxX, from: widget.maxX) - card.width]
+            let beside = [widget.maxX + gap, widget.minX - gap - card.width].flatMap { x in ys.map { NSPoint(x: x, y: $0) } }
+            let stacked = [widget.maxY + gap, widget.minY - gap - card.height].flatMap { y in xs.map { NSPoint(x: $0, y: y) } }
+            slots += (beside + stacked).map { NSRect(origin: $0, size: card.size) }.filter(widget.insetBy(dx: -gap - 1, dy: -gap - 1).intersects)
+        }
+        func distance(_ slot: NSRect) -> Double { hypot(slot.minX - card.minX, slot.minY - card.minY) }
+        return slots.filter { slot in
+            distance(slot) <= reach && room.insetBy(dx: -1, dy: -1).contains(slot)
+                && !widgets.contains { $0.insetBy(dx: 1 - gap, dy: 1 - gap).intersects(slot) }
+        }.min { distance($0) < distance($1) }
+    }
+}
+
+private extension NSRect {
+    var left: Double { minX }
+    var right: Double { maxX }
+    var bottom: Double { minY }
+    var top: Double { maxY }
+}
+
+/// Shows where the card will land: an outline beside a widget, or thin lines along the edges that meet.
+private final class LandingMark {
+    private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let line = 3.0, offset = 3.5, ink = NSColor.white.withAlphaComponent(0.42).cgColor
+    private var landing: Landing?
+
+    init(under card: NSWindow) {
+        panel.makeClear()
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = card.collectionBehavior
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        panel.contentView?.wantsLayer = true
+        panel.alphaValue = 0
+    }
+
+    func show(_ landing: Landing?, radius: Double) {
+        let landing = landing.flatMap { $0.isSlot || !$0.guides.isEmpty ? $0 : nil }
+        guard landing != self.landing else { return }
+        self.landing = landing
+        guard let landing else { return fade(to: 0) }
+        // The lines reach a little further than what they belong to and fade there.
+        let strips = landing.guides.map { guide -> NSRect in
+            let of = guide.of, half = line / 2, reach = 18.0
+            switch guide.edge {
+            case .minX: return NSRect(x: of.minX - offset - half, y: of.minY - reach, width: line, height: of.height + reach * 2)
+            case .maxX: return NSRect(x: of.maxX + offset - half, y: of.minY - reach, width: line, height: of.height + reach * 2)
+            case .minY: return NSRect(x: of.minX - reach, y: of.minY - offset - half, width: of.width + reach * 2, height: line)
+            default: return NSRect(x: of.minX - reach, y: of.maxY + offset - half, width: of.width + reach * 2, height: line)
+            }
+        }
+        let outline = landing.card.insetBy(dx: -offset - line / 2, dy: -offset - line / 2)
+        let frame = (landing.isSlot ? [outline] : strips).reduce(NSRect.null) { $0.union($1) }
+        panel.setFrame(frame, display: false)
+        let layers: [CALayer] = landing.isSlot ? [{
+            let ring = CALayer()
+            ring.frame = NSRect(origin: .zero, size: frame.size)
+            ring.cornerRadius = radius + offset + line / 2
+            ring.cornerCurve = .continuous
+            ring.borderWidth = line
+            ring.borderColor = ink
+            return ring
+        }()] : strips.map { strip in
+            let mark = CAGradientLayer(), fade = 36 / max(strip.width, strip.height)
+            mark.frame = strip.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            mark.colors = [ink.copy(alpha: 0)!, ink, ink, ink.copy(alpha: 0)!]
+            mark.locations = [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1]
+            (mark.startPoint, mark.endPoint) = strip.width > strip.height
+                ? (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5)) : (CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1))
+            return mark
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        panel.contentView?.layer?.sublayers = layers
+        CATransaction.commit()
+        panel.orderFrontRegardless()
+        fade(to: 1)
+    }
+
+    private func fade(to alpha: Double) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            panel.animator().alphaValue = alpha
+        }
+    }
+
+    func close() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            panel.animator().alphaValue = 0
+        } completionHandler: { [panel] in panel.orderOut(nil) }
+    }
+}
+
+/// Moves the card with the pointer, over everything else, and shows where it will land.
 final class Carry {
-    private let window: NSWindow, start: NSPoint, card: NSRect, grip: NSPoint, widgets: [NSRect]
-    private static let reach = 8.0
+    private let panel: GlassPanel, start: NSPoint, grip: NSPoint, widgets: [NSRect]
+    private var landing: Landing?, mark: LandingMark?
     private(set) var hasMoved = false
     private var sense: ShakeSense
     var onShake: () -> Void = {}
 
-    init(_ window: NSWindow) {
-        self.window = window
-        start = GlassPanel.corner(of: window)
-        card = (window as? GlassPanel)?.visibleFrame ?? window.frame
+    init?(_ window: NSWindow?) {
+        guard let panel = window as? GlassPanel else { return nil }
+        self.panel = panel
+        panel.stopSliding()
+        start = GlassPanel.corner(of: panel)
         grip = NSEvent.mouseLocation
         sense = ShakeSense(NSEvent.mouseLocation.x)
         widgets = Widgets.frames()
     }
 
     func follow(_ event: NSEvent) {
-        let mouse = NSEvent.mouseLocation, gap = Widgets.gap
+        let mouse = NSEvent.mouseLocation
         guard hasMoved || hypot(mouse.x - grip.x, mouse.y - grip.y) >= 3 else { return }
-        hasMoved = true
+        if !hasMoved {
+            hasMoved = true
+            panel.level = NSWindow.Level(rawValue: 22)
+            mark = LandingMark(under: panel)
+        }
         // The event knows where the hand was, even if it comes late.
         if sense.moved(to: event.cgEvent.map { Double($0.location.x) } ?? mouse.x, at: event.timestamp) { onShake() }
-        var place = card.offsetBy(dx: mouse.x - grip.x, dy: mouse.y - grip.y)
-        let near = widgets.filter { $0.insetBy(dx: -gap * 2, dy: -gap * 2).intersects(place) }
-        func nearest(_ offsets: [Double]) -> Double { offsets.min { abs($0) < abs($1) }.map { abs($0) <= Self.reach ? $0 : 0 } ?? 0 }
-        var across: [Double] = [], along: [Double] = []
-        for widget in near {
-            across.append(widget.minX - place.minX)
-            across.append(widget.maxX - place.maxX)
-            across.append(widget.maxX + gap - place.minX)
-            across.append(widget.minX - gap - place.maxX)
-            along.append(widget.maxY - place.maxY)
-            along.append(widget.minY - place.minY)
-            along.append(widget.minY - gap - place.maxY)
-            along.append(widget.maxY + gap - place.minY)
+        let corner = NSPoint(x: start.x + mouse.x - grip.x, y: start.y + mouse.y - grip.y)
+        panel.place(at: corner)
+        // Command leaves the card exactly where it is put, as with the system's widgets.
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) }
+        landing = event.modifierFlags.contains(.command) ? nil : screen.map { screen in
+            let size = panel.view.closedSize
+            return Landing(
+                NSRect(x: corner.x, y: corner.y - size.height, width: size.width, height: size.height),
+                among: widgets.filter(screen.frame.intersects), in: screen.visibleFrame
+            )
         }
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })?.visibleFrame.insetBy(dx: gap, dy: gap) {
-            across += [screen.minX - place.minX, screen.maxX - place.maxX]
-            along += [screen.minY - place.minY, screen.maxY - place.maxY]
-        }
-        place.origin.x += nearest(across)
-        place.origin.y += nearest(along)
-        (window as? GlassPanel)?.place(at: NSPoint(x: place.minX, y: place.maxY))
+        mark?.show(landing, radius: Metrics.radius * panel.view.zoom)
     }
 
-    func goBack() { (window as? GlassPanel)?.place(at: start) }
+    func drop(then done: @escaping () -> Void) {
+        mark?.close()
+        UserDefaults.standard.set(landing == nil, forKey: "cardIsLoose")
+        let corner = landing.map { NSPoint(x: $0.card.minX, y: $0.card.maxY) } ?? GlassPanel.corner(of: panel)
+        panel.slide(to: corner, then: done)
+    }
+
+    func goBack(then done: @escaping () -> Void) {
+        mark?.close()
+        panel.slide(to: start, then: done)
+    }
 }
