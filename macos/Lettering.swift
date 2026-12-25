@@ -2,20 +2,17 @@ import AppKit
 
 /// How the words and numbers on the card are set.
 enum Lettering {
-    // TRIAL: one of these stays.
-    static let trial = ProcessInfo.processInfo.environment["QG_LETTERS"] ?? "round"
-
     /// Numbers are a little larger than the 13.5 points of the words around them.
-    static let value = trial == "old" ? 13.5 : 15.0
+    static let value = 15.0
 
     private static var fonts: [String: NSFont] = [:]
 
-    /// The system's letters. Numbers of one line of text are all equally wide, so columns line up and nothing jumps.
+    /// The system's round letters, which go with the round ends of the marks. Numbers of one line of text are all equally wide, so columns line up and nothing jumps.
     static func font(_ size: Double, _ weight: NSFont.Weight, isEven: Bool = true) -> NSFont {
         let key = "\(size) \(weight.rawValue) \(isEven)"
         if let font = fonts[key] { return font }
         let plain = isEven ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
-        let font = trial == "round" ? plain.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? plain : plain
+        let font = plain.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? plain
         // A long row asks for a size of its own; only a few are worth keeping.
         if fonts.count > 40 { fonts = [:] }
         fonts[key] = font
@@ -24,11 +21,6 @@ enum Lettering {
 
     /// One line: a percent sign steps back behind its number, and the space between a number and a Chinese character is a thin one.
     static func line(_ string: String, size: Double, weight: NSFont.Weight, color: NSColor, style: NSParagraphStyle? = nil) -> NSAttributedString {
-        if trial == "old" {
-            var look: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight), .foregroundColor: color]
-            look[.paragraphStyle] = style
-            return NSAttributedString(string: string, attributes: look)
-        }
         var look: [NSAttributedString.Key: Any] = [.font: font(size, weight), .foregroundColor: color]
         look[.paragraphStyle] = style
         let line = NSMutableAttributedString(string: string, attributes: look), units = Array(string.utf16)

@@ -17,7 +17,7 @@ private func text(
     let bounds = line.size()
     withShadow {
         // Words of any height and script share one baseline. Only a line that has to be cut needs its rectangle.
-        guard bounds.width > rect.width || Lettering.trial == "old" else {
+        guard bounds.width > rect.width else {
             let spare = rect.width - bounds.width
             line.draw(with: NSRect(
                 x: rect.minX + (side == .left ? 0 : side == .right ? spare : spare / 2), y: Lettering.baseline(rect.midY, size: beside ?? size),
@@ -70,11 +70,7 @@ private struct Words {
                 for (index, line) in lines.enumerated() {
                     let middle = margin + Spot.row * (Double(index) + 0.5)
                     func draw(_ text: NSAttributedString, at x: Double) {
-                        if Lettering.trial != "old" {
-                            text.draw(with: NSRect(x: margin + x, y: Lettering.baseline(middle, size: size), width: 0, height: 0), options: [])
-                            return
-                        }
-                        text.draw(at: NSPoint(x: margin + x, y: middle - text.size().height / 2))
+                        text.draw(with: NSRect(x: margin + x, y: Lettering.baseline(middle, size: size), width: 0, height: 0), options: [])
                     }
                     draw(line.0, at: 0)
                     draw(line.1, at: titles + gap + values - line.1.size().width)
@@ -903,10 +899,10 @@ final class PanelView: NSView {
             if spot.figureAlpha > 0.01 {
                 let value = value(dial.tightest)
                 // Inside a second ring there is less room, and least for three digits.
-                let fitting = dial.hands.count < 2 ? 1 : value.count > 3 ? 0.75 : 0.91
+                let fitting = dial.hands.count < 2 ? 1.07 : value.count > 3 ? 0.8 : 0.97
                 figure(
                     value, center: NSPoint(x: center.x, y: center.y + spot.figureY * scale),
-                    size: spot.figureSize * scale * fitting * (Lettering.trial == "old" ? 1 : 1.07), color: !isClock && isLow(dial.tightest) ? .lowText : .paper,
+                    size: spot.figureSize * scale * fitting, color: !isClock && isLow(dial.tightest) ? .lowText : .paper,
                     opacity: spot.figureAlpha
                 )
             }
