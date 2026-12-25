@@ -2,6 +2,7 @@
 //! what a day adds hangs around the ring or bends its marks.
 //! The list matches `Festival` in the Mac version.
 
+use crate::layout::Dress;
 use crate::when::{civil, Local};
 use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
@@ -61,6 +62,13 @@ pub struct Festival {
     pub reversed: bool,
     /// What a shaken card is full of. An ordinary day has the marks of its own dials.
     pub shaken: Charm,
+}
+
+impl Festival {
+    /// What the dials have to make room for.
+    pub fn dress(&self) -> Dress {
+        Dress { in_heart: self.shape == Shape::Heart, is_hung: self.hangs.is_some() || self.crown.is_some() || self.has_snow }
+    }
 }
 
 /// The digits of pi, as many as there are marks.

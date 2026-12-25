@@ -18,7 +18,7 @@ pub const MARGIN: f64 = 28.0;
 const DROP: f64 = 7.0;
 /// How far the light at the upper and the lower edge reaches along the glass.
 const SHEEN: f64 = 96.0;
-const RADIUS: f64 = 29.0;
+pub const RADIUS: f64 = 29.0;
 /// How much further than a circle's a continuous corner reaches along the edges.
 const REACH: f64 = 1.528665;
 const LINE: f64 = 23.0;
@@ -540,6 +540,26 @@ impl Outline {
     }
 }
 
+/// How far the outline of a landing place reaches beyond the card, and how thick it is.
+const AROUND: f64 = 5.0;
+const INK: f64 = 3.0;
+
+/// Shows where a card of this size will land: a line around it. `scale` is that of the screen, `radius` that of the card there.
+/// Returns how far the picture reaches beyond the card, in pixels.
+pub fn landing_mark((width, height): (i32, i32), radius: f64, scale: f64) -> (Canvas, i32) {
+    let room = (AROUND * scale).ceil() as i32;
+    let (w, h) = ((width + 2 * room) as usize, (height + 2 * room) as usize);
+    let mut canvas = Canvas::new(w, h);
+    let outline = Outline::new((w as f64, h as f64), radius + room as f64);
+    let cover = |inside: f64| (inside + 0.5).clamp(0.0, 1.0);
+    for (i, pixel) in canvas.pixels.iter_mut().enumerate() {
+        let (inside, _) = outline.at((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
+        let ink = 0.42 * (cover(inside) - cover(inside - INK * scale));
+        *pixel = [(ink * 255.0).round() as u8; 4];
+    }
+    (canvas, room)
+}
+
 /// A sheet of frosted glass: the blurred picture behind it under a trace of deep blue, bent and lit at the rim.
 /// Without a picture it falls back to a plain dark sheet that lets some of the desktop through.
 /// Rows further than `SHEEN` from the top and bottom do not depend on the height, seen from the edge that stays.
@@ -665,7 +685,7 @@ fn row_size(lines: &[Vec<[String; 3]>], ink: &mut Ink) -> f64 {
 
 const GAP: f64 = 8.0;
 /// How wide the small text of a dial may be.
-const WORDS: f64 = 150.0;
+const WORDS: f64 = 146.0;
 
 /// Title, share and countdown.
 fn words(hand: &Hand) -> [String; 3] {
@@ -1077,8 +1097,10 @@ impl Scene<'_> {
 
         let (x, y) = self.dots();
         let count = if is_alone { 2 } else { 3 };
-        if self.dots > 0.004 {
-            parts.push((area(x - 24.0, y - 4.0, x + 24.0, y + 4.0), Part::Dots { chosen: self.layout, count, x, y, alpha: self.dots }));
+        // The handle of the lower edge takes their place.
+        let shown = self.dots * (1.0 - if self.grows_up { 0.0 } else { self.handle.min(1.0) });
+        if shown > 0.004 {
+            parts.push((area(x - 24.0, y - 4.0, x + 24.0, y + 4.0), Part::Dots { chosen: self.layout, count, x, y, alpha: shown }));
         }
         let middle = width / 2.0;
 
@@ -1156,7 +1178,7 @@ impl Scene<'_> {
 
     /// The middle of the dots.
     fn dots(&self) -> (f64, f64) {
-        (self.left + self.across / 2.0, self.stage - 11.0)
+        (self.left + self.across / 2.0, self.stage - 7.0)
     }
 
     fn handle_at(&self) -> f64 {
@@ -1223,7 +1245,7 @@ impl Scene<'_> {
                     ring(piece, provider, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha);
                 }
                 // Of two small dials, the upper one leaves its lowest place to the lower one's star.
-                let room = ((place.scale - 0.75) * 4.0).clamp(0.0, 1.0);
+                let room = ((place.scale - 0.6) * 8.0).clamp(0.0, 1.0);
                 dress(piece, festival, at(place.x, place.y), zoom * scale, (place.gauge.clamp(0.0, 1.0), room), *age, *alpha);
                 let (x, y) = (MARGIN + place.x, MARGIN + place.y);
                 pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
@@ -1377,17 +1399,17 @@ impl Scene<'_> {
         if (-5.0..18.0).contains(&across) && (-5.0..18.0).contains(&down) {
             return Hit::Corner;
         }
+        let count = if self.dials.len() > 1 { 3 } else { 2 };
+        let dot = ((x - self.dots().0) / DOTS + count as f64 / 2.0).floor();
+        if (self.stage - 16.0..self.stage).contains(&y) && (0.0..count as f64).contains(&dot) {
+            return Hit::Dot(LAYOUTS[dot as usize].0);
+        }
         let on_edge = (-5.0..8.0).contains(&down);
         if on_edge && self.layout != Layout::Hero && (RADIUS..width - RADIUS).contains(&x) {
             return Hit::Edge;
         }
         if !(0.0..width).contains(&x) || !(0.0..height).contains(&y) {
             return Hit::Outside;
-        }
-        let count = if self.dials.len() > 1 { 3 } else { 2 };
-        let dot = ((x - self.dots().0) / DOTS + count as f64 / 2.0).floor();
-        if (self.stage - 20.0..self.stage - 2.0).contains(&y) && (0.0..count as f64).contains(&dot) {
-            return Hit::Dot(LAYOUTS[dot as usize].0);
         }
         let on_dial = |p: &Pose| (x - p.place.x).hypot(y - p.place.y) < 56.0 * p.place.scale;
         let on_words = |p: &Pose| {
