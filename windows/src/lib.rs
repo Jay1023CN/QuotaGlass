@@ -12,6 +12,8 @@ pub mod capsule;
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
+pub mod landing;
+#[cfg(windows)]
 pub mod letter;
 #[cfg(windows)]
 pub mod panel;

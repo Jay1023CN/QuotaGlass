@@ -80,6 +80,41 @@ final class GlassPanel: NSPanel {
         NSPoint(x: window.frame.minX + margin, y: window.frame.maxY - margin)
     }
 
+    /// On its way to where it lines up, after it was let go.
+    private var glide: (link: CADisplayLink, x: Spring, y: Spring, done: () -> Void)?
+
+    func slide(to corner: NSPoint, then done: @escaping () -> Void) {
+        stopSliding()
+        let now = Self.corner(of: self)
+        guard now != corner, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            place(at: corner)
+            return done()
+        }
+        // As quick as the system's own widgets.
+        var x = Spring(now.x, speed: 36), y = Spring(now.y, speed: 36)
+        (x.target, y.target) = (corner.x, corner.y)
+        let link = view.displayLink(target: self, selector: #selector(slideOn(_:)))
+        glide = (link, x, y, done)
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func slideOn(_ link: CADisplayLink) {
+        guard var now = glide else { return link.invalidate() }
+        let seconds = min(1.0 / 30, max(0, link.targetTimestamp - link.timestamp))
+        now.x.step(seconds)
+        now.y.step(seconds)
+        glide = now
+        place(at: NSPoint(x: now.x.value, y: now.y.value))
+        guard now.x.isResting, now.y.isResting else { return }
+        stopSliding()
+        now.done()
+    }
+
+    func stopSliding() {
+        glide?.link.invalidate()
+        glide = nil
+    }
+
     func place(at corner: NSPoint) {
         home = nil
         setFrameTopLeftPoint(NSPoint(x: corner.x - Self.margin, y: corner.y + Self.margin))
@@ -393,6 +428,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             updates.start()
             let arguments = CommandLine.arguments
+            if arguments.contains("--update-now") {
+                let say = updates.say
+                updates.say = { print($0); fflush(stdout); say($0) }
+                updates.check()
+            }
             if let index = arguments.firstIndex(of: "--update"), arguments.count > index + 2 {
                 updates.install(archive: URL(fileURLWithPath: arguments[index + 1]), version: arguments[index + 2])
             }
@@ -517,7 +557,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
-        panel.view.onCarried = { [weak self] in self?.rememberDesktop() }
+        panel.view.onCarried = { [weak self] in
+            // It was over everything while it was carried.
+            self?.applyLevel()
+            self?.rememberDesktop()
+        }
         desktop = panel
         placeDesktop()
         applyLevel()
@@ -544,9 +588,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { return desktop.place(at: Widgets.freePlace(for: size)) }
         let frame = screen.frame, room = screen.visibleFrame
         let left = x < 0 ? frame.maxX + x : frame.minX + x, top = y < 0 ? frame.minY - y : frame.maxY - y
-        desktop.place(at: NSPoint(
+        let place = NSPoint(
             x: max(room.minX, min(left, room.maxX - size.width)), y: min(room.maxY, max(top, room.minY + size.height))
-        ))
+        )
+        // A card left a few points beside its neighbors moves into line, unless someone wanted it there.
+        let closed = desktop.view.closedSize
+        let card = NSRect(x: place.x, y: place.y - closed.height, width: closed.width, height: closed.height)
+        let slot = defaults.bool(forKey: "cardIsLoose") ? nil : Landing.slot(for: card, among: Widgets.frames(), in: room, reach: 20)
+        desktop.place(at: slot.map { NSPoint(x: $0.minX, y: $0.maxY) } ?? place)
     }
 
     /// Also comes when only the Dock moves, which is no reason to move the card.
@@ -583,6 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return entry
         }
         add(model.refreshing ? "正在刷新…" : "刷新额度", #selector(refresh), enabled: !model.refreshing)
+        add(updates.waiting.map { "立即更新到 \($0)" } ?? "立即更新", #selector(checkUpdates), enabled: !model.demo)
         menu.addItem(.separator())
         let readings = model.readings(now: Date().timeIntervalSince1970 * 1000), count = model.visible(readings).count
         for arrangement in Arrangement.allCases where arrangement != .spotlight || count > 1 {
@@ -633,11 +683,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             entry.representedObject = page
         }
         menu.addItem(withTitle: "重置公告", action: nil, keyEquivalent: "").submenu = newsMenu
-        if let version = updates.waiting {
-            add("现在更新到 \(version)", #selector(checkUpdates))
-        } else {
-            add("检查更新", #selector(checkUpdates), enabled: !model.demo)
-        }
         add("自动安装更新", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo)
         add("更新日志", #selector(openUpdateNotes))
         menu.addItem(.separator())

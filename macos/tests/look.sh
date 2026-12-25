@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures> <touch|states|places>
+# Runs the built app on a real desktop with made-up numbers and takes pictures of it. Usage: look.sh <folder for the pictures> <touch|states|places|widgets>
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 out="$1"; mkdir -p "$out/states"
@@ -29,19 +29,37 @@ if [ "$2" = touch ]; then
 start 平时; sleep 5; shot rings
 at click 262 80; sleep 1; shot detail
 at click 262 80; sleep 1; shot closed
-at click 262 203; sleep 1; shot gauges
-at click 278 167; sleep 1; shot spotlight
-at click 246 227; sleep 1
+at click 262 157; sleep 1; shot gauges
+at click 278 157; sleep 1; shot spotlight
+at click 246 157; sleep 1
 at hold 431 80 290 95; shot dragging; at drag 290 95 25 85; sleep 1; shot dragged
-at click 246 227; sleep 1
-at drag 262 211 262 172; sleep 1; shot pulled
-at drag 513 167 640 230; sleep 1; shot enlarged
-at drag 262 235 300 270; sleep 1; shot moved
+at click 246 157; sleep 1
+at drag 330 161 330 120; sleep 1; shot pulled
+at drag 516 156 640 200; sleep 1; shot enlarged
+at drag 215 12 260 60; sleep 1; shot moved
 ps -o rss=,%cpu= -p $pid > "$out/usage.txt"; footprint $pid 2>/dev/null | head -5 >> "$out/usage.txt"
 stop
 place; "$app" --state "$out/states/Tibo 突然全局重置.json" & pid=$!
 for frame in 1 2 3 4 5 6 7 8 9; do sleep 0.3; shot "cheer$frame" 720 460; screencapture -x -R424,0,600,32 "$out/bar$frame.png"; done
 stop
+elif [ "$2" = widgets ]; then
+# Next to the system's own widgets, which this machine keeps switched off.
+mouse screen 1 0; height=1080
+wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
+agent=com.apple.notificationcenterui
+launchctl enable "gui/$UID/$agent.agent"; launchctl bootstrap "gui/$UID" "/System/Library/LaunchAgents/$agent.plist"; launchctl kickstart -k "gui/$UID/$agent.agent"; sleep 8
+screen() { screencapture -x -R0,0,1300,700 "$out/$1.png"; }
+# The card's place is what the app remembers of it.
+spot() { sleep 1.2; echo "$1 $(defaults read com.quotaglass.desktop cardX) $(defaults read com.quotaglass.desktop cardY)" | tee -a "$out/spots.txt"; left=$(defaults read com.quotaglass.desktop cardX); top=$(defaults read com.quotaglass.desktop cardY); left=${left%.*} top=${top%.*}; ((left < 0)) && left=$((left + 1920)); ((top < 0)) && top=$((top + 1080)); }
+carry() { mouse hold $((left + 176)) $((top + 10)) $(($2 + 176)) $(($3 + 10)); sleep 0.6; screen "n-$1-held"; mouse up $(($2 + 176)) $(($3 + 10)); spot "$1"; screen "n-$1"; }
+left=700 top=480; start 平时 --date 2027-03-02
+carry beside 420 74; carry far 720 460; carry below 45 430; carry far 700 470; carry line 700 57; carry far 700 440; carry edge 760 20
+mouse move 20 900; carry beside 400 60
+at click 262 157; sleep 1; screen n-gauges; at click 278 157; sleep 1; screen n-spotlight; at click 84 80; sleep 1; screen n-open; at click 84 80; sleep 1; at click 246 157; sleep 1
+carry far 700 440
+screencapture -x -V 7 -R0,0,1300,700 "$out/n-film.mov" & camera=$!; sleep 1.5; at drag 176 10 -140 -330; sleep 1; left=376 top=46; at drag 176 10 380 420; wait $camera; stop
+# A card a little off comes into line when the app starts.
+left=385 top=46; start 平时 --date 2027-03-02; screen n-start; stop
 elif [ "$2" = places ]; then
 # For the README, half as large again so it stays sharp: an ordinary day, a few festivals and a short film.
 wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
@@ -49,14 +67,14 @@ mouse screen 1 0; height=1080 left=440 top=300
 big() { at glide $(($2 * 3 / 2)) $(($3 * 3 / 2)); at "$1" $(($2 * 3 / 2)) $(($3 * 3 / 2)); }
 film() { screencapture -x -V "$2" -R"$((left - 90)),$((top - 90)),966,700" "$out/$1.mov" & sleep 1.5; }
 start 平时 --zoom 1.5 --date 2027-03-02; shot "r-rings" 946 482; big click 262 80; sleep 1; shot "r-detail" 946 624
-big click 262 80; sleep 1; big click 262 203; sleep 1; shot "r-gauges" 946 428; big click 278 167; sleep 1; shot "r-spotlight" 946 518; big click 246 227; sleep 1
+big click 262 80; sleep 1; big click 262 157; sleep 1; shot "r-gauges" 946 428; big click 278 157; sleep 1; shot "r-spotlight" 946 518; big click 246 157; sleep 1
 mouse move 20 900; film "r-tour" 18; camera=$!
 big click 262 80; sleep 1.8; big click 431 80; sleep 1.6; big click 431 80; sleep 1.2
-big click 262 203; sleep 1.4; big click 278 167; sleep 1.6; big click 246 227; sleep 1; big shake 70 195
+big click 262 157; sleep 1.4; big click 278 157; sleep 1.6; big click 246 157; sleep 1; big shake 176 10
 wait $camera; stop
 start 平时 --zoom 1.5 --date 2027-03-02 -backdrop deep; shot "r-deep-rings" 946 482; big click 262 80; sleep 1; shot "r-deep-detail" 946 624; at glide 704 348; sleep 1; shot "r-deep-button" 946 624; stop
 for day in 2026-12-25 2027-02-06 2027-10-31 2027-02-14; do start 平时 --zoom 1.5 --date $day; mouse move 20 900; sleep 0.5; shot "r-$day" 946 482; stop; done
-start 平时 --zoom 1.5 --date 2026-12-25; mouse move 20 900; film "r-shake" 8; camera=$!; big shake 70 195; wait $camera; stop
+start 平时 --zoom 1.5 --date 2026-12-25; mouse move 20 900; film "r-shake" 8; camera=$!; big shake 176 10; wait $camera; stop
 left=120 top=130
 for shade in 24 128 248; do
   python3 -c "import struct,sys,zlib
@@ -71,9 +89,9 @@ for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   start 平时; at click 262 80; sleep 1; shot "w-$name" 684 460; stop
   start 平时 -backdrop deep; shot "bc-$name" 684 374; at click 262 80; sleep 1; shot "b-$name" 684 460; stop
 done
-start 平时; at right 180 170; sleep 1.5; screencapture -x "$out/menu.png"; stop
+start 平时; at right 180 100; sleep 1.5; screencapture -x "$out/menu.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
-mouse click $((left + 262)) $((height - dock - 175)); sleep 1; screencapture -x "$out/low-closed.png"; stop
+mouse click $((left + 262)) $((height - dock - 125)); sleep 1; screencapture -x "$out/low-closed.png"; stop
 # The card has to stay in sight when the screen changes its size, near whichever edges it was.
 mouse screen 1 0
 for spot in "120 130" "-700 -330"; do
@@ -90,8 +108,8 @@ for name in 够用到重置 快用完了 两个独立额度池 重置券快到�
 done
 for day in 2026-12-25 2026-12-31 2027-01-01 2027-02-05 2027-02-06 2027-02-20 2027-02-14 2027-03-14 2027-04-01 2027-05-01 2027-06-01 2027-06-09 2027-08-08 2027-09-15 2027-10-01 2027-10-08 2027-10-24 2027-10-31; do
   start 平时 --date $day; shot "d-$day" 684 374
-  at shake 70 195; shot "e-$day" 684 374; stop
+  at shake 176 10; shot "e-$day" 684 374; stop
 done
-start 平时 --date 2027-03-02; at shake 70 195; shot "e-ordinary" 684 374; sleep 1; shot "e-ordinary-2" 684 374; stop
+start 平时 --date 2027-03-02; at shake 176 10; shot "e-ordinary" 684 374; sleep 1; shot "e-ordinary-2" 684 374; stop
 fi
 exit 0

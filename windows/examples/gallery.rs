@@ -8,7 +8,7 @@ fn main() {}
 fn main() -> std::io::Result<()> {
     use quotaglass::charms::stir;
     use quotaglass::festival::{self, Festival};
-    use quotaglass::layout::{place, Layout, LAYOUTS};
+    use quotaglass::layout::{place, Dress, Layout, HEIGHT, LAYOUTS};
     use quotaglass::motion::{Confetti, Glow};
     use quotaglass::paint::*;
     use quotaglass::refresh::State;
@@ -66,9 +66,9 @@ fn main() -> std::io::Result<()> {
         let count = readings.len();
         let dials: Vec<_> = readings.iter().map(|r| r.dial.clone()).collect();
         let laid_out = |layout: Layout, ink: &mut Ink| -> Vec<Pose> {
-            let in_heart = festival.is_some_and(|f| f.shape == festival::Shape::Heart);
+            let dress = festival.map_or(Dress::default(), |f| f.dress());
             let pose = |(i, d): (usize, &quotaglass::view::Dial)| {
-                Pose::resting(d, place(layout, i, count, d.hands.len(), rows_width(&dials, i, ink), in_heart))
+                Pose::resting(d, place(layout, i, count, d.hands.len(), rows_width(&dials, i, ink), dress))
             };
             dials.iter().enumerate().map(pose).collect()
         };
@@ -81,8 +81,8 @@ fn main() -> std::io::Result<()> {
         let below = detail.map_or(0.0, |i| detail_height(&readings[i], Layout::Ring.open_width(count))) + if state.failure.is_some() { FAILURE } else { 0.0 };
         let mut scene = Scene {
             readings: &readings, dials: &dials, poses: &poses,
-            size: (whole(if below > 0.0 { Layout::Ring.open_width(count) } else { Layout::Ring.width(count) }, scale), whole(Layout::Ring.height() + below, scale)),
-            stage: Layout::Ring.height(), layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, corner: if below > 0.0 { 0.8 } else { 0.0 },
+            size: (whole(if below > 0.0 { Layout::Ring.open_width(count) } else { Layout::Ring.width(count) }, scale), whole(HEIGHT + below, scale)),
+            stage: HEIGHT, layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, corner: if below > 0.0 { 0.8 } else { 0.0 },
             left: 0.0, across: Layout::Ring.width(count), open_width: Layout::Ring.open_width(count), grows_up: false, from_right: false,
             detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated,
             failure: state.failure.as_deref(), is_clock: false, festival, age: festival::PLAY_TIME,
@@ -134,10 +134,10 @@ fn main() -> std::io::Result<()> {
         if name == "平时" || name == "节日-情人节" {
             for (layout, _) in LAYOUTS {
                 let poses = laid_out(layout, &mut ink);
-                let size = (whole(layout.width(count), scale), whole(layout.height(), scale));
+                let size = (whole(layout.width(count), scale), whole(HEIGHT, scale));
                 let (w, h) = pixel_size(size, scale);
                 let mut picture = Canvas::new(w, h);
-                let scene = Scene { poses: &poses, size, across: layout.width(count), stage: layout.height(), layout, ..scene };
+                let scene = Scene { poses: &poses, size, across: layout.width(count), stage: HEIGHT, layout, ..scene };
                 scene.paint(&mut ink, Some(&backdrop(size)), &mut None, &mut picture.pixels);
                 canvases.push(picture);
             }

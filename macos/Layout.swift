@@ -12,22 +12,18 @@ enum Arrangement: String, Codable, CaseIterable {
         }
     }
 
+    /// As high as a small system widget in every layout, so both edges line up with what is next to the card.
     /// `Model.zoom` enlarges or shrinks all of it.
-    var height: Double {
-        switch self {
-        case .rings: return 214
-        case .gauges: return 178
-        case .spotlight: return 238
-        }
-    }
+    static let height = 164.0
 
-    /// Three small system widgets with the gaps between them, so the card lines up with what is around it.
-    static let fullWidth = 524.0
+    /// As wide as this many small system widgets with the gaps between them.
+    static func width(cells: Int) -> Double { Double(cells) * (height + Widgets.gap) - Widgets.gap }
+    static let fullWidth = width(cells: 3)
 
-    func width(_ count: Int) -> Double { count > 2 || (count == 2 && self == .spotlight) ? Self.fullWidth : count == 2 ? 352 : 176 }
+    func width(_ count: Int) -> Double { count == 2 && self == .spotlight ? Self.fullWidth : Self.width(cells: min(3, count)) }
 
     /// The least a detail needs under the dials.
-    func openWidth(_ count: Int) -> Double { max(352, width(count)) }
+    func openWidth(_ count: Int) -> Double { max(Self.width(cells: 2), width(count)) }
 }
 
 /// Where one provider's dial, figure, logo and words go. Changing the layout is sliding from one of these to another.
@@ -46,32 +42,36 @@ struct Spot {
 
     static let row = 19.0
 
-    init(_ arrangement: Arrangement, index: Int, count: Int, rows: Int, wordsWidth: Double, isHeart: Bool) {
+    init(_ arrangement: Arrangement, index: Int, count: Int, rows: Int, wordsWidth: Double, isHeart: Bool, isDressed: Bool = false) {
         if arrangement == .spotlight, index > 0 {
-            x = 312
-            y = count < 3 ? 113 : index == 1 ? 66 : 160
-            scale = 0.72
+            x = 326
+            y = count < 3 ? 82 : index == 1 ? 47 : 117
+            scale = 0.6
             logoSize = 28
             figureSize = 20
             figureAlpha = 0
-            wordsX = 57
+            wordsX = 40
             wordsY = -Self.row * Double(rows) / 2
         } else {
-            let bottom: Double
+            // Where the words begin, under the dial or to its right.
+            var words = NSPoint.zero
             switch arrangement {
             case .spotlight:
-                (x, y, scale, bottom) = (131, 95, 1.3, 180)
+                (x, y, scale) = (79, 82, isDressed ? 1.1 : 1.21)
+                words = NSPoint(x: 72, y: -Self.row * Double(rows) / 2)
                 (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             case .gauges:
-                (y, scale, bottom) = (86, 1.15, 120)
+                (y, scale) = (76, isDressed ? 1.04 : 1.15)
+                words = NSPoint(x: -wordsWidth / 2, y: 34)
                 (opening, logoY, logoSize, figureY, figureSize) = (1, -19.5, 17, 5, 28)
             case .rings:
-                (y, scale, bottom) = (82, 1.07, 156)
+                // What hangs around a dressed ring needs room above it and above the words.
+                (y, scale) = isDressed ? (63, 0.84) : (61, 0.96)
+                words = NSPoint(x: -wordsWidth / 2, y: 115 - y)
                 (logoY, logoSize, figureY, figureSize) = (-16.5, 17, 8, 28)
             }
             if arrangement != .spotlight { x = Self.column(index, of: count, width: arrangement.width(count)) }
-            wordsX = -wordsWidth / 2
-            wordsY = bottom - y
+            (wordsX, wordsY) = (words.x, words.y)
         }
         // A heart narrows downward, so the figure moves up and the logo goes under it.
         // Two hearts leave room for the logo alone; the rows below still say every number.
@@ -127,11 +127,11 @@ struct Look: Codable, Equatable {
         let count = providers.count, now = arrangement(for: count)
         var others = providers.filter { $0 != id }
         let index: Int
-        if now == .spotlight ? x < (place == 0 ? 212 : 168) : count > 1 && x < 50 {
+        if now == .spotlight ? x < (place == 0 ? 236 : 190) : count > 1 && x < 50 {
             arrangement = .spotlight
             index = 0
         } else if now == .spotlight, place > 0 {
-            index = count < 3 || y < 113 ? 1 : 2
+            index = count < 3 || y < Arrangement.height / 2 ? 1 : 2
         } else {
             index = min(count - 1, max(0, Int(x / now.width(count) * Double(count))))
             arrangement = base
@@ -142,10 +142,12 @@ struct Look: Codable, Equatable {
     }
 }
 
-/// How far the panel's lower edge has been pulled: 0 is gauges, 1 is rings, a little beyond either gives way.
-func edgeShare(height: Double) -> Double {
-    let low = Arrangement.gauges.height, high = Arrangement.rings.height
-    if height < low { return -0.18 * (1 - exp((height - low) / 25)) }
-    if height > high { return 1 + 0.18 * (1 - exp((high - height) / 25)) }
-    return (height - low) / (high - low)
+/// Pulling the panel's lower edge this far turns gauges into rings.
+let pullLength = 44.0
+
+/// How far that has come: 0 is gauges, 1 is rings, a little beyond either gives way.
+func edgeShare(_ share: Double) -> Double {
+    if share < 0 { return -0.18 * (1 - exp(share * 1.5)) }
+    if share > 1 { return 1 + 0.18 * (1 - exp((1 - share) * 1.5)) }
+    return share
 }

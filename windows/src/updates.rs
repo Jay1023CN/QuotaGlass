@@ -58,6 +58,22 @@ pub fn newest(releases: &[u8], installed: &str) -> Answer {
     }
 }
 
+/// The same from GitHub's pages: the address the newest release has, and the list of its files, where each name is
+/// followed by the file's digest.
+pub fn newest_on_pages(address: &str, files: &str, installed: &str) -> Answer {
+    let found = || {
+        let tag = address.split_once("/releases/tag/")?.1;
+        let version = tag.strip_prefix('v')?;
+        let is_newer = numbers(version)? > numbers(installed)?;
+        let digest = files.split_once(ASSET)?.1.split_once("sha256:")?.1.get(..64)?;
+        let update = Update {
+            version: version.to_owned(), tag: tag.to_owned(), digest: digest.to_lowercase(), notes: "- 改了什么，见全部日志".into(),
+        };
+        digest.bytes().all(|b| b.is_ascii_hexdigit()).then_some(if is_newer { Answer::Found(update) } else { Answer::Current })
+    };
+    found().unwrap_or(Answer::Failed)
+}
+
 /// What changed, as a heading and a text each, leaving out what is only about the Mac.
 pub fn items(notes: &str) -> Vec<(String, String)> {
     let mut items: Vec<(String, String)> = Vec::new();
@@ -89,7 +105,7 @@ pub use swap::*;
 mod swap {
     use super::*;
     use crate::sources::{data_dir, read_json, write_json};
-    use crate::system::{end_children_with_me, fetch, fetch_release_asset, sha256};
+    use crate::system::{address_of, end_children_with_me, fetch, fetch_release_asset, sha256};
     use std::fs;
     use std::io::{Error, Result};
     use std::path::{Path, PathBuf};
@@ -139,8 +155,24 @@ mod swap {
         fs::create_dir_all(folder())?;
         // Left from the last update.
         let _ = fs::remove_file(staged());
-        let releases = fetch("api.github.com", &format!("/repos/{REPOSITORY}/releases?per_page=20"));
-        write_json(&folder().join("answer.json"), &releases.map_or(Answer::Failed, |r| newest(&r, &installed())))
+        // Tests look what happens without it.
+        let has_api = std::env::var_os("QUOTAGLASS_WITHOUT_API").is_none();
+        let releases = has_api.then(|| fetch("api.github.com", &format!("/repos/{REPOSITORY}/releases?per_page=20"))).flatten();
+        let answer = match releases.map_or(Answer::Failed, |r| newest(&r, &installed())) {
+            Answer::Failed => ask_pages().unwrap_or(Answer::Failed),
+            answer => answer,
+        };
+        write_json(&folder().join("answer.json"), &answer)
+    }
+
+    /// The API answers only 60 times an hour for everyone behind one address, which a shared proxy uses up.
+    /// The pages have no such limit.
+    fn ask_pages() -> Option<Answer> {
+        let address = address_of("github.com", &format!("/{REPOSITORY}/releases/latest"))?;
+        let tag = address.split_once("/releases/tag/")?.1;
+        numbers(tag.strip_prefix('v')?)?;
+        let files = fetch("github.com", &format!("/{REPOSITORY}/releases/expanded_assets/{tag}"))?;
+        Some(newest_on_pages(&address, &String::from_utf8_lossy(&files), &installed()))
     }
 
     pub fn download() -> Result<()> {
@@ -262,6 +294,19 @@ mod tests {
         assert_eq!(newest(all.as_bytes(), "0.10.0"), Answer::Current);
         assert_eq!(newest(b"[]", "0.6.0"), Answer::Current);
         assert_eq!(newest(b"{\"message\":\"Not Found\"}", "0.6.0"), Answer::Failed);
+    }
+
+    #[test]
+    fn finds_the_newest_release_on_the_pages() {
+        let (mac, windows) = ("a".repeat(64), "B".repeat(64));
+        let files = format!("<a>QuotaGlass-macOS-arm64.zip</a> sha256:{mac} <a>{ASSET}</a> <span>{ASSET}</span> sha256:{windows}</span>");
+        let at = |tag: &str| format!("https://github.com/{REPOSITORY}/releases/tag/{tag}");
+        let Answer::Found(update) = newest_on_pages(&at("v0.10.0"), &files, "0.9.0") else { panic!("nothing found") };
+        assert_eq!((update.version, update.tag, update.digest), ("0.10.0".into(), "v0.10.0".into(), "b".repeat(64)));
+        assert_eq!(newest_on_pages(&at("v0.10.0"), &files, "0.10.0"), Answer::Current);
+        assert_eq!(newest_on_pages(&at("windows-v0.12.0"), &files, "0.9.0"), Answer::Failed);
+        assert_eq!(newest_on_pages(&at("v0.10.0"), &files[..100], "0.9.0"), Answer::Failed);
+        assert_eq!(newest_on_pages("https://github.com/login", &files, "0.9.0"), Answer::Failed);
     }
 
     #[test]

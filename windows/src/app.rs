@@ -2,10 +2,10 @@
 
 use crate::festival::{self, Festival};
 use crate::capsule::{About, Capsule};
-use crate::layout::{Arrangement, Layout, LAYOUTS};
+use crate::layout::{Arrangement, Layout, GAP, LAYOUTS};
 use crate::letter::{Choice, LetterWindow};
 use crate::paint::{tray, Hit, CAPSULE, Mood, Tinge, MOODS};
-use crate::panel::{Anchor, Content, Panel, Place, GAP, MINUTES};
+use crate::panel::{Anchor, Content, Panel, Place, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
 use crate::system::{self, wide, Screen};
@@ -360,6 +360,11 @@ impl App {
             }
             panel.draw(&content!(self));
         }
+        if self.pinned.as_mut().is_some_and(Panel::has_landed) {
+            self.layer_pinned();
+            self.settle_pinned();
+            self.save();
+        }
         if is_new {
             self.save();
         }
@@ -522,7 +527,7 @@ impl App {
 
     fn layer_pinned(&self) {
         if let Some(p) = &self.pinned {
-            let level = if self.settings.in_front || self.is_raised { HWND_TOPMOST } else { HWND_BOTTOM };
+            let level = if self.settings.in_front || self.is_raised || p.is_carried() { HWND_TOPMOST } else { HWND_BOTTOM };
             unsafe { SetWindowPos(p.window, level, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
         }
     }
@@ -635,6 +640,19 @@ impl App {
             Some((_, Job::Check { asked: before } | Job::Download { asked: before })) => *before |= asked,
             None => self.job = updates::start_check().ok().map(|child| (child, Job::Check { asked })),
         }
+        if asked {
+            self.tell_progress();
+        }
+    }
+
+    /// Whoever asked for an update hears at once what is going on.
+    fn tell_progress(&mut self) {
+        let text = match (&self.job, &self.found) {
+            (Some((_, Job::Download { .. })), Some(update)) => format!("正在下载 {}，装好会自己回来", update.version),
+            (Some(_), _) => "正在检查更新".into(),
+            (None, _) => "更新没有开始，稍后再试".into(),
+        };
+        self.tell(About::Card, &text);
     }
 
     fn job_done(&mut self) {
@@ -675,12 +693,12 @@ impl App {
         if self.is_ready {
             return self.install();
         }
-        if self.job.is_none() {
-            self.job = updates::start_download().ok().map(|child| (child, Job::Download { asked }));
-            if let (true, Some(update)) = (asked, &self.found) {
-                let text = format!("正在下载 {}，装好会自己回来", update.version);
-                self.tell(About::Card, &text);
-            }
+        if self.job.is_some() {
+            return self.check_for_update(asked);
+        }
+        self.job = updates::start_download().ok().map(|child| (child, Job::Download { asked }));
+        if asked {
+            self.tell_progress();
         }
     }
 
@@ -796,7 +814,7 @@ impl App {
                 if let Some(p) = self.panel(window) {
                     p.wear(festival);
                 }
-                if self.pinned.as_ref().is_some_and(|p| p.window == window && !p.is_held()) {
+                if self.pinned.as_ref().is_some_and(|p| p.window == window && !p.is_held() && !p.is_carried()) {
                     self.look_behind_pinned();
                 } else {
                     self.redraw();
@@ -839,7 +857,7 @@ impl App {
             // The small text belongs to the card, so it carries it. A click still opens the detail.
             Hit::Words(i) if is_pinned => self.hold(window, |p, at, screen, _| p.carry(at, Some(i), screen)),
             Hit::Words(i) => self.hold(window, |p, at, _, content| p.grab(i, at, content)),
-            Hit::Edge => self.hold(window, |p, at, _, _| p.pull(at)),
+            Hit::Edge => self.hold(window, |p, at, _, content| p.pull(at, content)),
             Hit::Corner => self.hold(window, |p, at, screen, _| p.stretch(at, screen)),
             Hit::Dot(layout) => self.lay_out(layout),
             Hit::Refresh => self.refresh(true),
@@ -883,7 +901,11 @@ impl App {
             self.settings.zoom = Some((zoom * 100.0).round() / 100.0);
         }
         unsafe { ReleaseCapture() };
-        self.settle_pinned();
+        // A card that was carried still slides to where it lines up.
+        if self.pinned.as_ref().is_some_and(|p| !p.is_carried()) {
+            self.layer_pinned();
+            self.settle_pinned();
+        }
         self.laid_out();
     }
 
@@ -899,7 +921,7 @@ impl App {
     /// Whatever became of the screens, the card goes back to where it was put.
     fn place_pinned(&mut self) {
         let (Some(p), Some(place)) = (&mut self.pinned, &self.settings.place) else { return };
-        if !p.is_held() {
+        if !p.is_held() && !p.is_carried() {
             p.return_to(place, &system::screen_named(&place.screen), self.settings.zoom(), &content!(self));
         }
     }
@@ -931,7 +953,9 @@ impl App {
         p.cancel(&content);
         self.escaped = true;
         unsafe { ReleaseCapture() };
-        self.look_behind_pinned();
+        if self.pinned.as_ref().is_some_and(|p| !p.is_carried()) {
+            self.look_behind_pinned();
+        }
         self.laid_out();
         true
     }
@@ -979,7 +1003,11 @@ impl App {
         if let Some(p) = self.popup.iter_mut().chain(&mut self.pinned).find(|p| p.is_held()) {
             let mut at = POINT::default();
             unsafe { GetCursorPos(&mut at) };
+            let was_carried = p.is_carried();
             p.drag_to(at, &system::screen_at(at), &content!(self));
+            if p.is_carried() && !was_carried {
+                self.layer_pinned();
+            }
             // The other panel, if there is one, follows along.
             self.popup.iter_mut().chain(&mut self.pinned).for_each(Panel::move_on);
             return;
@@ -1202,6 +1230,11 @@ fn show_menu(owner: HWND) {
         };
         let line = || AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add(1, "刷新额度\tF5", false, !busy);
+        if let Some(version) = found {
+            add(17, &format!("立即更新到 {version}"), false, true);
+        } else {
+            add(14, "立即更新", false, !still);
+        }
         line();
         for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
             add(10 + i, name, each == layout, each != Layout::Hero || count > 1);
@@ -1232,10 +1265,6 @@ fn show_menu(owner: HWND) {
         add(7, "Claude 重置公告", false, true);
         add(8, "Antigravity 重置公告", false, true);
         line();
-        if let Some(version) = found {
-            add(17, &format!("现在更新到 {version}"), false, true);
-        }
-        add(14, "检查更新", false, !still);
         add(16, "自动安装更新", auto_update, !still);
         add(15, "查看更新日志", false, true);
         line();

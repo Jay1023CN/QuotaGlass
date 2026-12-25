@@ -1,8 +1,9 @@
 //! One glass panel on screen: where it sits, what is moving on it, and its pixels.
 
 use crate::charms::stir;
-use crate::festival::{Festival, Shape, MARKS, PLAY_TIME};
-use crate::layout::{self, Arrangement, Layout, Mover, SPEED, WIDTH};
+use crate::festival::{Festival, MARKS, PLAY_TIME};
+use crate::landing::Landing;
+use crate::layout::{self, Arrangement, Dress, Layout, Mover, GAP, HEIGHT, PULL, SPEED, WIDTH};
 use crate::motion::{Confetti, Flake, Glow, ShakeSense, Spring};
 use crate::paint::*;
 use crate::refresh::State;
@@ -16,6 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const MINUTES: usize = 2;
@@ -57,7 +59,8 @@ struct Grab {
 /// The free edge in the hand.
 struct Pull {
     start: POINT,
-    height: f64,
+    /// Which of the two it began at.
+    from: f64,
     /// Between half dials at 0 and full ones at 1.
     to: Option<f64>,
     trail: Trail,
@@ -66,12 +69,32 @@ struct Pull {
 /// The whole card in the hand.
 struct Carry {
     start: POINT,
-    /// The glass' upper left corner before.
-    from: (i32, i32),
     before: Anchor,
+    /// It has left its place, so this is no click with an unsteady hand.
+    is_moving: bool,
+    /// Where it goes when it is let go now, unless it stays right there.
+    landing: Option<Landing>,
+    /// Shown above every other window even before.
+    was_above: bool,
     /// Taken by a dial's small text, which is a click on that dial if the card stays where it is.
     words: Option<usize>,
     sense: ShakeSense,
+}
+
+/// The card on its way to where it was let go or came from.
+struct Slide {
+    x: Spring,
+    y: Spring,
+}
+
+/// The outline around the place where the card will land.
+struct Mark {
+    sky: Sky,
+    /// From its window to the card.
+    room: i32,
+    /// The card it was drawn for, and where it stands.
+    size: (i32, i32),
+    at: (i32, i32),
 }
 
 /// The free corner in the hand.
@@ -130,12 +153,10 @@ impl Place {
     }
 }
 
-/// Room between the card and the edge of the screen, as between two widgets on the Mac.
-pub const GAP: f64 = 16.0;
 /// How long the light under a detail takes to go over to the next, in seconds.
 const GO_OVER: f64 = 0.4;
-/// This close to where it would line up, a card in the hand is caught.
-const CATCH: f64 = 10.0;
+/// As quick as the widgets on the Mac: about 0.15 seconds.
+const LAND: f64 = 36.0;
 pub const ZOOMS: (f64, f64) = (0.75, 1.8);
 
 /// Where the pointer has been lately, in screen pixels.
@@ -191,6 +212,8 @@ pub struct Panel {
     grab: Option<Grab>,
     pull: Option<Pull>,
     carry: Option<Carry>,
+    slide: Option<Slide>,
+    mark: Option<Mark>,
     stretch: Option<Stretch>,
     /// The dials are not at rest where they belong.
     is_loose: bool,
@@ -236,7 +259,7 @@ pub struct Panel {
     sky: Option<Sky>,
 }
 
-/// A window of its own for confetti, which flies off the card, and for the globe. Clicks go through it.
+/// A window of its own for confetti, which flies off the card, for the globe and for the place where the card will land. Clicks go through it.
 struct Sky {
     window: HWND,
     picture: Picture,
@@ -252,10 +275,14 @@ impl Sky {
     /// How far it reaches to the left, up, to the right and down from the dial, for one of the usual size.
     const REACH: [f64; 4] = [230.0, 220.0, 230.0, 330.0];
 
-    fn new((width, height): (usize, usize)) -> Option<Self> {
+    fn new(size: (usize, usize)) -> Option<Self> {
+        Self::named(size, windows_sys::core::w!("QuotaGlass confetti"))
+    }
+
+    fn named((width, height): (usize, usize), title: *const u16) -> Option<Self> {
         let picture = Picture::new(width, height)?;
         let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        Some(Self { window: crate::app::create_window(style, windows_sys::core::w!("QuotaGlass confetti")), picture })
+        Some(Self { window: crate::app::create_window(style, title), picture })
     }
 
     fn resize(&mut self, (width, height): (usize, usize)) -> bool {
@@ -303,13 +330,13 @@ impl Content<'_> {
     }
 
     /// How high the glass gets with the longest detail open.
-    fn deepest(&self, dials: f64, width: f64) -> f64 {
-        dials + FAILURE + self.readings.iter().map(|r| detail_height(r, width)).fold(0.0, f64::max)
+    fn deepest(&self, width: f64) -> f64 {
+        HEIGHT + FAILURE + self.readings.iter().map(|r| detail_height(r, width)).fold(0.0, f64::max)
     }
 
     /// The most room any layout may take.
     fn largest(&self) -> (f64, f64) {
-        (WIDTH, self.deepest(Layout::Hero.height(), 0.0))
+        (WIDTH, self.deepest(0.0))
     }
 
     /// No card gets too large for its screen.
@@ -336,8 +363,8 @@ impl Panel {
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
-            stage: Spring::new(content.layout().height(), SPEED), extra: Spring::new(content.failure_height(), 16.0),
-            width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, stretch: None,
+            stage: Spring::new(HEIGHT, SPEED), extra: Spring::new(content.failure_height(), 16.0),
+            width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
             clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
@@ -460,13 +487,19 @@ impl Panel {
     }
 
     /// The button went down on the free edge.
-    pub fn pull(&mut self, at: POINT) {
-        self.pull = Some(Pull { start: at, height: self.stage.value, to: None, trail: Trail::new(at) });
+    pub fn pull(&mut self, at: POINT, content: &Content) {
+        let from = if content.layout() == Layout::Ring { 1.0 } else { 0.0 };
+        self.pull = Some(Pull { start: at, from, to: None, trail: Trail::new(at) });
     }
 
     /// The button went down on bare glass.
     pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen) {
-        self.carry = Some(Carry { start: at, from: self.corner(), before: self.anchor, words, sense: ShakeSense::new(at.x as f64 / self.dpi) });
+        // Caught on its way, it is in the hand already.
+        let is_moving = self.slide.take().is_some();
+        self.carry = Some(Carry {
+            start: at, before: self.anchor, words: words.filter(|_| !is_moving), sense: ShakeSense::new(at.x as f64 / self.dpi),
+            is_moving, landing: None, was_above: self.is_above() && !is_moving,
+        });
         self.look_around(screen);
     }
 
@@ -514,13 +547,15 @@ impl Panel {
             p.trail.add(at);
             // An edge that is above the dials opens upward.
             let down = (at.y - p.start.y) as f64 / self.scale * if self.anchor.grows_up { -1.0 } else { 1.0 };
-            p.to = Some(layout::pulled(p.height + down));
+            p.to = Some(layout::pulled(p.from + down / PULL));
         }
-        if let Some(c) = self.carry.as_mut().filter(|c| c.words.is_none() || is_far(c.start, at, self.scale)) {
-            c.words = None;
+        let landing = self.landing(at, screen, content);
+        if let Some(c) = self.carry.as_mut().filter(|c| c.is_moving || is_far(c.start, at, 0.6 * self.dpi)) {
+            (c.words, c.is_moving) = (None, true);
             let is_shaken = c.sense.moved(at.x as f64 / self.dpi, unsafe { GetMessageTime() } as f64 / 1000.0);
-            let (x, y) = (c.from.0 + at.x - c.start.x, c.from.1 + at.y - c.start.y);
-            self.stand_at(self.caught(x, y, screen));
+            // It follows the hand exactly. An outline shows where it will go.
+            (self.anchor.x, self.anchor.y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
+            c.landing = Some(landing);
             if is_shaken {
                 self.shake();
             }
@@ -544,9 +579,12 @@ impl Panel {
             }
         }
         let carry = self.carry.take();
-        if self.stretch.take().is_some() || carry.is_some() {
+        if self.stretch.take().is_some() {
             // The wide picture was only needed on the way.
             self.sheet = None;
+        }
+        if let Some(landing) = carry.as_ref().filter(|c| c.is_moving).and_then(|c| c.landing) {
+            self.slide_to(landing.shift);
         }
         if let Some(words) = carry.and_then(|c| c.words) {
             return Some(words);
@@ -569,9 +607,8 @@ impl Panel {
             *content.look.borrow_mut() = g.before;
         }
         self.pull = None;
-        if let Some(c) = self.carry.take() {
-            self.anchor = c.before;
-            self.sheet = None;
+        if let Some(c) = self.carry.take().filter(|c| c.is_moving) {
+            self.slide_to((c.before.x - self.anchor.x, c.before.y - self.anchor.y));
         }
         if let Some(s) = self.stretch.take() {
             self.resize(s.zoom);
@@ -616,13 +653,93 @@ impl Panel {
         self.anchor.y += top - y;
     }
 
-    /// Close to where the card would line up with the edge of the screen, it goes there by itself.
-    fn caught(&self, x: i32, y: i32, screen: &Screen) -> (i32, i32) {
-        let (width, height) = self.size();
-        let pixels = |points: f64| (points * self.dpi).round() as i32;
-        let near = |v: i32, low: i32, high: i32| [low + pixels(GAP), high - pixels(GAP)].into_iter().find(|to| (v - to).abs() <= pixels(CATCH)).unwrap_or(v);
-        let work = screen.work;
-        (near(x, work.left, work.right - self.pixels(width)), near(y, work.top, work.bottom - self.pixels(height)))
+    /// Where the card would land if it were let go with the pointer here. It lines up as large as it is while closed.
+    /// With the control key it stays where it is put, as with the command key on the Mac.
+    fn landing(&self, at: POINT, screen: &Screen, content: &Content) -> Landing {
+        let (mut x, mut y) = (self.anchor.x, self.anchor.y);
+        if let Some(c) = &self.carry {
+            (x, y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
+        }
+        // On another screen it takes on that one's scale once it lies there.
+        let scale = screen.scale * content.zoom_on(screen, self.zoom());
+        let around = |(width, height): (f64, f64)| {
+            let (width, height) = ((width * scale).round() as i32, (height * scale).round() as i32);
+            let left = if self.anchor.from_right { x - width } else { x };
+            let top = if self.anchor.grows_up { y - height } else { y };
+            RECT { left, top, right: left + width, bottom: top + height }
+        };
+        let is_free = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
+        let card = around((whole(content.width(), scale), whole(HEIGHT, scale)));
+        Landing::new(card, around((self.width.value, self.stage.value + self.extra.value)), screen, is_free)
+    }
+
+    fn slide_to(&mut self, (x, y): (i32, i32)) {
+        let along = |from: i32, by: i32| Spring::from_to(from as f64, (from + by) as f64, LAND);
+        self.slide = Some(Slide { x: along(self.anchor.x, x), y: along(self.anchor.y, y) });
+        self.move_on();
+    }
+
+    /// Returns whether the card is still on its way.
+    fn slide_on(&mut self, seconds: f64) -> bool {
+        let Some(s) = &mut self.slide else { return false };
+        for spring in [&mut s.x, &mut s.y] {
+            spring.step(seconds);
+            if reduce_motion() || (spring.value - spring.target).abs() < 0.3 {
+                spring.settle();
+            }
+        }
+        (self.anchor.x, self.anchor.y) = (s.x.value.round() as i32, s.y.value.round() as i32);
+        !(s.x.is_resting() && s.y.is_resting())
+    }
+
+    /// The card is in the hand or on its way from there, over everything else.
+    pub fn is_carried(&self) -> bool {
+        self.slide.is_some() || self.carry.as_ref().is_some_and(|c| c.is_moving)
+    }
+
+    /// Whether the card has just arrived where it was let go. Says so once.
+    pub fn has_landed(&mut self) -> bool {
+        let has_landed = self.slide.as_ref().is_some_and(|s| s.x.is_resting() && s.y.is_resting());
+        if has_landed {
+            (self.slide, self.mark, self.sheet) = (None, None, None);
+        }
+        has_landed
+    }
+
+    fn is_above(&self) -> bool {
+        unsafe { GetWindowLongW(self.window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 }
+    }
+
+    /// The outline around the place where the card will land, among the windows where the card will be.
+    fn draw_mark(&mut self) {
+        let landing = self.carry.as_ref().filter(|c| c.is_moving).and_then(|c| Some((c.landing.filter(|l| l.is_caught)?, c.was_above)));
+        if let Some((landing, was_above)) = landing {
+            let RECT { left, top, right, bottom } = landing.card;
+            let size = (right - left, bottom - top);
+            if self.mark.as_ref().is_none_or(|m| m.size != size) {
+                let (canvas, room) = landing_mark(size, RADIUS * size.1 as f64 / HEIGHT, landing.scale);
+                self.mark = Sky::named((canvas.width, canvas.height), windows_sys::core::w!("QuotaGlass landing")).map(|mut sky| {
+                    sky.picture.pixels_mut().copy_from_slice(&canvas.pixels);
+                    Mark { sky, room, size, at: (left, top) }
+                });
+            }
+            if let Some(m) = &mut self.mark {
+                m.at = (left, top);
+                if unsafe { IsWindowVisible(m.sky.window) } == 0 {
+                    let level = if was_above { self.window } else { HWND_BOTTOM };
+                    let all = Area { left: 0, top: 0, right: m.sky.picture.width, bottom: m.sky.picture.height };
+                    present(m.sky.window, &m.sky.picture, left - m.room, top - m.room, 0.0, Some(all));
+                    unsafe { SetWindowPos(m.sky.window, level, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+                }
+            }
+        }
+        let alpha = self.value("mark", "").unwrap_or(0.0);
+        if landing.is_none() && alpha < 0.01 {
+            self.mark = None;
+        }
+        if let Some(m) = &self.mark {
+            present(m.sky.window, &m.sky.picture, m.at.0 - m.room, m.at.1 - m.room, alpha, None);
+        }
     }
 
     /// The glass on the screen.
@@ -644,8 +761,8 @@ impl Panel {
         }
         let layout = content.layout();
         let pull = self.pull.as_ref().and_then(|p| p.to);
-        let (low, high) = (Layout::Gauge.height(), Layout::Ring.height());
-        self.stage.target = pull.map_or(layout.height(), |t| low + (high - low) * t);
+        // The card keeps its height. Only beyond its ends the edge gives a little.
+        self.stage.target = HEIGHT + pull.map_or(0.0, |t| PULL * (t - t.clamp(0.0, 1.0)));
         self.width.target = self.breadth(content);
         self.across.target = content.width();
         if still || pull.is_some() {
@@ -660,14 +777,14 @@ impl Panel {
         self.width.step(seconds);
         self.across.step(seconds);
 
-        let in_heart = self.clock_until.is_none() && self.festival.is_some_and(|f| f.shape == Shape::Heart);
+        let dress = self.festival.filter(|_| self.clock_until.is_none()).map_or(Dress::default(), |f| f.dress());
         let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
         // The order may just have changed.
         let mut dials = dials;
         content.look.borrow().sort(&mut dials, |d| &d.provider);
         for (i, dial) in dials.iter().enumerate() {
             let rows = rows_width(&dials, i, &mut ink);
-            let place = |layout| layout::place(layout, i, count, dial.hands.len(), rows, in_heart);
+            let place = |layout| layout::place(layout, i, count, dial.hands.len(), rows, dress);
             let to = pull.map_or_else(|| place(layout), |t| place(Layout::Gauge).toward(place(Layout::Ring), t));
             let mover = self.movers.entry(dial.provider.clone()).or_insert_with(|| Mover::new(to));
             if pull.is_some() {
@@ -803,6 +920,9 @@ impl Panel {
         let is_clock = self.clock_until.is_some();
         let mut moving = is_clock || self.alpha() < 1.0;
         moving |= self.arrange(content, seconds);
+        moving |= self.slide_on(seconds);
+        let is_caught = self.carry.as_ref().is_some_and(|c| c.is_moving && c.landing.is_some_and(|l| l.is_caught));
+        moving |= self.ease("mark", "", 0.0, is_caught as u8 as f64, 40.0, seconds);
         let is_dragging = self.is_dragging();
 
         self.extra.target = self.reach(content);
@@ -955,7 +1075,7 @@ impl Panel {
     fn lay_over(&self, sky: &Sky) {
         let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         unsafe {
-            if GetWindowLongW(self.window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+            if self.is_above() {
                 SetWindowPos(sky.window, HWND_TOPMOST, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
             } else {
                 SetWindowPos(sky.window, HWND_BOTTOM, 0, 0, 0, 0, keep | SWP_SHOWWINDOW);
@@ -1033,7 +1153,7 @@ impl Panel {
             lift: self.value("lift", &d.provider).unwrap_or(0.0) + 1.7 * self.value("held", &d.provider).unwrap_or(0.0),
             rows: 1.0 - self.value("held", &d.provider).unwrap_or(0.0).max(self.value("away", &d.provider).unwrap_or(0.0)).clamp(0.0, 1.0),
             glows: self.glows(d),
-            place: placed(self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, false), Mover::place)),
+            place: placed(self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, Dress::default()), Mover::place)),
         };
         let held = self.grab.as_ref().filter(|g| g.is_drag);
         use_scene(Scene {
@@ -1082,7 +1202,7 @@ impl Panel {
             let ((x, y), scale) = self.behind;
             let view = (((left - margin - x) as f64 / scale, (top - margin - y) as f64 / scale), self.scale / scale, content.tint);
             // While the card is carried, everything behind it moves.
-            if (self.carry.is_some() || self.stretch.is_some() || b.tint != content.tint) && (b.offset, b.zoom, b.tint) != view {
+            if (self.carry.is_some() || self.slide.is_some() || self.stretch.is_some() || b.tint != content.tint) && (b.offset, b.zoom, b.tint) != view {
                 self.sheet = None;
             }
             (b.offset, b.zoom, b.tint) = view;
@@ -1107,6 +1227,7 @@ impl Panel {
         self.picture = Some(picture);
         self.throw_confetti();
         self.stir_globe(content);
+        self.draw_mark();
     }
 
     /// What lies at a point given in pixels from the window's corner.
@@ -1118,7 +1239,7 @@ impl Panel {
     pub fn lean(&mut self, screen: &Screen, content: &Content) {
         let glass = self.frame();
         let from_right = glass.left + glass.right > screen.work.left + screen.work.right;
-        let grows_up = glass.top + self.pixels(content.deepest(content.layout().height(), content.open_width())) > screen.work.bottom;
+        let grows_up = glass.top + self.pixels(content.deepest(content.open_width())) > screen.work.bottom;
         self.anchor = Anchor {
             x: if from_right { glass.right } else { glass.left },
             y: if grows_up { glass.bottom } else { glass.top },
