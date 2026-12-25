@@ -168,6 +168,8 @@ final class GlassPanel: NSPanel {
             backing: .buffered, defer: false
         )
         title = "QuotaGlass"
+        // The one all our colors are in. In the display's own, the system converts each of them and keeps the tables.
+        colorSpace = .sRGB
         makeClear()
         let root = PaneView(frame: .zero)
         root.addSubview(pane)
@@ -579,6 +581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
+        panel.view.closesItself = true
         panel.view.onCarried = { [weak self] in
             // It was over everything while it was carried.
             self?.applyLevel()
