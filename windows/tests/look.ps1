@@ -162,7 +162,7 @@ Start-Sleep 4; Point 177 -40; Picture 'layout ring'
 Drag 262 82 25 85; Picture 'dragging to the left'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout hero'; Memory $p 'after dragging'
 Drag 79 82 262 82; Release; Start-Sleep 1; Point 177 -40; Picture 'dragged back'
 Drag 180 161 180 117; Picture 'pulling the edge'; Release; Start-Sleep 1; Point 177 -40; Picture 'layout gauge'
-Click 262 76; Picture 'clicked'; Click 262 76
+Click 262 76; Picture 'clicked'; Click 262 76; Same 'keeps the light of' (Saved).look.lit 'claude'
 function Expect($step, $layout, $order) {
     $look = (Saved).look
     Same $step "$($look.layout), $($look.order -join ' ')" "$layout, $order"
@@ -414,6 +414,9 @@ foreach ($mood in 'warm', 'deep') {
     $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
     Start-Sleep 12
     Portrait "$folder card"
+    # Closed again, the card keeps the light of the one that was open.
+    $c = Card 1.5; $corner = $c.Left, $c.Top
+    foreach ($x in 140, 393, 646) { Click $x 123; Portrait "$folder $x, detail"; Click $x 123; Portrait "$folder $x, closed" }
     $c = Card 1.5; $corner = $c.Left, $c.Top; Click 393 123; Portrait "$folder detail"
     foreach ($paper in $white, $dark, $grey) {
         $name = "$folder " + [IO.Path]::GetFileNameWithoutExtension($paper)
