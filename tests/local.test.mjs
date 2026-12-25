@@ -42,3 +42,20 @@ test('a refill seconds before its deadline is an ordinary one', () => {
   assert.deepEqual(events(10080, now + 30000), ['natural']);
   assert.deepEqual(events(10080, now + 3600000), ['early']);
 });
+
+test('a quota nobody uses is asked less often, one in use every time', async () => {
+  const { resting, remembered } = await import('../src/adapters.mjs');
+  const now = Date.now(), minute = 60000;
+  const at = (age, used) => ({ id: 'antigravity:g:7d', used, remaining: 100 - used, resetAt: now + 9e7, durationMinutes: 10080, observedAt: now - age * minute });
+  const state = age => ({ providers: [{ id: 'antigravity', name: 'Antigravity', status: 'live', windows: [{ ...at(age, 3), plan: {} }] }] });
+  const quiet = [at(40, 3), at(20, 3), at(5, 3)];
+  assert.equal(resting('antigravity', state(5), quiet, now).windows[0].observedAt, now - 5 * minute);
+  assert.equal(resting('antigravity', state(5), quiet, now).windows[0].plan, undefined);
+  assert.equal(resting('antigravity', state(5), [at(40, 2), ...quiet.slice(1)], now), null);
+  assert.equal(resting('antigravity', state(5), quiet.slice(1), now), null);
+  assert.equal(resting('antigravity', state(14), quiet, now), null);
+  assert.equal(resting('antigravity', null, [], now), null);
+  assert.equal(remembered('antigravity', state(5), now).status, 'live');
+  assert.equal(remembered('antigravity', state(20), now).status, 'stale');
+  assert.equal(remembered('claude', state(5), now), null);
+});

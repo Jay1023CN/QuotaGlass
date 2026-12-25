@@ -272,6 +272,7 @@ final class PanelView: NSView {
         hasNews = !low.isEmpty || readings.contains { model.uncheered($0.id) != nil }
             || dials.flatMap(\.hands).contains { ($0.remaining ?? 0) - (model.seen[$0.id] ?? 100) >= 5 }
         idle = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.reload() }
+        idle?.tolerance = 10
         animate()
     }
 
