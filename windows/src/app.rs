@@ -944,6 +944,7 @@ impl App {
             p.lean(&system::screen_at(corner(p.frame())), &content);
         }
         p.toggle(dial, &content);
+        self.save();
     }
 
     /// Give up what is being dragged. Returns whether there was anything.

@@ -32,12 +32,15 @@ const PLAIN: f64 = 13.5;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// Numbers of an allowance that is nearly gone.
 const LOW_TEXT: [f64; 3] = [1.0, 0.74, 0.70];
-/// How strong the light under an open detail is in the middle.
-const POOL: f64 = 0.62;
+/// How strong the light of one provider under the whole card is in the middle, and which part of that is left with an
+/// open detail. Closed, it has the dials' own lights to compete with.
+const POOL: f64 = 0.85;
+const POOL_OPEN: f64 = 0.73;
 /// Glass without anything behind it.
 const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
 
-/// The light in the glass. Warm lets the three lights run into each other and puts an open detail into its provider's.
+/// The light in the glass. Warm lets the three lights run into each other and puts the whole card into that of the
+/// provider opened last.
 /// Deep keeps one blue through the whole card, with each light close behind its dial.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -858,7 +861,7 @@ impl<'a> Pen<'a> {
 #[derive(Clone, PartialEq)]
 enum Part {
     Face { provider: String, rings: Vec<Look>, festival: Festival, age: f64, place: Place, zoom: f64, number: String, low: bool, fit: f64, alpha: f64, empty: bool },
-    Rows { provider: String, lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), low: Vec<bool>, alpha: f64, focus: bool },
+    Rows { provider: String, lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), low: Vec<bool>, alpha: f64, focus: bool, paler: f64 },
     Dots { chosen: Layout, count: usize, x: f64, y: f64, alpha: f64 },
     Detail { reading: Reading, updated: String, spin: f64, over: [f64; 2], open: f64, alpha: f64, bottom: f64 },
     Failure(String),
@@ -1000,7 +1003,9 @@ pub struct Scene<'a> {
     pub age: f64,
     /// The light in the glass.
     pub mood: Mood,
-    /// The detail that was open before, and how far the light under it has gone over to this one.
+    /// The provider in whose light the whole card lies.
+    pub lit: Option<usize>,
+    /// The one before, and how far the light has gone over from there.
     pub before: Option<(usize, f64)>,
     /// How clearly the dots show, and what lies behind the two buttons of a detail.
     pub dots: f64,
@@ -1091,8 +1096,11 @@ impl Scene<'_> {
             let bottom = if is_below && !self.is_loose && !is_dressed { (place.y + reach).min(top - 1.0) } else { place.y + reach };
             parts.push((area(place.x - reach, place.y - reach, place.x + reach, bottom), face));
             let focus = self.focus == Some(index);
+            // In light of its own color, a title has to be paler to stand out.
+            let is_lit = self.mood == Mood::Warm && self.lit.is_some_and(|i| self.readings[i].id == dial.provider);
+            let paler = if is_lit { 0.55 } else { 0.0 };
             let rows = area(left - 3.0, top - 1.0, left + across + 3.0, top + ROW * lines.len() as f64 + 5.0);
-            parts.push((rows, Part::Rows { provider: dial.provider.clone(), lines, columns, corner: (left, top), low, alpha: alpha * pose.rows, focus }));
+            parts.push((rows, Part::Rows { provider: dial.provider.clone(), lines, columns, corner: (left, top), low, alpha: alpha * pose.rows, focus, paler }));
         }
 
         let (x, y) = self.dots();
@@ -1133,7 +1141,7 @@ impl Scene<'_> {
         parts
     }
 
-    /// One light behind each dial. In warm glass an open detail lies in a wide pool of its own provider's light.
+    /// One light behind each dial. Warm glass lies in a wide pool of the light of one provider.
     fn lights(&self) -> Vec<Light> {
         let light = |(dial, pose): (&Dial, &Pose)| {
             let (reach, strength) = match self.mood {
@@ -1153,9 +1161,9 @@ impl Scene<'_> {
         let opening = ((height - self.stage) / 90.0).clamp(0.0, 1.0);
         // The dials may stand in another order than the readings.
         let under = |reading: usize| lights.iter().zip(self.dials).find(|(_, d)| d.provider == self.readings[reading].id).map(|(l, _)| (l.x, l.color));
-        let open = self.detail.filter(|_| opening > 0.0 && self.mood == Mood::Warm).and_then(under);
-        if let Some((mut x, mut color)) = open {
-            // From one open detail to the next, the light goes over instead of jumping.
+        let lit = self.lit.filter(|_| self.mood == Mood::Warm).and_then(under);
+        if let Some((mut x, mut color)) = lit {
+            // From one provider to the next, the light goes over instead of jumping.
             if let Some(((from, old), t)) = self.before.and_then(|(i, t)| Some((under(i)?, t))) {
                 (x, color) = (from + (x - from) * t, mix(old, color, t));
             }
@@ -1163,7 +1171,7 @@ impl Scene<'_> {
                 x: x * 0.5 + width * 0.25,
                 y: height - 10.0,
                 reach: (width * 0.95, 165.0),
-                strength: POOL * opening,
+                strength: POOL * (1.0 - (1.0 - POOL_OPEN) * opening),
                 color,
             };
             lights.insert(0, pool);
@@ -1253,7 +1261,7 @@ impl Scene<'_> {
                     pen.figure(number, place.number_size * fit * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0), if *low { LOW_TEXT } else { WHITE });
                 }
             }
-            Part::Rows { provider, lines, columns, corner: (left, top), low, alpha, focus } => {
+            Part::Rows { provider, lines, columns, corner: (left, top), low, alpha, focus, paler } => {
                 let Columns { widths: [title_width, value_width, _], size } = columns;
                 for (i, [title, value, caption]) in lines.iter().enumerate() {
                     let y = top + ROW * (i as f64 + 0.5);
@@ -1261,7 +1269,7 @@ impl Scene<'_> {
                     let right = left + title_width + if *value_width > 0.0 { GAP + value_width } else { 0.0 };
                     // The title is in its ring's color, so it says which ring this is.
                     pen.text(title, Font::Strong, *size, left, y, 0.0, *alpha, f64::MAX);
-                    pen.dye(tint(provider, i + 1 < lines.len(), 0.7 / 0.75));
+                    pen.dye(mix(tint(provider, i + 1 < lines.len(), 0.7 / 0.75), WHITE, *paler));
                     pen.text(value, Font::Strong, *size, right, y, 1.0, *alpha, f64::MAX);
                     if low[i] {
                         pen.dye(LOW_TEXT);

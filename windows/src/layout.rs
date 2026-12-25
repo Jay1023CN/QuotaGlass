@@ -196,12 +196,14 @@ pub struct Arrangement {
     order: Vec<String>,
     /// Dragged into this order, so it no longer changes by itself.
     by_hand: bool,
+    /// The provider whose detail was opened last. The card keeps its light.
+    pub lit: Option<String>,
 }
 
 impl Default for Arrangement {
     fn default() -> Self {
         let order = ["codex", "claude", "antigravity"].map(String::from).into();
-        Self { layout: Layout::Ring, upright: Layout::Ring, order, by_hand: false }
+        Self { layout: Layout::Ring, upright: Layout::Ring, order, by_hand: false, lit: None }
     }
 }
 

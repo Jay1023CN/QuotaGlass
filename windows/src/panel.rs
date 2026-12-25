@@ -10,7 +10,7 @@ use crate::refresh::State;
 use crate::system::{backdrop, backdrop_behind, present, reduce_motion, Screen};
 use serde::{Deserialize, Serialize};
 use crate::text::{Fonts, Picture};
-use crate::view::{clock_dials, updated_text, Dial, Hand, Reading};
+use crate::view::{clock_dials, lit, updated_text, Dial, Hand, Reading};
 use crate::when::{local, now};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -226,7 +226,8 @@ pub struct Panel {
     hovered: Option<usize>,
     /// The button of the detail under the pointer.
     over: Option<Hit>,
-    /// The detail that was open before this one, and since when it is not.
+    /// The provider in whose light the card lies, the one before, and since when it is not.
+    lit: Option<usize>,
     before: Option<(usize, Instant)>,
     /// How far the arrow of a refresh has turned.
     spin: f64,
@@ -310,6 +311,10 @@ impl Content<'_> {
         if self.failure.is_some() { FAILURE } else { 0.0 }
     }
 
+    fn lit(&self) -> Option<usize> {
+        lit(self.readings, self.look.borrow().lit.as_deref())
+    }
+
     fn layout(&self) -> Layout {
         self.look.borrow().layout(self.readings.len())
     }
@@ -365,7 +370,7 @@ impl Panel {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
             stage: Spring::new(HEIGHT, SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, mark: None, stretch: None,
-            is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
+            is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
             clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None,
             picture: None, shown: (0, 0, 0.0), sky: None,
@@ -413,8 +418,11 @@ impl Panel {
         if detail.is_some() && self.is_open && detail != self.detail {
             // New lines fade in where the old ones were.
             self.springs.insert(("detail", String::new()), Spring::from_to(0.0, 1.0, 16.0));
-            self.before = self.detail.map(|old| (old, Instant::now()));
         }
+        if let Some(i) = detail {
+            content.look.borrow_mut().lit = Some(content.readings[i].id.clone());
+        }
+        self.follow_light(content, at_once);
         self.is_open = detail.is_some();
         self.detail = detail.or(self.detail);
         if at_once {
@@ -423,6 +431,15 @@ impl Panel {
             self.across = Spring::new(content.width(), SPEED);
         }
         self.move_on();
+    }
+
+    /// From one provider to the next, the light goes over instead of jumping.
+    fn follow_light(&mut self, content: &Content, at_once: bool) {
+        let lit = content.lit();
+        if lit != self.lit {
+            self.before = self.lit.filter(|_| !at_once).map(|old| (old, Instant::now()));
+            self.lit = lit;
+        }
     }
 
     /// How far below the dials the glass should go.
@@ -995,6 +1012,7 @@ impl Panel {
         for (what, button) in [("refresh", Hit::Refresh), ("more", Hit::More)] {
             moving |= self.ease("over", what, 0.0, (self.is_open && self.over == Some(button)) as u8 as f64, 18.0, seconds);
         }
+        self.follow_light(content, still);
         self.before = self.before.filter(|(_, since)| !still && since.elapsed().as_secs_f64() < GO_OVER);
         // The arrow turns until the answer is in, and then finishes its round.
         if is_searching {
@@ -1181,6 +1199,7 @@ impl Panel {
             is_clock: self.clock_until.is_some(),
             festival: self.festival,
             mood: content.tint.mood,
+            lit: self.lit.or_else(|| content.lit()),
             before: self.before.map(|(old, since)| {
                 let left = 1.0 - (since.elapsed().as_secs_f64() / GO_OVER).min(1.0);
                 (old, 1.0 - left * left * left)
