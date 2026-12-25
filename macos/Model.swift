@@ -171,18 +171,7 @@ final class Model {
         do { try process.run() } catch { finish(succeeded: false) }
     }
 
-    /// Moving and reading leave memory behind that is free, but still counts as ours until it is given back.
-    static func tidy() {
-        NSObject.cancelPreviousPerformRequests(withTarget: Tidying.self)
-        Tidying.perform(#selector(Tidying.now), with: nil, afterDelay: 4)
-    }
-
-    private final class Tidying: NSObject {
-        @objc static func now() { if ProcessInfo.processInfo.environment["QUOTAGLASS_KEEP"] != "1" { malloc_zone_pressure_relief(nil, 0) } }
-    }
-
     private func finish(succeeded: Bool) {
-        defer { Self.tidy() }
         refreshing = false
         asked = false
         task = nil
