@@ -579,6 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.view.refresh = { [weak self] in self?.refresh() }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
+        panel.view.closesItself = true
         panel.view.onCarried = { [weak self] in
             // It was over everything while it was carried.
             self?.applyLevel()

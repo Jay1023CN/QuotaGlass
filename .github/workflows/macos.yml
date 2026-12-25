@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [touch, states, places, widgets]
+        part: [touch, states, places, widgets, sunset]
     steps:
       - uses: actions/checkout@v4
       - run: ./macos/build.sh
@@ -50,4 +50,16 @@ jobs:
         with:
           name: look-${{ matrix.part }}
           path: out/*.*
+          retention-days: 3
+  before:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: cp macos/tests/look.sh /tmp/look.sh; git checkout -q 0496198; cp /tmp/look.sh macos/tests/look.sh; ./macos/build.sh; ./macos/tests/look.sh out sunset
+      - uses: actions/upload-artifact@v4
+        with:
+          name: before
+          path: out/*.png
           retention-days: 3

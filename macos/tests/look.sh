@@ -60,6 +60,20 @@ carry far 700 440
 screencapture -x -V 7 -R0,0,1300,700 "$out/n-film.mov" & camera=$!; sleep 1.5; at drag 176 10 -140 -330; sleep 1; left=376 top=46; at drag 176 10 380 420; wait $camera; stop
 # A card a little off comes into line when the app starts.
 left=385 top=46; start 平时 --date 2027-03-02; screen n-start; stop
+elif [ "$2" = sunset ]; then
+# The card's color over a purple evening sky, closed and open.
+cat > "$out/sky.swift" <<'SWIFT'
+import AppKit
+let rows = [0x424461, 0x6c535d, 0x8c6461, 0x675c6c, 0x807279, 0x805e62, 0x9d6e61, 0x996d61, 0xc7976d, 0x6e5453, 0x524655, 0x454762, 0x463f4f, 0x6a6371, 0x474760, 0x374362]
+let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1920, pixelsHigh: 1080, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+NSGradient(colors: rows.map { NSColor(srgbRed: Double($0 >> 16) / 255, green: Double($0 >> 8 & 255) / 255, blue: Double($0 & 255) / 255, alpha: 1) })!.draw(in: NSRect(x: 0, y: 0, width: 1920, height: 1080), angle: -90)
+try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+SWIFT
+swiftc "$out/sky.swift" -o "$out/sky" && "$out/sky" "$out/sky.png"; wallpaper "$PWD/$out/sky.png"
+for state in 平时 数据没更新; do
+  start "$state"; at click 262 157; sleep 1; at move 262 600; sleep 1; shot "y-$state" 684 374; at click 431 80; sleep 1; shot "y-$state-open" 684 480; at move 262 600; sleep 1; at click 431 80; sleep 1; at click 246 157; sleep 1; stop
+done
 elif [ "$2" = places ]; then
 # For the README, half as large again so it stays sharp: an ordinary day, a few festivals and a short film.
 wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
@@ -114,6 +128,8 @@ done
 for color in purple blue orange; do start 平时 --date 2027-03-02 -backdrop $color; shot "k-$color" 684 374; at click 262 80; sleep 1; shot "k-$color-open" 684 480; stop; done
 start 平时 --date 2027-03-02; at click 431 80; sleep 1; shot "k-purple-own" 684 480; stop
 start 平时 --date 2027-03-02 -backdropFollows YES; at click 262 80; sleep 1; at click 262 80; sleep 1.2; shot "k-follows" 684 374; stop
+# An open detail folds up by itself, with the pointer gone or lying still on the card.
+start 平时 --date 2027-03-02; at click 262 80; sleep 0.5; at move 262 600; sleep 3; shot "f-open" 684 480; sleep 8; shot "f-left" 684 480; at click 262 80; sleep 15; shot "f-still-open" 684 480; sleep 9; shot "f-still" 684 480; stop
 # Memory must not grow with use.
 start 平时 --date 2027-03-02; footprint $pid | sed -n 2p > "$out/growth.txt"; for i in $(seq 12); do for x in 92 262 431; do at click $x 80; sleep 0.4; done; done; sleep 2; footprint $pid | sed -n 2p >> "$out/growth.txt"; heap -s $pid 2>/dev/null | head -14 >> "$out/growth.txt"; stop
 start "Antigravity 官方重置" --date 2027-03-02; at click 431 80; sleep 1; shot "o-Antigravity 官方重置" 684 480; stop

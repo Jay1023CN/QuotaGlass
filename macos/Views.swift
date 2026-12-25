@@ -210,6 +210,9 @@ final class PanelView: NSView {
     /// Exists only while something moves; otherwise the view wakes twice a minute to keep its times right.
     private var frames: CADisplayLink?
     private var idle: Timer?
+    /// Folds an open detail up again once nobody is with it. Only the card on the desktop does so by itself.
+    var closesItself = false
+    private var closing: Timer?
 
     /// A dial under the pointer's button. It counts as a drag after five points; until then it is a click.
     private struct Hold {
@@ -253,7 +256,10 @@ final class PanelView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-    deinit { idle?.invalidate() }
+    deinit {
+        idle?.invalidate()
+        closing?.invalidate()
+    }
 
     /// The panel's picture and the part of it that is out of date.
     private var picture: CGContext?
@@ -312,7 +318,32 @@ final class PanelView: NSView {
             }
         }
         needsDisplay = true
+        stayOpen()
         if window != nil { animate() }
+    }
+
+    /// Someone is here: the detail stays a while longer. Less long once the pointer has left the card, but a pointer that
+    /// only lies there does not hold it open either.
+    private func stayOpen() {
+        guard closesItself, expanded != nil else {
+            closing?.invalidate()
+            closing = nil
+            return
+        }
+        let end = Date(timeIntervalSinceNow: isInside ? 20 : 8)
+        if let closing, closing.isValid {
+            closing.fireDate = end
+            return
+        }
+        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            closing = nil
+            if isPulling { stayOpen() } else { open(nil) }
+        }
+        timer.tolerance = 1
+        // The default mode waits while a menu is open.
+        RunLoop.main.add(timer, forMode: .default)
+        closing = timer
     }
 
     /// Whose light the whole card lies in, if any.
@@ -1031,6 +1062,7 @@ final class PanelView: NSView {
     private func hover(at point: NSPoint?) {
         let id = point.flatMap { dial(at: $0) ?? words(at: $0) }, edge = point.map(isEdge) ?? false, corner = point.map(isCorner) ?? false
         let inside = point.map(NSRect(origin: .zero, size: size).contains) ?? false
+        defer { stayOpen() }
         let help = point.flatMap(help(at:))
         if toolTip != help { toolTip = help }
         let button = expanded == nil ? nil : point.flatMap { refreshButton.contains($0) ? "refresh" : moreButton.contains($0) ? "more" : nil }
