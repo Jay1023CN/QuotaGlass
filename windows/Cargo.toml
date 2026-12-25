@@ -15,9 +15,9 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ruzstd = "0.8"
 
 [target.'cfg(windows)'.dependencies]
-ruzstd = "0.8"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

@@ -341,7 +341,12 @@ fn desktop_entry(dir: &Path, key: &str) -> Option<Vec<Quota>> {
     if u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?) as usize != key.len() {
         return None;
     }
-    let body = bytes.get(24..)?.strip_prefix(key.as_bytes())?;
+    claude_answer(bytes.get(24..)?.strip_prefix(key.as_bytes())?, at)
+}
+
+/// One answer of Claude's usage page.
+#[cfg(any(windows, test))]
+fn claude_answer(body: &[u8], at: f64) -> Option<Vec<Quota>> {
     let decoded = &mut Vec::new();
     let data = if body.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
         ruzstd::decoding::StreamingDecoder::new(body).ok()?.take(1 << 20).read_to_end(decoded).ok()?;
@@ -355,15 +360,34 @@ fn desktop_entry(dir: &Path, key: &str) -> Option<Vec<Quota>> {
     }).collect())
 }
 
+/// What the app itself wrote down last, with the reset times from its newest answers: the notes hold only percentages.
+/// A window that is still open is the one the percentage is about.
+#[cfg(any(windows, test))]
+fn claude_noted(sample: &Value, answers: &[Vec<u8>], now: f64) -> Vec<Quota> {
+    let Some(at) = sample["t"].as_f64() else { return vec![] };
+    let known: Vec<Quota> = answers.iter().filter_map(|a| claude_answer(a, at)).flatten().collect();
+    ["claude:five_hour", "claude:seven_day"].into_iter().zip(["fh", "sd"]).filter_map(|(id, used)| {
+        let window = known.iter().filter(|w| w.id == id).max_by(|a, b| a.reset_at.total_cmp(&b.reset_at))?;
+        let minutes = window.duration_minutes?;
+        let is_open = window.reset_at > now && at >= window.reset_at - (minutes + 1) as f64 * MINUTE;
+        Quota::new(id.into(), &window.label, sample["u"][used].as_f64(), Some(window.reset_at), Some(minutes), at).filter(|_| is_open)
+    }).collect()
+}
+
 #[cfg(windows)]
 fn claude_desktop(dir: &Path) -> Vec<Vec<Quota>> {
     let Some(history) = read_json::<Value>(&dir.join("plan-usage-history.json")) else { return vec![] };
-    let Some(org) = history["samples"].as_array().and_then(|rows| rows.last()).and_then(|s| s["org"].as_str()) else { return vec![] };
+    let Some(sample) = history["samples"].as_array().and_then(|rows| rows.last()) else { return vec![] };
+    let Some(org) = sample["org"].as_str() else { return vec![] };
     if org.len() != 36 || !org.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
         return vec![];
     }
+    // Newer apps keep their cache in a database, older ones in a file for each answer.
+    let answers = crate::cache::answers(&dir.join("Cache/Cache_Data"), &format!("/api/organizations/{org}/usage"));
+    let noted = claude_noted(sample, &answers, now());
     ["?via=plan&pace=1", "?cedar_ember=1&skip_spend=1", "?starry_waterfall=code_usage_band&skip_spend=1", ""]
         .into_iter().filter_map(|query| desktop_entry(dir, &format!("1/0/https://claude.ai/api/organizations/{org}/usage{query}")))
+        .chain([noted])
         .collect()
 }
 
@@ -638,6 +662,18 @@ mod tests {
         assert_eq!((&*p.status, p.windows[0].used), ("live", 20.0));
         assert_eq!(newest("claude", vec![over.clone(), old], now).status, "stale");
         assert_eq!(newest("claude", vec![over], now).status, "unavailable");
+    }
+
+    #[test]
+    fn the_claude_app_noted_percentages() {
+        let now = parse_iso("2026-12-25T03:43:00Z").unwrap();
+        let sample = json!({ "t": now - 7.0 * MINUTE, "org": "", "u": { "fh": 44, "sd": 41 } });
+        let older = br#"{"five_hour":{"utilization":12,"resets_at":"2026-12-25T02:00:00Z"},"seven_day":{"utilization":35,"resets_at":"2026-12-31T03:00:00Z"}}"#;
+        let newer = br#"{"five_hour":{"utilization":40,"resets_at":"2026-12-25T07:00:00Z"},"seven_day":null}"#;
+        let read = |answers: &[Vec<u8>]| claude_noted(&sample, answers, now).into_iter().map(|w| (w.id, w.remaining)).collect::<Vec<_>>();
+        assert_eq!(read(&[older.to_vec(), newer.to_vec()]), [("claude:five_hour".into(), 56.0), ("claude:seven_day".into(), 59.0)]);
+        assert_eq!(read(&[older.to_vec()]), [("claude:seven_day".into(), 59.0)]);
+        assert!(read(&[]).is_empty());
     }
 
     /// The Claude app is a browser, and this is how it keeps one answer.

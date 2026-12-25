@@ -124,7 +124,7 @@ impl Reading {
                 match p.id.as_str() {
                     _ if !p.windows.is_empty() => "已到重置时间，等下次更新",
                     "codex" => "登录 Codex 后会自动显示",
-                    "claude" => "接上 Claude Code 状态栏后显示",
+                    "claude" => "打开 Claude 桌面版后会自动显示",
                     _ => "安装并登录 agy 后会自动显示",
                 },
                 "",
