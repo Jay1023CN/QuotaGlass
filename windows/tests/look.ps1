@@ -145,7 +145,7 @@ Picture 'carried over a program'
 $d = Card; Same 'not caught before it is let go' "$($d.Left - $work.Left) $($d.Top - $work.Top), outlines $(Mark)" "$($right - 11) $($low - 13), outlines 1"; Picture 'before landing'
 Release; Landed 'landed' "$right $low 16 16"; Same 'below again' "$(IsAbove), outlines $(Mark)" 'False, outlines 0'; Picture 'landed'
 Drag 177 20 (177 - 200) (20 - 150); Release; Landed 'put down in the open' "$($right - 200) $($low - 150) 216 166"
-[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Drag 177 20 (177 + 206) (20 + 156); Same 'no outline with the control key' (Mark) 0; Release; Landed 'left where it was put' "$($right + 6) $($low + 6) 10 10"; [Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Drag 346 20 (346 + 206) (20 + 156); Same 'no outline with the control key' (Mark) 0; Release; Landed 'left where it was put' "$($right + 6) $($low + 6) 10 10"; [Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
 Drag 177 20 (177 + 200) 20; Release; Landed 'back from beyond the edge' "$right $low 16 16"
 Drag 177 20 100 -100; Key 0x1B; Release; Landed 'back where it came from' "$right $low 16 16"
 Stop $other; Stop $p
