@@ -1,0 +1,19 @@
+name: Probe
+on:
+  push:
+    paths: ['.github/probe/**']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/probe/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe
+          path: probe
+          retention-days: 1
