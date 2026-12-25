@@ -355,16 +355,39 @@ $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 Set-Content $agy ('@echo {"groups":[{"name":"Gemini","buckets":[{"window":"5h","remainingFraction":0.82,"resetTime":' + ($now + 15900) + '},{"window":"weekly","remainingFraction":0.91,"resetTime":' + ($now + 500000) + '}]}]}')
 $reply | & $Program --claude-status | Out-Null
 [void][Display]::Set(1920, 1080); Start-Sleep 3
-Settings '{"opened":true,"zoom":1.5,"place":{"screen":"","x":567,"y":200,"fromRight":false,"growsUp":false}}'
-$p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
-Start-Sleep 12
-function Portrait($name) {
-    [void][Look.User]::SetCursorPos(100, 900); Start-Sleep 2
+function Portrait($name, $x = 100, $y = 900, $wait = 2000) {
+    if ($wait) { [void][Look.User]::SetCursorPos($x, $y); Start-Sleep -Milliseconds $wait }
     $c = Card 1.5; [int]$w = $c.Right - $c.Left + 160; [int]$h = $c.Bottom - $c.Top + 160
     $image = New-Object System.Drawing.Bitmap $w, $h
     [System.Drawing.Graphics]::FromImage($image).CopyFromScreen([int]$c.Left - 80, [int]$c.Top - 80, 0, 0, $image.Size)
-    $image.Save((Join-Path $Out "readme $name.png"))
+    $image.Save((Join-Path $Out "$name.png"))
 }
-Portrait 'card'
-$c = Card 1.5; $corner = $c.Left, $c.Top; Click 393 123; Portrait 'detail'
-Stop $p; [void][Display]::Set($start.Width, $start.Height)
+# Both backgrounds from the same angle.
+foreach ($mood in 'warm', 'deep') {
+    $folder = @{ warm = 'readme'; deep = 'deep' }[$mood]
+    Settings ('{"opened":true,"zoom":1.5,"background":"' + $mood + '","place":{"screen":"","x":567,"y":200,"fromRight":false,"growsUp":false}}')
+    $p = Start-Process $Program -ArgumentList '--date', '2027-03-02' -PassThru
+    Start-Sleep 12
+    Portrait "$folder card"
+    $c = Card 1.5; $corner = $c.Left, $c.Top; Click 393 123; Portrait "$folder detail"
+    foreach ($paper in $white, $dark, $grey) {
+        $name = "$folder " + [IO.Path]::GetFileNameWithoutExtension($paper)
+        Wallpaper $paper; Portrait "$name, detail"; Click 393 123; Portrait $name; Click 393 123
+    }
+    Wallpaper $bright
+    # From one detail to the next: while the light goes over, and once it is there.
+    Point 140 123; Press; Release; Start-Sleep -Milliseconds 100; Portrait "$folder switching" -wait 0
+    Portrait "$folder switched"
+    # Over the refresh button, with a dial held down, and while the dials change places.
+    $c = Card 1.5; Portrait "$folder over refresh" ($c.Right - 88) ($c.Top + 349)
+    Point 140 123; Press; Start-Sleep -Milliseconds 500; Portrait "$folder pressed" -wait 0; Release; Start-Sleep 1
+    if (((Card 1.5).Bottom - $c.Top) -gt 400) { Click 140 123 }
+    $x = ($c.Right - $c.Left) / 2; $y = (Card 1.5).Bottom - $c.Top - 16
+    Point ($x + 24) $y; Start-Sleep -Milliseconds 600; Portrait "$folder dots" -wait 0
+    Press; Release; Start-Sleep -Milliseconds 60; Portrait "$folder rearranging" -wait 0
+    Portrait "$folder rearranged"
+    Same "$mood is remembered" (Saved).background $mood
+    Work $p "$mood, at rest" 3; Memory $p "$mood, after all this"
+    Stop $p
+}
+[void][Display]::Set($start.Width, $start.Height)

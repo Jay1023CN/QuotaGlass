@@ -71,7 +71,7 @@ func withShadow(_ draw: () -> Void) {
 
 /// A figure with a smaller percent sign, centered as one. Its outlines come from one font size and are scaled from there:
 /// a dial on the move asks for a new size every frame, and the system would keep a font for each of them.
-func figure(_ value: String, center: NSPoint, size: Double, opacity: Double) {
+func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .white, opacity: Double) {
     let full = 32.0, font = NSFont.monospacedDigitSystemFont(ofSize: full, weight: .bold)
     let line = NSMutableAttributedString(string: value, attributes: [.font: font])
     if value.hasSuffix("%") {
@@ -94,7 +94,7 @@ func figure(_ value: String, center: NSPoint, size: Double, opacity: Double) {
                 var move = CGAffineTransform(translationX: place.x, y: place.y)
                 if let outline = CTFontCreatePathForGlyph(face, glyph, &move) { context.addPath(outline) }
             }
-            NSColor.white.withAlphaComponent(CTFontGetSize(face) < full ? 0.8 * opacity : opacity).setFill()
+            color.withAlphaComponent(CTFontGetSize(face) < full ? 0.8 * opacity : opacity).setFill()
             context.fillPath()
         }
     }
@@ -155,7 +155,7 @@ func drawFestival(_ look: Festival, opening: Double, age: Double) {
         drift.move(to: place(-end, radius - 0.6))
         for turn in turns {
             let swell = 1 + 0.1 * sin(turn * 7 + 1) + 0.08 * sin(turn * 15)
-            drift.line(to: place(turn, radius - 0.6 + 6.6 * pow(max(0, cos(turn / end * .pi / 2)), 0.85) * swell * grown))
+            drift.line(to: place(turn, radius - 0.6 + 5.4 * pow(max(0, cos(turn / end * .pi / 2)), 0.85) * swell * grown))
         }
         for turn in turns.reversed() {
             let drip = max(0, sin(turn * 23)) * 1.6 * max(0, cos(turn / end * .pi / 2))
@@ -164,9 +164,18 @@ func drawFestival(_ look: Festival, opening: Double, age: Double) {
         drift.close()
         drift.lineJoinStyle = .round
         drift.lineWidth = 1.2
-        NSColor.white.withAlphaComponent(min(1, grown * 3)).set()
+        // Cool in the shade underneath, white where the light falls.
+        let whole = min(1, grown * 3)
+        NSColor(hex: 0xBFD4F6).withAlphaComponent(whole).set()
         drift.fill()
         drift.stroke()
+        NSGraphicsContext.saveGraphicsState()
+        drift.addClip()
+        drift.transform(using: AffineTransform(translationByX: 0, byY: -1.3))
+        NSColor.white.withAlphaComponent(whole).set()
+        drift.fill()
+        drift.stroke()
+        NSGraphicsContext.restoreGraphicsState()
     }
     if let charm = look.hangs, !look.palette.isEmpty {
         for step in 0..<8 where step > 0 || look.crown == nil {
@@ -199,6 +208,15 @@ func drawFestival(_ look: Festival, opening: Double, age: Double) {
                 clockwise: side > 0
             )
             ear.close()
+            NSColor(hex: first).setFill()
+            ear.fill()
+            // The inside of the ear, lighter and a little lower.
+            let middle = NSPoint(x: side * 32.5, y: inside.y - 1)
+            var smaller = AffineTransform(translationByX: middle.x, byY: middle.y)
+            smaller.scale(0.5)
+            smaller.translate(x: -middle.x, y: -middle.y)
+            ear.transform(using: smaller)
+            NSColor(hex: 0xFFD3A1).withAlphaComponent(0.9).setFill()
             ear.fill()
         }
     case .moon:
@@ -286,6 +304,9 @@ final class LightView: NSView {
     private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
     private let pool = CAGradientLayer()
     private var poolColor = ""
+    var backdrop = Backdrop.warm {
+        didSet { if backdrop != oldValue { dress() } }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -293,6 +314,18 @@ final class LightView: NSView {
         guard let layer else { return }
         layer.masksToBounds = true
         layer.cornerCurve = .continuous
+        edge.cornerCurve = .continuous
+        edge.borderColor = NSColor.black.cgColor
+        rim.mask = edge
+        Self.shine(pool, .white, strength: 0)
+        for (part, order) in [(depth, -2.0), (pool, -1), (sheen, 1), (rim, 2)] {
+            part.zPosition = order
+            layer.addSublayer(part)
+        }
+        dress()
+    }
+
+    private func dress() {
         func fill(_ gradient: CAGradientLayer, _ colors: [(NSColor, Double)], at places: [NSNumber]) {
             gradient.colors = colors.map { $0.0.withAlphaComponent($0.1).cgColor }
             gradient.locations = places
@@ -300,18 +333,19 @@ final class LightView: NSView {
             gradient.startPoint = CGPoint(x: 0.3, y: 1)
             gradient.endPoint = CGPoint(x: 0.7, y: 0)
         }
-        fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
         fill(sheen, [(.white, 0.1), (.white, 0.03), (.white, 0)], at: [0, 0.3, 0.55])
-        fill(rim, [(.white, 0.6), (.white, 0.16), (.white, 0.1), (.white, 0.3)], at: [0, 0.35, 0.7, 1])
-        edge.cornerCurve = .continuous
-        edge.borderColor = NSColor.black.cgColor
-        rim.mask = edge
-        Self.shine(pool, .white)
-        for (part, order) in [(depth, -2.0), (pool, -1), (sheen, 1), (rim, 2)] {
-            part.zPosition = order
-            layer.addSublayer(part)
+        switch backdrop {
+        case .warm:
+            fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
+            fill(rim, [(.white, 0.6), (.white, 0.16), (.white, 0.1), (.white, 0.3)], at: [0, 0.35, 0.7, 1])
+        case .deep:
+            fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
+            fill(rim, [(.white, 0.7), (.white, 0.1), (.white, 0.04), (.white, 0.36)], at: [0, 0.3, 0.75, 1])
         }
+        for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }
     }
+
+    private var strength: Double { backdrop == .warm ? 0.46 : 0.52 }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -332,16 +366,27 @@ final class LightView: NSView {
             light.removeFromSuperlayer()
             lights[id] = nil
         }
+        let isWarm = backdrop == .warm
         for dial in dials {
-            let light = lights[dial.provider] ?? add(dial.provider), reach = (80 + 75 * dial.spot.scale) * zoom
+            let light = lights[dial.provider] ?? add(dial.provider), reach = (isWarm ? 80 + 75 * dial.spot.scale : 64 + 66 * dial.spot.scale) * zoom
             light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength)
         }
-        pool.opacity = Float(spread)
-        depth.opacity = Float(1 - 0.7 * spread)
+        pool.opacity = isWarm ? Float(spread) : 0
+        depth.opacity = isWarm ? Float(1 - 0.7 * spread) : 1
         if let open, spread > 0, let dial = dials.first(where: { $0.provider == open }) {
             if poolColor != open {
+                // From one open detail to the next, the light goes over instead of jumping.
+                if !poolColor.isEmpty, spread > 0.3, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    for key in ["colors", "position"] {
+                        let move = CABasicAnimation(keyPath: key)
+                        move.fromValue = pool.presentation()?.value(forKeyPath: key) ?? pool.value(forKeyPath: key)
+                        move.duration = 0.4
+                        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        pool.add(move, forKey: key)
+                    }
+                }
                 poolColor = open
                 Self.shine(pool, Tint.of(open).color(0), strength: 0.62)
             }
@@ -352,7 +397,7 @@ final class LightView: NSView {
         CATransaction.commit()
     }
 
-    private static func shine(_ light: CAGradientLayer, _ color: NSColor, strength: Double = 0.46) {
+    private static func shine(_ light: CAGradientLayer, _ color: NSColor, strength: Double) {
         light.type = .radial
         light.colors = [1, 0.65, 0.22, 0].map { color.withAlphaComponent($0 * strength).cgColor }
         light.locations = [0, 0.4, 0.75, 1]
@@ -362,7 +407,7 @@ final class LightView: NSView {
 
     private func add(_ provider: String) -> CAGradientLayer {
         let light = CAGradientLayer()
-        Self.shine(light, Tint.of(provider).color(0))
+        Self.shine(light, Tint.of(provider).color(0), strength: strength)
         layer?.addSublayer(light)
         lights[provider] = light
         return light
@@ -370,6 +415,9 @@ final class LightView: NSView {
 }
 
 extension NSColor {
+    /// Numbers of a quota that is nearly gone.
+    static let lowText = NSColor(srgbRed: 1, green: 0.74, blue: 0.7, alpha: 1)
+
     convenience init(hex: Int) {
         self.init(
             srgbRed: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, alpha: 1

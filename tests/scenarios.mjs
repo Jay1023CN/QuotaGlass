@@ -42,6 +42,7 @@ const expires = now + 43.75 * HOUR, planned = now + 15.5 * HOUR;
 export const scenarios = [
   scenario('平时', null, { quiet: true }),
   scenario('展开明细', 'claude', { quiet: true }),
+  scenario('够用到重置', 'codex', { after: { codex: { windows: codex(38), burn: 0.55 } }, quiet: true }),
   scenario('快用完了', 'codex', { before: { codex: { windows: codex(14) } }, after: { codex: { windows: codex(8), burn: 3 } } }),
   scenario('5 小时用光', 'claude', { before: { claude: { windows: pair(6, 33, 1.6) } }, after: { claude: { windows: pair(0, 31, 1.6) } } }),
   scenario('每周到点重置', 'claude', { before: { claude: { windows: pair(60, 12, 3, -0.1) } }, after: { claude: { windows: pair(99, 100, 5, 168) } } }),

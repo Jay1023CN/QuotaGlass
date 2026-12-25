@@ -4,7 +4,7 @@ use crate::festival::{self, Festival};
 use crate::capsule::{About, Capsule};
 use crate::layout::{Arrangement, Layout, LAYOUTS};
 use crate::letter::{Choice, LetterWindow};
-use crate::paint::{tray, Hit, CAPSULE, TINTS};
+use crate::paint::{tray, Hit, CAPSULE, Mood, Tinge, MOODS};
 use crate::panel::{Anchor, Content, Panel, Place, GAP, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
@@ -90,8 +90,9 @@ struct Settings {
     off_desktop: bool,
     in_front: bool,
     zoom: Option<f64>,
-    /// How clear the glass is, one of `TINTS`.
+    /// How clear the glass is, one of `GLASS`.
     glass: Option<usize>,
+    background: Mood,
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
@@ -113,7 +114,7 @@ impl Settings {
     }
 
     fn glass(&self) -> usize {
-        self.glass.unwrap_or(1).min(TINTS.len() - 1)
+        self.glass.unwrap_or(1).min(GLASS.len() - 1)
     }
 }
 
@@ -136,6 +137,7 @@ pub struct Options {
     pub date: Option<f64>,
     pub layout: Option<Layout>,
     pub zoom: Option<f64>,
+    pub background: Mood,
     /// Started by an update, to show that it works.
     pub updated: bool,
     /// The new version did not start, and this one is back.
@@ -199,7 +201,7 @@ macro_rules! content {
             asked: $app.asked && $app.refresh.is_some(),
             seen: &$app.seen,
             look: &$app.settings.look,
-            tint: TINTS[$app.settings.glass()],
+            tint: Tinge { clear: $app.settings.glass(), mood: $app.settings.background },
             failure: $app.failure.as_deref(),
         }
     };
@@ -1142,6 +1144,11 @@ impl App {
                 self.save();
                 self.redraw();
             }
+            40..=41 => {
+                self.settings.background = MOODS[command as usize - 40].0;
+                self.save();
+                self.redraw();
+            }
             26 => self.show_clock(owner),
             _ => {}
         }
@@ -1163,7 +1170,7 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i3
 }
 
 fn sample_settings(options: &Options) -> Settings {
-    let settings = Settings { opened: true, zoom: options.zoom, ..Default::default() };
+    let settings = Settings { opened: true, zoom: options.zoom, background: options.background, ..Default::default() };
     settings.look.borrow_mut().choose(options.layout.unwrap_or_default(), |_| 0.0);
     settings
 }
@@ -1180,9 +1187,9 @@ fn show_menu(owner: HWND) {
     }) else {
         return;
     };
-    let Some((in_front, show_all, auto_update, glass, found)) = with_app(|app| {
+    let Some((in_front, show_all, auto_update, glass, mood, found)) = with_app(|app| {
         let s = &app.settings;
-        (s.in_front, s.show_all, !s.manual_updates, s.glass(), app.found.as_ref().map(|u| u.version.clone()))
+        (s.in_front, s.show_all, !s.manual_updates, s.glass(), s.background, app.found.as_ref().map(|u| u.version.clone()))
     })
     else {
         return;
@@ -1211,6 +1218,7 @@ fn show_menu(owner: HWND) {
         };
         choices("大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
         choices("玻璃", 30, &GLASS, Some(glass));
+        choices("背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
         add(26, "隐藏时钟", false, true);
         line();
         add(2, "放在桌面上", pinned, !still);

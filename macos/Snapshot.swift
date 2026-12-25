@@ -298,6 +298,8 @@ struct Reading: Identifiable {
         } else {
             if let runningOut, runningOut.remaining > 0 {
                 lines.append(.note("预计用完", countdown(runningOut.runsOutAt!, now: now)))
+            } else if runningOut == nil, budgetWindow?.plan?.state == "lasts-to-reset" {
+                lines.append(.note("照现在的速度", "够用到重置"))
             }
             if let budget = budgetWindow?.plan?.budgetToday {
                 // For a day after a reset or a new credit, the plan also says where it came from.

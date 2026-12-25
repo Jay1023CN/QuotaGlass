@@ -33,6 +33,7 @@ fn main() -> std::process::ExitCode {
             not_updated: arguments.iter().any(|a| a == "--not-updated"),
             demo: arguments.iter().any(|a| a == "--demo"),
             state: value("--state").map(Into::into),
+            background: value("--background").and_then(|b| serde_json::from_value(b.into()).ok()).unwrap_or_default(),
             zoom: value("--zoom").and_then(|z| z.parse().ok()),
             layout: value("--layout").and_then(|l| serde_json::from_value(l.into()).ok()),
             date: value("--date").and_then(|d| when::parse_iso(&if d.contains('T') { d } else { d + "T12:00" })),

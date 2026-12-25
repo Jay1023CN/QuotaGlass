@@ -18,8 +18,8 @@ pub fn quota_name(q: &Quota) -> String {
 pub enum Line {
     Pair(String, String),
     Group(String),
-    /// A window: its name, what is left, and when it resets.
-    Window([String; 3]),
+    /// A window: its name, what is left, and when it resets. A short one belongs to the inner ring.
+    Window { text: [String; 3], is_inner: bool, is_low: bool },
 }
 
 /// One allowance: a ring, and a line of small text.
@@ -115,7 +115,8 @@ impl Reading {
             }
         }
         let row = |w: &&Quota| {
-            Line::Window([quota_name(w), percent(w.remaining), countdown(w.reset_at, now) + "重置"])
+            let text = [quota_name(w), percent(w.remaining), countdown(w.reset_at, now) + "重置"];
+            Line::Window { text, is_inner: w.minutes() < 10080, is_low: w.remaining <= 10.0 }
         };
         let (mut windows, mut lines): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
         if live.is_empty() {
@@ -144,10 +145,12 @@ impl Reading {
                 lines.push(note("上次读到的数据，还没更新", ""));
             }
         } else {
+            let main = if groups.len() > 1 { None } else { live.last() };
             if let Some((at, _)) = running_out.filter(|(_, w)| w.remaining > 0.0) {
                 lines.push(note("预计用完", countdown(at, now)));
+            } else if running_out.is_none() && main.and_then(|w| w.plan.as_ref()).is_some_and(|p| p.state == "lasts-to-reset") {
+                lines.push(note("照现在的速度", "够用到重置"));
             }
-            let main = if groups.len() > 1 { None } else { live.last() };
             if let Some(budget) = main.and_then(|w| w.budget()) {
                 // After a change of plan, say what it was before.
                 let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);

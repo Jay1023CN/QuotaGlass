@@ -28,6 +28,7 @@ fn main() -> std::io::Result<()> {
         "dark" => Some([20.0, 21.0, 26.0]),
         _ => None,
     });
+    let mood = if arguments.get(5).is_some_and(|m| m == "deep") { Mood::Deep } else { Mood::Warm };
     let is_violet = arguments.get(4).is_some_and(|name| name == "violet");
     std::fs::create_dir_all(&to)?;
 
@@ -83,8 +84,9 @@ fn main() -> std::io::Result<()> {
             size: (whole(if below > 0.0 { Layout::Ring.open_width(count) } else { Layout::Ring.width(count) }, scale), whole(Layout::Ring.height() + below, scale)),
             stage: Layout::Ring.height(), layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, corner: if below > 0.0 { 0.8 } else { 0.0 },
             left: 0.0, across: Layout::Ring.width(count), open_width: Layout::Ring.open_width(count), grows_up: false, from_right: false,
-            detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated, refreshing: false,
+            detail, clarity: 1.0, is_open: detail.is_some(), focus: None, updated: &updated,
             failure: state.failure.as_deref(), is_clock: false, festival, age: festival::PLAY_TIME,
+            mood, before: None, dots: 0.0, over: [0.0; 2], spin: 0.0,
         };
         let backdrop = |size: (f64, f64)| {
             let (w, h) = Backdrop::size(size.0, size.1);
@@ -94,7 +96,9 @@ fn main() -> std::io::Result<()> {
                     [b, g, r, 255]
                 })
                 .collect();
-            Backdrop::new(w, h, &cells)
+            let mut backdrop = Backdrop::new(w, h, &cells);
+            backdrop.tint.mood = mood;
+            backdrop
         };
         let behind = backdrop(scene.size);
         let (w, h) = pixel_size(scene.size, scale);

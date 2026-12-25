@@ -61,12 +61,14 @@ pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, (ga
         let grown = ((age - 0.3) / 1.5).clamp(0.0, 1.0);
         let turns = (0..=80).map(|i| (i as f64 / 40.0 - 1.0) * END);
         let depth = |turn: f64| (turn / END * PI / 2.0).cos().max(0.0);
-        let mut drift: Vec<Point> = turns
-            .clone()
-            .map(|t| around(t, radius + 6.6 * depth(t).powf(0.85) * (1.0 + 0.1 * (t * 7.0 + 1.0).sin() + 0.08 * (t * 15.0).sin()) * grown))
-            .collect();
-        drift.extend(turns.rev().map(|t| around(t, radius - 1.2 - (t * 23.0).sin().max(0.0) * 1.6 * depth(t) * grown)));
-        canvas.fill(&put(drift), WHITE, (grown * 3.0).min(1.0) * alpha);
+        let top = |t: f64| radius + 5.4 * depth(t).powf(0.85) * (1.0 + 0.1 * (t * 7.0 + 1.0).sin() + 0.08 * (t * 15.0).sin()) * grown;
+        let foot = |t: f64| radius - 1.2 - (t * 23.0).sin().max(0.0) * 1.6 * depth(t) * grown;
+        // Cool in the shade underneath, white where the light falls.
+        for (color, raised) in [(rgb(0xBFD4F6), 0.0), (WHITE, 1.3)] {
+            let mut drift: Vec<Point> = turns.clone().map(|t| around(t, top(t))).collect();
+            drift.extend(turns.clone().rev().map(|t| around(t, (foot(t) + raised * t.cos()).min(top(t)))));
+            canvas.fill(&put(drift), color, (grown * 3.0).min(1.0) * alpha);
+        }
     }
     let color = |i: usize| rgb(look.palette[i % look.palette.len()]);
     if let Some(charm) = look.hangs.filter(|_| !look.palette.is_empty()) {
@@ -99,7 +101,11 @@ pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, (ga
                 bend(&mut ear, (side * 23.0, inside.1 - 3.0 * shown), (side * 31.0, tip.1 + 5.0), tip);
                 bend(&mut ear, (side * 40.0, tip.1 + 7.0), (side * 42.5, outside.1 - 9.0), outside);
                 ear.extend((1..12).map(|i| around(side * (0.92 - 0.6 * i as f64 / 12.0), radius + 0.5)));
+                // The inside of the ear, lighter and half as large.
+                let middle = (side * 32.5, inside.1 - 1.0);
+                let small = ear.iter().map(|p| ((p.0 + middle.0) / 2.0, (p.1 + middle.1) / 2.0)).collect();
                 canvas.fill(&put(ear), color(0), alpha);
+                canvas.fill(&put(small), rgb(0xFFD3A1), 0.9 * alpha);
             }
         }
         Crown::Moon => {
