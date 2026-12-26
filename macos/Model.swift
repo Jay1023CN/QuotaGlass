@@ -141,8 +141,18 @@ final class Model {
         task?.terminate()
     }
 
+    /// Someone looks closer: what they see should be about now.
+    func freshen() {
+        if Date().timeIntervalSince(refreshed) > 30 { refresh() }
+    }
+
     func refresh(asked: Bool = false) {
-        guard !refreshing, !still else { return }
+        guard !still else { return }
+        // One that runs already answers this one too.
+        if refreshing {
+            if asked, !self.asked { self.asked = true; onChange?() }
+            return
+        }
         self.asked = asked
         guard let node = nodePath() else {
             failure = "没有找到 Node.js，请安装 20 以上版本"
@@ -169,8 +179,16 @@ final class Model {
 
     private func finish(succeeded: Bool) {
         refreshing = false
-        asked = false
         task = nil
+        // An answer often takes less time than the eye needs to see that something happened.
+        let started = refreshed, rest = asked ? 0.8 - Date().timeIntervalSince(started) : 0
+        if rest > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + rest) { [weak self] in
+                guard let self, refreshed == started else { return }
+                asked = false
+                onChange?()
+            }
+        } else { asked = false }
         if succeeded {
             load()
         } else { failure = "更新失败，右键面板可以重新刷新" }

@@ -336,7 +336,9 @@ final class PanelView: NSView {
         }
         needsDisplay = true
         stayOpen()
-        if window != nil { animate() }
+        guard window != nil else { return }
+        animate()
+        if id != nil { model.freshen() }
     }
 
     /// Someone is here: the detail stays a while longer. Less long once the pointer has left the card, but a pointer that

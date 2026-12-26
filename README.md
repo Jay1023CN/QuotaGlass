@@ -64,7 +64,7 @@ Windows 上是同一张卡片：
 | **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node src/connect-claude.mjs`，Windows 上在右键菜单点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
 | **Antigravity** | 正在运行的桌面版、本机 CLI 状态栏和 `~/.usage/agy_quota_cache.json` 共用一个表盘，显示最新有效读数 |
 
-Antigravity 只用桌面版就够了。想接入 CLI 状态栏，Mac 上运行 `node src/connect-claude.mjs --antigravity`，Windows 上运行 `QuotaGlass-Windows-x64.exe --connect-antigravity`。有近期读数时跳过桌面查询。查询失败、手动刷新和重启都保留 30 分钟间隔。
+Antigravity 只用桌面版就够了。想接入 CLI 状态栏，Mac 上运行 `node src/connect-claude.mjs --antigravity`，Windows 上运行 `QuotaGlass-Windows-x64.exe --connect-antigravity`。桌面版开着时，每次刷新都会问它，包括右键“刷新额度”。
 
 三家也都能读取已有的 `~/.usage/quota_snapshot.json`。旧读数变暗，到期后隐藏。Codex 最多读取 12 个近期日志，每个最多读取末尾 512 KiB。
 

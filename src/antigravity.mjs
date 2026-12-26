@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const desktopInterval = 30 * 60_000;
+// The running app answers in milliseconds, so every refresh asks it. This only keeps refreshes at the same moment from asking twice.
+export const desktopPause = 5_000;
 
 function activeHub(directory) {
   if (!fs.existsSync(directory)) return;
