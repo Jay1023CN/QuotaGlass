@@ -83,9 +83,24 @@ function Left { Start-Process $Program -ArgumentList '--refresh' -Wait; Saved }
 $asked = Join-Path $env:USERPROFILE 'asked.txt'
 $card = Start-Process $Program -PassThru
 while (-not (Test-Path $asked)) { if ($clock.Elapsed.TotalSeconds -gt 120) { throw 'The card does not ask Antigravity' }; Start-Sleep -Milliseconds 100 }
-Start-Sleep 3; $before = Saved; Set-Content $share 0.95; Start-Sleep 9; $after = Saved; Start-Sleep 12
+function Announced { (Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Raw | ConvertFrom-Json).announcedAt }
+# A slow page may hold the first answer up for five seconds.
+while (-not (Test-Path (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json'))) { if ($clock.Elapsed.TotalSeconds -gt 120) { throw 'The card saves nothing' }; Start-Sleep -Milliseconds 100 }
+Start-Sleep 3; $news = Announced; $before = Saved; Set-Content $share 0.95; Start-Sleep 9; $after = Saved; Start-Sleep 12
 $times = (Get-Content $asked -Raw).Trim().Length
+if (-not $news -or (Announced) -ne $news) { throw "The announcement pages were asked at $news and again at $(Announced)" }
 Stop $card; Set-Content $share 0.98
+# Whether the pages answer is up to them. Later they are asked again, unless that is switched off.
+$state = Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json'
+$saved = Get-Content $state -Raw | ConvertFrom-Json
+'Announcement pages: ' + (($saved.announcements.PSObject.Properties | ForEach-Object { "$($_.Name) $(if ($_.Value.latest) { 'read' } else { 'nothing' })" }) -join ', ')
+if (@($saved.announcements.PSObject.Properties).Count -ne 3) { throw 'An announcement page is missing' }
+$saved.announcedAt -= 240000; $saved | ConvertTo-Json -Depth 20 | Set-Content $state -Encoding utf8NoBOM
+Start-Process $Program -ArgumentList '--refresh' -Wait
+if ((Announced) -le $news) { throw 'The announcement pages are not asked again' }
+$env:QUOTAGLASS_DISABLE_RESET_FEED = '1'; Start-Process $Program -ArgumentList '--refresh' -Wait; $env:QUOTAGLASS_DISABLE_RESET_FEED = $null
+if (@((Get-Content $state -Raw | ConvertFrom-Json).announcements.PSObject.Properties).Count) { throw 'The announcement pages cannot be switched off' }
+Start-Sleep 6
 "Antigravity on the card: $before, a little later $after, asked $times times"
 if ("$before, $after, $times" -ne '98 live, 95 live, 2') { throw 'The card does not look at Antigravity again' }
 

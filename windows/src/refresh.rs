@@ -3,9 +3,19 @@
 use crate::plan::{bank_plan, bin, forecast, prune_history, Quota};
 use crate::resets::*;
 use crate::sources::{self, data_dir, provider, read_json, write_json};
-use crate::when::HOUR;
+use crate::when::{HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// A refresh is often followed by another a few seconds later. The pages are not asked again that soon.
+const PAGES_KEPT: f64 = 4.0 * MINUTE;
+/// The readings of this computer are there at once and do not wait longer than this for a slow page.
+const PAGES_WAIT: Duration = Duration::from_secs(5);
+
+type Fetch = fn(&str, &str) -> Option<Vec<u8>>;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -14,6 +24,8 @@ pub struct State {
     pub updated_at: f64,
     pub providers: Vec<Provider>,
     pub announcements: Feeds,
+    /// When the announcement pages were last asked, whether or not they answered.
+    pub announced_at: f64,
     pub baseline: Option<Baselines>,
     pub events: Vec<Event>,
     /// Set only by `--state` files, to show a situation that is not live.
@@ -80,20 +92,51 @@ fn keep_known_reset(w: &mut Quota, old: Option<&Provider>, now: f64) {
     }
 }
 
-pub fn run() -> std::io::Result<()> {
+/// Ask all pages at once, without waiting. The answer is what to call when everything else is done.
+fn ask_pages(fetch: Fetch, old: Feeds, now: f64, wait: Duration) -> impl FnOnce() -> Feeds {
+    let (sender, answers) = mpsc::channel();
+    for (id, host) in PAGES {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let body = fetch(host, "/api/v1/status").and_then(|body| serde_json::from_slice::<Value>(&body).ok());
+            let _ = sender.send((id, body));
+        });
+    }
+    let until = Instant::now() + wait;
+    move || {
+        let mut feeds: Feeds = PAGES.map(|(id, _)| (id.to_owned(), keep_announcement(old.get(id), now))).into();
+        for _ in PAGES {
+            let Ok((id, body)) = answers.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
+            if let Some(body) = body {
+                feeds.insert(id.to_owned(), parse_announcement(id, &body, old.get(id), now));
+            }
+        }
+        feeds
+    }
+}
+
+pub fn run(fetch: Fetch) -> std::io::Result<()> {
     let previous: Option<State> = read_json(&state_file());
     let now = crate::when::now();
-    let feeds = previous.iter().flat_map(|s| &s.announcements)
-        .map(|(id, old)| (id.clone(), Feed { latest: None, ..keep_announcement(Some(old), now) })).collect();
+    let (old, asked_at) = previous.as_ref().map(|s| (s.announcements.clone(), s.announced_at)).unwrap_or_default();
+    let is_off = std::env::var("QUOTAGLASS_DISABLE_RESET_FEED").is_ok_and(|v| v == "1");
+    let is_due = !is_off && !(0.0..PAGES_KEPT).contains(&(now - asked_at));
+    let pages = is_due.then(|| ask_pages(fetch, old.clone(), now, PAGES_WAIT));
     let root = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| sources::home().join(".codex"));
     let recent = sources::recent_codex_history(&root.join("sessions"), now);
     let providers = sources::read_providers(&recent, now);
+    let feeds = match pages {
+        Some(answers) => answers(),
+        None if is_off => Feeds::new(),
+        None => old.iter().map(|(id, old)| (id.clone(), keep_announcement(Some(old), now))).collect(),
+    };
 
     let history_file = data_dir().join("history.json");
     let mut history: Vec<Quota> = read_json(&history_file).unwrap_or_default();
     let before = history.clone();
     history.extend(recent);
-    let state = assemble(Readings { providers, feeds }, previous, &history, now);
+    let mut state = assemble(Readings { providers, feeds }, previous, &history, now);
+    state.announced_at = if is_due { now } else { asked_at };
     for p in state.providers.iter().filter(|p| p.status == "live") {
         history.extend(p.windows.iter().cloned());
     }
@@ -140,6 +183,28 @@ pub fn demo(now: f64) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_and_broken_pages_hold_nothing_up() {
+        fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
+            assert_eq!(path, "/api/v1/status");
+            match host {
+                "codex-resets.com" => Some(br#"{"latest":{"id":7,"type":"regular","timestamp":"2026-12-24T12:00:00Z","url":"https://x.com/thsottiaux/status/7"}}"#.to_vec()),
+                "claude-reset.com" => None,
+                _ => {
+                    std::thread::sleep(Duration::from_secs(20));
+                    Some(b"{}".to_vec())
+                }
+            }
+        }
+        let now = crate::when::parse_iso("2026-12-25T12:00:00Z").unwrap();
+        let known = |id: &str| Feed { latest: Some(Announcement { id: id.into(), kind: "regular".into(), at: now - HOUR, expires_at: None }), ..Default::default() };
+        let old: Feeds = PAGES.map(|(id, _)| (id.to_owned(), known("before"))).into();
+        let started = Instant::now();
+        let feeds = ask_pages(fetch, old, now, Duration::from_millis(500))();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(PAGES.map(|(id, _)| feeds[id].latest.as_ref().unwrap().id.clone()), ["7", "before", "before"]);
+    }
 
     #[test]
     fn a_fallback_cannot_roll_back_a_newer_open_window() {
