@@ -4,8 +4,10 @@ import path from 'node:path';
 // The running app answers in milliseconds, so every refresh asks it. This only keeps refreshes at the same moment from asking twice.
 export const desktopPause = 5_000;
 
-function activeHub(directory) {
-  if (!fs.existsSync(directory)) return;
+/** The apps that say they are running, newest first. One that crashed leaves its file behind, and its number may be another program's by now. */
+function activeHubs(directory) {
+  if (!fs.existsSync(directory)) return [];
+  const hubs = [];
   for (const entry of fs.readdirSync(directory, {withFileTypes:true})) {
     if (!entry.isFile() || !/^hub_.*\.json$/.test(entry.name)) continue;
     try {
@@ -17,15 +19,23 @@ function activeHub(directory) {
           !Number.isInteger(httpPort) || httpPort < 1 || httpPort > 65535 ||
           typeof csrfToken !== 'string' || !csrfToken) continue;
       process.kill(pid, 0);
-      return {port:httpPort, csrfToken};
+      hubs.push({port:httpPort, csrfToken, at:stat.mtimeMs});
     } catch {}
   }
+  return hubs.sort((a, b) => b.at - a.at).slice(0, 3);
 }
 
 export async function desktopQuota(directory, markAttempt) {
-  const hub = activeHub(directory);
-  if (!hub || !markAttempt()) return;
+  const hubs = activeHubs(directory);
+  if (!hubs.length || !markAttempt()) return;
   const http = await import('node:http');
+  for (const hub of hubs) {
+    const answer = await ask(http, hub).catch(() => {});
+    if (answer) return answer;
+  }
+}
+
+function ask(http, hub) {
   return new Promise((resolve, reject) => {
     const request = http.request({
       hostname:'127.0.0.1', port:hub.port, method:'POST', agent:false,

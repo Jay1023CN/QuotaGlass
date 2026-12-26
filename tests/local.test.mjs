@@ -131,6 +131,8 @@ test('Antigravity is asked on every refresh, once when several refresh at the sa
  assert.equal((await read(0)).status,'unavailable');
  fs.writeFileSync(path.join(hub,'hub_test.json'),JSON.stringify({pid:process.pid,subclientType:'hub',
   httpPort:server.address().port,csrfToken:'fake-local-test'}),{mode:0o600});
+ // One that crashed left its file, with a number that is in use again.
+ fs.writeFileSync(path.join(hub,'hub_old.json'),JSON.stringify({pid:process.pid,subclientType:'hub',httpPort:1,csrfToken:'old'}),{mode:0o600});
  const batch=await Promise.all(Array.from({length:6},()=>read(0)));
  const desktop=batch.find(p=>p.status==='live');
  assert.equal(calls,1);
