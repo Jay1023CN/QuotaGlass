@@ -1,4 +1,4 @@
-import {desktopInterval,desktopQuota} from './antigravity.mjs';
+import {desktopPause,desktopQuota} from './antigravity.mjs';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';import {readJSON,atomicJSON,dataDir,parseCodex,parseBanked,parseAntigravity,parseClaude,parseUsageStatus,recentCodexHistory} from './adapters.mjs';
 const home=os.homedir();
 // Chromium Simple Cache filenames are the low 64 bits of the cache key hash.
@@ -50,17 +50,17 @@ async function readAntigravity(now,select,cli,cache){
  const saved=readJSON(file)??{};
  const pick=windows=>select('antigravity','Antigravity',cli,cache,windows);
  const current=pick(saved.windows);
- if(current.status==='live'||now-saved.attemptedAt<desktopInterval)return current;
- // Save the attempt before touching the hub. Failures and restarts share the same cooldown.
+ if(now-saved.attemptedAt<desktopPause)return current;
+ // Save the attempt before touching the hub. Failures and restarts share the same pause.
  try{
   const hub=path.join(home,'.gemini','antigravity','daemon');
   const raw=await desktopQuota(hub,()=>{
    const lock=file+'.lock';
    fs.mkdirSync(dataDir(),{recursive:true,mode:0o700});
-   if(fs.existsSync(lock)&&Date.now()-fs.statSync(lock).mtimeMs>=desktopInterval)fs.unlinkSync(lock);
+   if(fs.existsSync(lock)&&Date.now()-fs.statSync(lock).mtimeMs>=desktopPause)fs.unlinkSync(lock);
    fs.closeSync(fs.openSync(lock,'wx',0o600));
    try{
-    if(now-readJSON(file)?.attemptedAt<desktopInterval)return false;
+    if(now-readJSON(file)?.attemptedAt<desktopPause)return false;
     atomicJSON(file,{attemptedAt:now,windows:saved.windows??[]});
     return true;
    }finally{fs.unlinkSync(lock);}
@@ -90,8 +90,7 @@ export async function readProviders(now=Date.now(),recent=recentCodexHistory(now
    const updated=valid.reduce((t,w)=>Math.max(t,w.observedAt),0);
    if(updated>time){windows=valid;time=updated;}
   }
-  const freshness=id==='antigravity'?desktopInterval:15*60000;
-  const status=!time?'unavailable':windows.some(w=>now-w.observedAt>=freshness)?'stale':'live';
+  const status=!time?'unavailable':windows.some(w=>now-w.observedAt>=15*60000)?'stale':'live';
   return {id,name,status,windows};
  }
  const account=select('codex','Codex',[...new Map(recent.filter(w=>w.observedAt===latest).map(w=>[w.id,w])).values()],parseCodex(codex,epochMs(codex?.observedAt)));

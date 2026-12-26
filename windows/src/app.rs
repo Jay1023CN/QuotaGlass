@@ -62,6 +62,10 @@ const PROVEN: usize = 18;
 const RESTING: usize = 19;
 /// Nobody has looked at the open detail for a while.
 const UNREAD: usize = 20;
+/// Antigravity may answer with what it knew and only then look for itself, so it is asked once more a little later.
+const AGAIN: usize = 21;
+/// Longer than one answer of it is kept (`DESKTOP_INTERVAL`).
+const A_LITTLE_LATER: u32 = 8_000;
 
 const EVERY: u32 = 5 * 60_000;
 const CAPSULE_TIME: u32 = 6_500;
@@ -161,6 +165,8 @@ struct App {
     refresh: Option<(Child, Instant)>,
     /// The running refresh was asked for, as opposed to the one every five minutes.
     asked: bool,
+    /// The running refresh is the second look at Antigravity, which nobody is told of.
+    is_second: bool,
     /// How many refreshes in a row found the same as before.
     quiet: u32,
     /// What each ring showed last.
@@ -209,7 +215,7 @@ macro_rules! content {
         Content {
             readings: &$app.readings,
             state: $app.state.as_ref(),
-            refreshing: $app.refresh.is_some(),
+            refreshing: $app.refresh.is_some() && !$app.is_second,
             asked: $app.asked && $app.refresh.is_some(),
             seen: &$app.seen,
             look: &$app.settings.look,
@@ -253,6 +259,7 @@ impl App {
             state,
             options,
             refresh: None,
+            is_second: false,
             asked: false,
             quiet: 0,
             seen: RefCell::default(),
@@ -293,13 +300,26 @@ impl App {
     // ---- Refresh ----
 
     fn refresh(&mut self, asked: bool) {
-        if self.still() || self.refresh.is_some() {
+        self.read(asked, false);
+    }
+
+    fn read(&mut self, asked: bool, is_second: bool) {
+        if self.still() {
             return;
         }
+        if self.refresh.is_some() {
+            // Whoever asks during the quiet second look sees it from then on.
+            if asked && self.is_second {
+                (self.asked, self.is_second) = (true, false);
+                self.redraw();
+            }
+            return;
+        }
+        unsafe { KillTimer(self.main, AGAIN) };
         // A short process of its own does the reading, so its memory goes back to Windows each time.
         let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").creation_flags(0x0800_0000).spawn());
         match started {
-            Ok(child) => (self.refresh, self.asked) = (Some((child, Instant::now())), asked),
+            Ok(child) => (self.refresh, self.asked, self.is_second) = (Some((child, Instant::now())), asked, is_second),
             Err(_) => self.failed(),
         }
         self.redraw();
@@ -311,6 +331,7 @@ impl App {
 
     fn refreshed(&mut self) {
         let Some((mut child, _)) = self.refresh.take() else { return };
+        let is_second = std::mem::take(&mut self.is_second);
         if child.wait().is_ok_and(|status| status.success()) {
             self.failure = None;
             let old = self.state.take();
@@ -318,8 +339,12 @@ impl App {
             let shares = |s: &Option<State>| -> Vec<(String, f64)> {
                 s.iter().flat_map(|s| &s.providers).flat_map(|p| &p.windows).map(|w| (w.id.clone(), w.used)).collect()
             };
-            self.quiet = if shares(&self.state) == shares(&old) { self.quiet + 1 } else { 0 };
+            self.quiet = if shares(&self.state) == shares(&old) { self.quiet + u32::from(!is_second) } else { 0 };
             self.state = self.state.take().or(old);
+            let is_live = self.state.iter().flat_map(|s| &s.providers).any(|p| p.id == "antigravity" && p.status == "live");
+            if is_live && !is_second {
+                unsafe { SetTimer(self.main, AGAIN, A_LITTLE_LATER, None) };
+            }
         } else {
             self.failed();
         }
@@ -837,6 +862,10 @@ impl App {
                     c.leave();
                 }
             }
+            AGAIN => {
+                unsafe { KillTimer(self.main, AGAIN) };
+                self.read(false, true);
+            }
             UNREAD => self.close_unread(),
             CAPSULE_WAITS => {
                 unsafe { KillTimer(self.main, CAPSULE_WAITS) };
@@ -1283,7 +1312,7 @@ fn show_menu(owner: HWND) {
     let Some((busy, pinned, still, count, layout, zoom)) = with_app(|app| {
         let count = app.readings.len();
         let layout = app.settings.look.borrow().layout(count);
-        (app.refresh.is_some() || app.still(), app.pinned.is_some(), app.still(), count, layout, app.settings.zoom())
+        (app.refresh.is_some() && !app.is_second || app.still(), app.pinned.is_some(), app.still(), count, layout, app.settings.zoom())
     }) else {
         return;
     };

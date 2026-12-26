@@ -38,7 +38,7 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 - **Claude Code** uses its desktop cache and status line. Run `node src/connect-claude.mjs` on Mac or use the Windows tray menu to connect an unused status line.
 - **Antigravity** shows the newest valid desktop, CLI or cached reading on one dial. The desktop app alone is enough. To connect the CLI status line, run `node src/connect-claude.mjs --antigravity` on Mac or `QuotaGlass-Windows-x64.exe --connect-antigravity` on Windows.
 
-All three can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. Quota refresh starts no provider tools and does not poll announcement sites. The only quota request goes to the running Antigravity app on `127.0.0.1`, at most once every 30 minutes across failures, manual refreshes and restarts. The app itself may contact Google. GitHub software updates run separately. QuotaGlass collects no telemetry.
+All three can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. Quota refresh starts no provider tools. The only quota request goes to the running Antigravity app on `127.0.0.1`, on every refresh, including one you ask for. The app itself may contact Google. About every five minutes QuotaGlass also reads three third-party reset announcement pages, [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/), only to remind you; `QUOTAGLASS_DISABLE_RESET_FEED=1` turns that off. GitHub software updates run separately. QuotaGlass collects no telemetry.
 
 ## Development
 

@@ -40,13 +40,39 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   return { latest, card, scheduled };
 }
 
-// Retain only previously saved notices while they are applicable.
-export function readAnnouncements(previous, now = Date.now()) {
-  return Object.fromEntries(Object.entries(previous ?? {}).map(([id, old]) => [id, {
-    latest: null,
+const NEWS_PAUSE = 4 * 60_000;
+
+/**
+ * What the pages say, with the time they were asked. Refreshes that follow each other closely share one look.
+ * `scheduled` is left undefined for a page that could not be read, unless its last promise still stands.
+ */
+export async function readAnnouncements(previous, askedAt = 0, now = Date.now()) {
+  if (process.env.QUOTAGLASS_DISABLE_RESET_FEED === '1') return { announcements: {}, announcedAt: 0 };
+  const kept = old => ({
+    latest: old?.latest ?? null,
     card: old?.card?.expiresAt > now ? old.card : null,
     scheduled: old?.scheduled?.at > now ? old.scheduled : undefined,
-  }]));
+  });
+  const isRecent = askedAt <= now && now - askedAt < NEWS_PAUSE;
+  const read = async ([id, { url }]) => {
+    const old = previous?.[id];
+    if (isRecent) {
+      // Nobody withdrew anything: a page that promised no reset still promises none.
+      return [id, { ...kept(old), ...(old?.scheduled === null ? { scheduled: null } : {}) }];
+    }
+    try {
+      // The quota waits for this, so a slow page is left for the next time.
+      const response = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: 'error' });
+      if (!response.ok) throw Error();
+      return [id, parseAnnouncement(id, await response.json(), old, now)];
+    } catch {
+      return [id, kept(old)];
+    }
+  };
+  return {
+    announcements: Object.fromEntries(await Promise.all(Object.entries(SOURCES).map(read))),
+    announcedAt: isRecent ? askedAt : now,
+  };
 }
 
 const longest = windows => windows.reduce((a, b) => ((b.durationMinutes ?? 0) > (a?.durationMinutes ?? -1) ? b : a), null);

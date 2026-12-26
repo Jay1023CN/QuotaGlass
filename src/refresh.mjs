@@ -11,8 +11,8 @@ const unique=new Map();
 for(const x of rows)if(x?.observedAt>now-12*HOUR)unique.set(key(x),x);
 for(const x of recent)unique.set(key(x),x);
 const history=[...unique.values()].sort((a,b)=>a.observedAt-b.observedAt).slice(-2000);
-const providers=demo?sample():await readProviders(now,recent);
-const announcements=demo?{}:readAnnouncements(previous?.announcements,now);
+const [providers,{announcements,announcedAt}]=demo?[sample(),{announcements:{},announcedAt:0}]:await Promise.all([
+ readProviders(now,recent),readAnnouncements(previous?.announcements,previous?.announcedAt,now)]);
 const enriched=enrichProviders(providers,previous,history,now).map(p=>({...p,scheduledReset:announcements[p.id]?.scheduled?.at??null}));
 if(!demo){
  for(const p of enriched)if(p.status==='live')for(const w of p.windows){
@@ -27,4 +27,4 @@ if(!demo){
 }
 const {baseline,events}=demo?{events:[{id:`demo:${now}`,provider:'antigravity',kind:'announced',at:now,durationMinutes:10080,from:22,to:97,budgetFrom:4,budgetTo:enriched[2].windows[1].plan.budgetToday}]}:detectEvents({providers:enriched,announcements,baseline:previous?.baseline,events:previous?.events,now});
 for(const p of enriched)p.publicCard=announcements[p.id]?.card&&baseline[p.id]?.usedCard!==announcements[p.id].card.id?{expiresAt:announcements[p.id].card.expiresAt}:null;
-const state={version:1,updatedAt:now,mode:demo?'demo':'live',providers:enriched,resetSignal:announcements.codex??null,announcements,baseline,events};console.log(atomicJSON(stateFile,state));
+const state={version:1,updatedAt:now,mode:demo?'demo':'live',providers:enriched,resetSignal:announcements.codex??null,announcements,announcedAt,baseline,events};console.log(atomicJSON(stateFile,state));

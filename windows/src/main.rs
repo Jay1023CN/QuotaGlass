@@ -2,7 +2,7 @@
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    use quotaglass::{app, refresh, sources, updates, when};
+    use quotaglass::{app, refresh, sources, system, updates, when};
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| arguments.iter().skip_while(|a| *a != name).nth(1).cloned();
     match arguments.first().map(String::as_str) {
@@ -30,7 +30,7 @@ fn main() -> std::process::ExitCode {
         Some("--download-update") if updates::download().is_err() => return 1.into(),
         Some("--check-update" | "--download-update") => {}
         Some("--refresh") => {
-            if refresh::run().is_err() {
+            if refresh::run(system::fetch).is_err() {
                 return 1.into();
             }
         }

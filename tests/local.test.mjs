@@ -48,11 +48,11 @@ test('a refill seconds before its deadline is an ordinary one', () => {
   assert.deepEqual(events(10080, now + 3600000), ['early']);
 });
 
-test('local refresh reads three providers with no network or child tools', t=>{
+test('local refresh reads three providers with no network or child tools when the reset pages are off', t=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'local-quota-'));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
  const root=fileURLToPath(new URL('../',import.meta.url));
- const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''};
+ const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:'',QUOTAGLASS_DISABLE_RESET_FEED:'1'};
  const run=(file,args=[],input='')=>{
   const result=spawnSync(process.execPath,[...args,path.join(root,'src',file)],{env,encoding:'utf8',input});
   assert.equal(result.status,0,result.stderr);
@@ -94,7 +94,7 @@ test('local refresh reads three providers with no network or child tools', t=>{
  assert.equal(old.windows[0].observedAt,live[2].windows[0].observedAt);
 });
 
-test('Antigravity shares one dial and backs off across refresh processes, including on failure', async t=>{
+test('Antigravity is asked on every refresh, once when several refresh at the same moment', async t=>{
  const {createServer}=await import('node:http');
  const {execFile}=await import('node:child_process');
  const {promisify}=await import('node:util');
@@ -102,19 +102,19 @@ test('Antigravity shares one dial and backs off across refresh processes, includ
  const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''};
  const hub=path.join(home,'.gemini','antigravity','daemon');
  fs.mkdirSync(hub,{recursive:true});
- let calls=0;
+ let calls=0,left=0.58,broken=false;
  const server=createServer((req,res)=>{
   calls++;
   assert.equal(req.method,'POST');
   assert.equal(req.url,'/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary');
   assert.equal(req.headers['x-codeium-csrf-token'],'fake-local-test');
-  if(calls>1){
+  if(broken){
    res.writeHead(302,{Location:'/should-never-follow'});
    res.end();
    return;
   }
   res.end(JSON.stringify({response:{groups:[{displayName:'Gemini Models',buckets:[
-   {window:'weekly',remainingFraction:0.58,resetTime:new Date(start+6*3600000).toISOString()},
+   {window:'weekly',remainingFraction:left,resetTime:new Date(start+6*3600000).toISOString()},
    {window:'5h',remainingFraction:0.91,resetTime:new Date(start+3*3600000).toISOString()},
   ]}]}}));
  });
@@ -131,23 +131,30 @@ test('Antigravity shares one dial and backs off across refresh processes, includ
  assert.equal((await read(0)).status,'unavailable');
  fs.writeFileSync(path.join(hub,'hub_test.json'),JSON.stringify({pid:process.pid,subclientType:'hub',
   httpPort:server.address().port,csrfToken:'fake-local-test'}),{mode:0o600});
+ // One that crashed left its file, with a number that is in use again.
+ fs.writeFileSync(path.join(hub,'hub_old.json'),JSON.stringify({pid:process.pid,subclientType:'hub',httpPort:1,csrfToken:'old'}),{mode:0o600});
  const batch=await Promise.all(Array.from({length:6},()=>read(0)));
  const desktop=batch.find(p=>p.status==='live');
  assert.equal(calls,1);
  assert.equal(desktop.status,'live');
  assert.deepEqual(desktop.windows.map(w=>Math.round(w.remaining)),[58,91]);
- assert.equal((await read(29)).status,'live');
+ // Used in between: the next refresh, scheduled or asked for, shows it, also over a reading that is still fresh.
+ left=0.5;
+ assert.equal(Math.round((await read(0.05)).windows[0].remaining),58);
  assert.equal(calls,1);
+ assert.equal((await read(0.1)).windows[0].remaining,50);
+ assert.equal(calls,2);
  const cli=path.join(home,'antigravity-status.json');
- fs.writeFileSync(cli,JSON.stringify({windows:desktop.windows.map(w=>({...w,remaining:50,used:50,observedAt:start+29*minute}))}));
- assert.equal((await read(31)).windows[0].remaining,50);
- assert.equal(calls,1);
- for(const m of [58.99,59,59.01,75,88.99]){
-  assert.equal((await read(m)).status,m<59?'live':'stale');
-  assert.equal(calls,m<59?1:2);
+ fs.writeFileSync(cli,JSON.stringify({windows:desktop.windows.map(w=>({...w,remaining:45,used:55,observedAt:start+minute}))}));
+ left=0.4;
+ assert.equal((await read(2)).windows[0].remaining,40);
+ // Without an answer the newest reading stays, and is marked old after a quarter of an hour.
+ broken=true;
+ for(const [m,status] of [[7,'live'],[16.99,'live'],[17.1,'stale']]){
+  const p=await read(m);
+  assert.deepEqual([p.status,p.windows[0].remaining],[status,40]);
  }
- await read(89);
- assert.equal(calls,3);
+ assert.equal(calls,6);
  assert.ok(!fs.readFileSync(path.join(home,'antigravity-desktop.json'),'utf8').includes('fake-local-test'));
 });
 

@@ -336,7 +336,9 @@ final class PanelView: NSView {
         }
         needsDisplay = true
         stayOpen()
-        if window != nil { animate() }
+        guard window != nil else { return }
+        animate()
+        if id != nil { model.freshen() }
     }
 
     /// Someone is here: the detail stays a while longer. Less long once the pointer has left the card, but a pointer that
@@ -965,7 +967,7 @@ final class PanelView: NSView {
         NSRect(x: left, y: stage, width: width, height: 0.5).fill()
         text(reading.name, in: row, size: 15, weight: .bold)
         text(
-            model.refreshing ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now),
+            model.asked ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now),
             in: NSRect(x: left, y: row.minY, width: width - 54, height: row.height), size: 12, side: .right, opacity: 0.76
         )
         for (key, button) in [("refresh", refreshButton), ("more", moreButton)] {

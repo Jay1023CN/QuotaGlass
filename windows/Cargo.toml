@@ -1,6 +1,6 @@
 [package]
 name = "quotaglass"
-version = "0.6.8"
+version = "0.6.9"
 edition = "2021"
 publish = false
 
@@ -41,7 +41,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [profile.release]
-opt-level = "s"
+opt-level = 2
 lto = true
 codegen-units = 1
 panic = "abort"

@@ -83,3 +83,27 @@ test('every status page gives its latest reset, usable credit and promised reset
   assert.equal(antigravity({ status: 'possible' }).scheduled, null);
   assert.equal(antigravity({ type: 'banked' }).scheduled, null);
 });
+
+test('the reset pages are asked once for refreshes that follow each other, and an unreadable one keeps its promise', async t => {
+  const { readAnnouncements } = await import('../src/resets.mjs');
+  const now = Date.now(), real = globalThis.fetch, asked = [];
+  t.after(() => { globalThis.fetch = real; });
+  const post = { id: 1, type: 'regular', announced_at: new Date(now - 60000).toISOString(), url: 'https://x.com/thsottiaux/status/1' };
+  globalThis.fetch = async url => {
+    asked.push(url);
+    if (!url.includes('codex')) throw Error('offline');
+    return { ok: true, json: async () => ({ latest: post }) };
+  };
+  const promise = { at: now + 3600000, url: 'https://x.com/antigravity/status/2' };
+  const first = await readAnnouncements({ antigravity: { latest: null, card: null, scheduled: promise } }, undefined, now);
+  assert.equal(asked.length, 3);
+  assert.equal(first.announcedAt, now);
+  assert.equal(first.announcements.codex.latest.id, '1');
+  assert.deepEqual(first.announcements.antigravity.scheduled, promise);
+  assert.equal(first.announcements.claude.scheduled, undefined);
+  const second = await readAnnouncements(first.announcements, first.announcedAt, now + 8000);
+  assert.deepEqual(second, first);
+  assert.equal(asked.length, 3);
+  assert.equal((await readAnnouncements(second.announcements, second.announcedAt, now + 300000)).announcedAt, now + 300000);
+  assert.equal(asked.length, 6);
+});

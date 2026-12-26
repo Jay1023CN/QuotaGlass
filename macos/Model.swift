@@ -45,6 +45,8 @@ final class Model {
     /// Reasons why nobody can see the card: the display sleeps, the screen is locked, or someone else is logged in.
     private var hidden: Set<String> = []
     private var refreshed = Date.distantPast
+    private var second: Timer?
+    private var isSecond = false
 
     /// Options for looking at the app: --demo, --state <json>, --date <yyyy-mm-dd>, --arrange <rings|gauges|spotlight>,
     /// --zoom <0.75...1.8>.
@@ -138,11 +140,22 @@ final class Model {
 
     func stop() {
         timer?.invalidate()
+        second?.invalidate()
         task?.terminate()
     }
 
+    /// Someone looks closer: what they see should be about now.
+    func freshen() {
+        if Date().timeIntervalSince(refreshed) > 30 { refresh() }
+    }
+
     func refresh(asked: Bool = false) {
-        guard !refreshing, !still else { return }
+        guard !still else { return }
+        // One that runs already answers this one too.
+        if refreshing {
+            if asked, !self.asked { self.asked = true; onChange?() }
+            return
+        }
         self.asked = asked
         guard let node = nodePath() else {
             failure = "没有找到 Node.js，请安装 20 以上版本"
@@ -169,12 +182,33 @@ final class Model {
 
     private func finish(succeeded: Bool) {
         refreshing = false
-        asked = false
         task = nil
+        // An answer often takes less time than the eye needs to see that something happened.
+        let started = refreshed, rest = asked ? 0.8 - Date().timeIntervalSince(started) : 0
+        if rest > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + rest) { [weak self] in
+                guard let self, refreshed == started else { return }
+                asked = false
+                onChange?()
+            }
+        } else { asked = false }
         if succeeded {
             load()
+            if !isSecond { lookAgain() }
         } else { failure = "更新失败，右键面板可以重新刷新" }
+        isSecond = false
         onChange?()
+    }
+
+    /// Antigravity may answer with what it knew and only then look for itself, so it is asked once more a little later.
+    private func lookAgain() {
+        second?.invalidate()
+        guard !demo, snapshot?.providers.first(where: { $0.id == "antigravity" })?.status == "live" else { return }
+        second = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+            guard let self, hidden.isEmpty, !refreshing else { return }
+            refresh()
+            isSecond = true
+        }
     }
 
     private func load() {
