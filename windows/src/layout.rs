@@ -202,7 +202,7 @@ pub struct Arrangement {
 
 impl Default for Arrangement {
     fn default() -> Self {
-        let order = ["codex", "claude", "antigravity"].map(String::from).into();
+        let order = ["codex", "claude", "antigravity", "gemini"].map(String::from).into();
         Self { layout: Layout::Ring, upright: Layout::Ring, order, by_hand: false, lit: None }
     }
 }
@@ -301,21 +301,21 @@ pub fn released(pulled: f64, speed: f64) -> Layout {
 mod tests {
     use super::*;
 
-    fn names(a: &Arrangement) -> Vec<String> {
-        a.order.clone()
+    fn shown_without_gemini(a: &Arrangement) -> Vec<String> {
+        a.order.iter().filter(|id| *id != "gemini").cloned().collect()
     }
 
     #[test]
     fn dragging_left_makes_a_dial_the_large_one_and_back() {
         let mut a = Arrangement::default();
         a.choose(Layout::Gauge, |_| 0.0);
-        let shown = names(&a);
+        let shown = shown_without_gemini(&a);
         a.drag("claude", (262.0, 60.0), &shown);
-        assert_eq!((a.layout, names(&a)), (Layout::Gauge, shown.clone()));
+        assert_eq!((a.layout, shown_without_gemini(&a)), (Layout::Gauge, shown.clone()));
         a.drag("claude", (30.0, 60.0), &shown);
         assert_eq!((a.layout, a.order[0].as_str()), (Layout::Hero, "claude"));
         // It stays large until it is well past where it became so.
-        let shown = names(&a);
+        let shown = shown_without_gemini(&a);
         a.drag("claude", (220.0, 60.0), &shown);
         assert_eq!(a.layout, Layout::Hero);
         a.drag("claude", (262.0, 60.0), &shown);
@@ -328,7 +328,7 @@ mod tests {
         let mut a = Arrangement::default();
         a.choose(Layout::Hero, left);
         assert_eq!(a.order[0], "antigravity");
-        let shown = names(&a);
+        let shown = shown_without_gemini(&a);
         a.shift("codex", true, &shown);
         a.choose(Layout::Ring, left);
         a.choose(Layout::Hero, left);
@@ -338,11 +338,30 @@ mod tests {
     }
 
     #[test]
+    fn gemini_can_lead_the_visible_dials_until_a_manual_reorder() {
+        for other in ["claude", "antigravity"] {
+            let mut a = Arrangement::default();
+            let mut shown = ["codex", other, "gemini"].map(String::from);
+            let left = |id: &str| if id == "gemini" { 5.0 } else { 60.0 };
+            a.choose(Layout::Hero, left);
+            a.sort(&mut shown, String::as_str);
+            assert_eq!(shown[0], "gemini");
+            a.follow(|id| if id == "codex" { 1.0 } else { left(id) });
+            a.sort(&mut shown, String::as_str);
+            assert_eq!(shown[0], "codex");
+            a.shift(other, true, &shown);
+            a.follow(left);
+            a.sort(&mut shown, String::as_str);
+            assert_eq!(shown[0], "codex");
+        }
+    }
+
+    #[test]
     fn unseen_providers_keep_their_turn() {
         let mut a = Arrangement::default();
         let shown = vec!["codex".to_owned(), "antigravity".to_owned()];
         a.drag("antigravity", (60.0, 60.0), &shown);
-        assert_eq!(names(&a), ["antigravity", "codex", "claude"]);
+        assert_eq!(a.order, ["antigravity", "codex", "claude", "gemini"]);
     }
 
     #[test]

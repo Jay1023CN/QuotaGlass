@@ -190,6 +190,7 @@ pub fn provider(id: &str, status: &str, windows: Vec<Quota>) -> Provider {
     let name = match id {
         "codex" => "Codex",
         "claude" => "Claude Code",
+        "gemini" => "Gemini",
         _ => "Antigravity",
     };
     Provider { id: id.into(), name: name.into(), status: status.into(), windows, ..Default::default() }
@@ -373,7 +374,64 @@ fn read_antigravity(
     provider("antigravity", "live", cached.windows)
 }
 
-pub fn read_providers(recent: &[Quota], now: f64) -> Vec<Provider> {
+// Read only the visible usage cycles via Windows accessibility, never browser storage.
+#[cfg(windows)]
+fn gemini_windows(at: f64) -> Vec<Quota> {
+    read_gemini_window(at, true)
+}
+
+#[cfg(windows)]
+fn read_gemini_window(at: f64, retry: bool) -> Vec<Quota> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::FindWindowW};
+    // MainWindowHandle is zero while the desktop app is in the tray.
+    let hwnd = unsafe { FindWindowW(w!("Chrome_WidgetWin_1"), w!("Gemini")) };
+    if hwnd.is_null() { return vec![] }
+    let Some(root) = env::var_os("SystemRoot") else { return vec![] };
+    let shell = PathBuf::from(root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let Ok(mut child) = Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", include_str!("gemini.ps1")])
+        .env("QG_GEMINI_HWND", (hwnd as usize).to_string())
+        .creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+        else { return vec![] };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < Duration::from_secs(32) => std::thread::sleep(Duration::from_millis(50)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return vec![]; }
+        }
+    }
+    let Ok(output) = child.wait_with_output() else { return vec![] };
+    if retry && output.status.code() == Some(3) && started.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(500));
+        return read_gemini_window(at, false);
+    }
+    if !output.status.success() { return vec![] }
+    parse_gemini(&String::from_utf8_lossy(&output.stdout), at)
+}
+
+#[cfg(any(windows, test))]
+fn parse_gemini(text: &str, at: f64) -> Vec<Quota> {
+    text.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let mins = fields.next()?.parse::<i64>().ok()?;
+        let used = fields.next()?.parse::<f64>().ok()?;
+        let reset = fields.next()?.parse::<f64>().ok()?;
+        if !matches!(mins, 300 | 10080) || reset <= at || reset > at + (mins + 2) as f64 * MINUTE { return None }
+        Quota::new(format!("gemini:{mins}"), if mins == 300 { "5h" } else { "7d" }, Some(used), Some(reset), Some(mins), at)
+    }).collect()
+}
+
+pub fn cached_gemini(old: &Provider, now: f64) -> Provider {
+    let mut cache = newest("gemini", vec![old.windows.clone()], now);
+    if old.status == "stale" && !cache.windows.is_empty() { cache.status = "stale".into() }
+    cache
+}
+
+pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Provider> {
     let usage = home().join(".usage");
     let file = |path: PathBuf| read_json::<Value>(&path).unwrap_or_default();
     let mut snapshots = parse_usage_status(&file(usage.join("quota_snapshot.json")), now);
@@ -410,7 +468,12 @@ pub fn read_providers(recent: &[Quota], now: f64) -> Vec<Provider> {
         #[cfg(not(windows))]
         { None }
     });
-    vec![codex, newest("claude", claude, now), antigravity]
+    let mut providers = vec![codex, newest("claude", claude, now), antigravity];
+    #[cfg(windows)]
+    if query_gemini && env::var_os("LOCALAPPDATA").is_some_and(|dir| PathBuf::from(dir).join("Google/Gemini").is_dir()) {
+        providers.push(newest("gemini", vec![gemini_windows(now)], now));
+    }
+    providers
 }
 
 /// Recent quota readings Codex already logged here. Only today's and yesterday's folders are looked at,
@@ -478,10 +541,21 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, bytes: &mut Vec<u8>, out: 
         for key in ["primary", "secondary"] {
             let w = &limits[key];
             let Some(minutes) = w["window_minutes"].as_i64().filter(|n| *n > 0) else { continue };
-            out.extend(Quota::new(
+            if let Some(mut quota) = Quota::new(
                 format!("codex:{minutes}"), &label(Some(minutes), key),
                 w["used_percent"].as_f64(), epoch_ms(&w["resets_at"]), Some(minutes), at,
-            ));
+            ) {
+                quota.membership = match limits["plan_type"].as_str() {
+                    Some("plus") => Some("Plus"),
+                    Some("pro") => Some("Pro"),
+                    Some("go") => Some("Go"),
+                    Some("business") => Some("Business"),
+                    Some("enterprise") => Some("Enterprise"),
+                    Some("edu") => Some("Edu"),
+                    _ => None,
+                }.map(str::to_owned);
+                out.push(quota);
+            }
         }
     }
     Ok(())
@@ -641,7 +715,7 @@ mod tests {
         let stamp = "2026-12-24T12:00:00Z";
         let at = parse_iso(stamp).unwrap();
         let event = json!({"timestamp": stamp, "type": "event_msg", "payload": {"type": "token_count",
-            "rate_limits": {"limit_id": "codex", "primary": {"window_minutes": 300,
+            "rate_limits": {"limit_id": "codex", "plan_type": "plus", "primary": {"window_minutes": 300,
                 "used_percent": 10, "resets_at": at + HOUR}}}});
         let (mut bytes, mut out) = (vec![], vec![]);
         fs::write(&path, format!("{}\n{event}\n{event}", "测".repeat(180_000))).unwrap();
@@ -651,6 +725,23 @@ mod tests {
         fs::remove_file(path).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].used, 10.0);
+        assert_eq!(out[0].membership.as_deref(), Some("Plus"));
+    }
+
+    #[test]
+    fn cached_gemini_keeps_the_original_time_and_expires_each_cycle() {
+        let old = provider("gemini", "live", parse_gemini("300 20 60000\n10080 30 1800000", 1000.0));
+        let cache = cached_gemini(&old, 70000.0);
+        assert_eq!(cache.windows.len(), 1);
+        assert_eq!(cache.windows[0].observed_at, 1000.0);
+        assert_eq!(cached_gemini(&cache, 1000000.0).status, "stale");
+        assert!(cached_gemini(&cache, 1800000.0).windows.is_empty());
+    }
+
+    #[test]
+    fn gemini_shows_remaining_and_rejects_invalid_rows() {
+        let rows = parse_gemini("300 25 60000\n10080 0 180000\n300 101 20000\n300 10 0", 1000.0);
+        assert_eq!(rows.iter().map(|q| q.remaining).collect::<Vec<_>>(), [75.0, 100.0]);
     }
 
     #[test]

@@ -39,6 +39,8 @@ const CAPITAL: f64 = 0.7;
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// Numbers of an allowance that is nearly gone.
 const LOW_TEXT: [f64; 3] = [1.0, 0.74, 0.70];
+/// Readable low-allowance text on bright wallpapers with dark ink.
+const LOW_TEXT_DARK: [f64; 3] = [0.72, 0.14, 0.24];
 /// How strong the light of one provider under the whole card is in the middle, open and closed.
 const POOL: f64 = 0.85 * 0.73;
 /// How much the light behind a dial keeps when the whole card lies in the light of `lit`. Purple turns blue at the far end
@@ -60,15 +62,24 @@ const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
 #[serde(rename_all = "lowercase")]
 pub enum Mood {
     /// Saved under the name it had up to 0.6.4, which an older version still understands.
-    #[default]
     #[serde(rename = "warm", alias = "purple")]
     Purple,
+    /// Windows 11 Bloom default glass.
+    #[default]
     Blue,
     Orange,
     Deep,
+    /// Soft rose-mist plum glass for bright sakura/pastel wallpapers.
+    Sakura,
 }
 
-pub const MOODS: [(Mood, &str); 4] = [(Mood::Purple, "紫色"), (Mood::Blue, "蓝色"), (Mood::Orange, "橙色"), (Mood::Deep, "深蓝")];
+pub const MOODS: [(Mood, &str); 5] = [
+    (Mood::Blue, "蓝色（Win11 默认）"),
+    (Mood::Purple, "紫色"),
+    (Mood::Orange, "橙色"),
+    (Mood::Deep, "深蓝"),
+    (Mood::Sakura, "樱雾"),
+];
 
 impl Mood {
     /// Whose light it is.
@@ -77,7 +88,7 @@ impl Mood {
             Mood::Purple => Some("antigravity"),
             Mood::Blue => Some("codex"),
             Mood::Orange => Some("claude"),
-            Mood::Deep => None,
+            Mood::Deep | Mood::Sakura => None,
         }
     }
 }
@@ -101,6 +112,8 @@ impl Tinge {
     fn at(self, y: f64, height: f64, grows_up: bool) -> ([f64; 3], f64) {
         let ([above, below], shares, more, far) = match self.mood {
             Mood::Deep => ([[0.204, 0.314, 0.847], [0.106, 0.122, 0.439]], [0.34, 0.5, 0.64], 0.5, 240.0),
+            Mood::Blue => ([[0.075, 0.25, 0.72], [0.045, 0.11, 0.44]], [0.18, 0.30, 0.48], 0.42, 320.0),
+            Mood::Sakura => ([[0.46, 0.25, 0.44], [0.24, 0.14, 0.34]], [0.24, 0.36, 0.52], 0.40, 300.0),
             _ => ([[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]], [0.12, 0.22, 0.4], 0.45, 330.0),
         };
         let down = if grows_up { 1.0 - (height - y) / far } else { y / far }.clamp(0.0, 1.0);
@@ -109,6 +122,8 @@ impl Tinge {
 }
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
+/// Slightly deeper crimson for bright wallpapers so warnings feel clear without neon glare.
+const LOW_DARK: [f64; 3] = [0.85, 0.17, 0.28];
 
 /// The windows and the notes stand next to each other if there is room.
 fn is_wide(width: f64) -> bool {
@@ -210,8 +225,63 @@ impl Print {
     }
 }
 
+pub const FONT_SIZES: [(&str, f64); 5] = [
+    ("小号 · 80%", 0.8), ("稍小 · 90%", 0.9), ("标准 · 100%", 1.0),
+    ("稍大 · 110%", 1.1), ("大号 · 120%", 1.2),
+];
+pub const FONT_COLORS: [(&str, Option<u32>); 16] = [
+    ("默认配色", None), ("纯白", Some(0xffffff)), ("墨黑", Some(0x101622)),
+    ("天蓝", Some(0x8bdeff)), ("薄荷绿", Some(0x8affcf)), ("暖黄", Some(0xffdf83)),
+    ("珊瑚橙", Some(0xffac85)), ("樱花粉", Some(0xffb9da)), ("淡紫", Some(0xd4baff)),
+    ("深海蓝", Some(0x0b2b5c)), ("梅灰褐", Some(0x3f3144)), ("岩灰", Some(0x2d3648)),
+    ("暖咖", Some(0x4a372b)), ("森墨", Some(0x1f3b34)), ("冰蓝白", Some(0xeaf4ff)),
+    ("香槟金", Some(0xf2d49b)),
+];
+
+/// Display order inside the font color menu: (label, array index in `FONT_COLORS`, separator after).
+pub const FONT_COLOR_MENU: [(usize, bool); 16] = [
+    (0, false), (1, false), (14, false), (15, true),
+    (2, false), (9, false), (10, false), (11, false), (12, false), (13, true),
+    (3, false), (4, false), (5, false), (6, false), (7, false), (8, false),
+];
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TextStyle {
+    pub size: usize,
+    pub color: usize,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self { Self { size: 2, color: 0 } }
+}
+
+impl TextStyle {
+    fn factor(self) -> f64 { FONT_SIZES.get(self.size).map_or(1.0, |v| v.1) }
+
+    pub fn rgb(self) -> Option<[f64; 3]> {
+        let rgb = FONT_COLORS.get(self.color).and_then(|v| v.1)?;
+        Some([16, 8, 0].map(|shift| ((rgb >> shift) & 255) as f64 / 255.0))
+    }
+
+    pub fn is_dark(self) -> bool {
+        let Some([r, g, b]) = self.rgb() else { return false };
+        0.2126 * r + 0.7152 * g + 0.0722 * b < 0.45
+    }
+
+    fn low_text(self, dark_on_light: bool) -> [f64; 3] {
+        if dark_on_light { LOW_TEXT_DARK } else { LOW_TEXT }
+    }
+
+    fn foreground(self, original: [f64; 3]) -> [f64; 3] {
+        if original == LOW_TEXT || original == LOW_TEXT_DARK { return original }
+        self.rgb().unwrap_or(original)
+    }
+}
+
 /// Everything already drawn once at one scale, so a moving panel does not draw it again every frame.
 pub struct Ink {
+    pub style: TextStyle,
     fonts: Box<dyn Type>,
     scale: f64,
     prints: HashMap<(String, Option<Font>, i32), Rc<Print>>,
@@ -219,7 +289,7 @@ pub struct Ink {
 
 impl Ink {
     pub fn new(fonts: impl Type + 'static, scale: f64) -> Self {
-        Self { fonts: Box::new(fonts), scale, prints: HashMap::new() }
+        Self { style: TextStyle::default(), fonts: Box::new(fonts), scale, prints: HashMap::new() }
     }
 
     fn keep(&mut self, name: &str, font: Option<Font>, size: f64, draw: impl FnOnce(&mut dyn Type, f64) -> Mask) -> Rc<Print> {
@@ -349,18 +419,136 @@ fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
 
-/// Each provider's deep color and its lighter one.
+pub const RING_COLORS: [(&str, [u32; 2]); 20] = [
+    ("恢复默认", [0, 0]),
+    ("天蓝", [0x198CFF, 0x88E4FF]), ("青绿", [0x00B59A, 0x90FFE0]),
+    ("翡翠绿", [0x23B94F, 0xB3FF89]), ("琥珀黄", [0xFFAC00, 0xFFF397]),
+    ("珊瑚橙", [0xFF542A, 0xFFBA83]), ("樱花粉", [0xFF4598, 0xFFBBDA]),
+    ("薰衣草紫", [0x8940FF, 0xE1B8FF]), ("银白", [0xCCDBF0, 0xFFFFFF]),
+    ("墨黑", [0x0A101F, 0x52617A]), ("玫瑰红", [0xEB1744, 0xFFA99B]),
+    ("Fluent 蓝", [0x0067C0, 0x4CC2FF]), ("冰川青", [0x0F7E9C, 0x6FD6EA]),
+    ("靛青紫", [0x4B56C0, 0x9FA8FF]), ("绯樱", [0xC95F7A, 0xF0A6B8]),
+    ("雾紫", [0x7B6FA8, 0xC4BBE0]), ("梅墨", [0x5C4B60, 0x9E8CA3]),
+    ("香槟金", [0xB58F5E, 0xE6CCA3]), ("烟青", [0x4A8590, 0x96CFD6]),
+    ("鼠尾草绿", [0x548766, 0xA8CFAF]),
+];
+
+/// Ready-to-use whole-card color themes for popular Windows 11 and desktop wallpaper scenarios.
+#[derive(Clone, Copy, Debug)]
+pub struct Theme {
+    pub name: &'static str,
+    pub mood: Mood,
+    pub background_follows: bool,
+    pub glass: usize,
+    pub rings_only: bool,
+    pub text_color: usize,
+    pub ring_colors: &'static [(&'static str, usize)],
+}
+
+impl Theme {
+    pub fn matches(
+        &self, mood: Mood, follows: bool, glass: usize, rings_only: bool, text_color: usize,
+        ring_colors: &HashMap<String, usize>,
+    ) -> bool {
+        if self.mood != mood || self.background_follows != follows || self.glass != glass
+            || self.rings_only != rings_only || self.text_color != text_color
+        {
+            return false;
+        }
+        ring_colors.len() == self.ring_colors.len()
+            && self.ring_colors.iter().all(|(id, color)| ring_colors.get(*id).copied() == Some(*color))
+    }
+}
+
+pub const THEMES: [Theme; 7] = [
+    Theme {
+        name: "Win11 Bloom（默认）",
+        mood: Mood::Blue,
+        background_follows: false,
+        glass: 1,
+        rings_only: false,
+        text_color: 0,
+        ring_colors: &[],
+    },
+    Theme {
+        name: "Win11 浅底极简（仅圆环）",
+        mood: Mood::Blue,
+        background_follows: false,
+        glass: 1,
+        rings_only: true,
+        text_color: 9, // 深海蓝
+        ring_colors: &[("codex", 11), ("antigravity", 13), ("claude", 17), ("gemini", 12)],
+    },
+    Theme {
+        name: "樱雾晴光（亮底推荐）",
+        mood: Mood::Sakura,
+        background_follows: false,
+        glass: 1,
+        rings_only: true,
+        text_color: 10, // 梅灰褐
+        ring_colors: &[("codex", 14), ("antigravity", 15), ("claude", 17), ("gemini", 18)],
+    },
+    Theme {
+        name: "午夜霓虹（深底）",
+        mood: Mood::Deep,
+        background_follows: false,
+        glass: 1,
+        rings_only: false,
+        text_color: 14, // 冰蓝白
+        ring_colors: &[("codex", 1), ("antigravity", 7), ("claude", 5), ("gemini", 2)],
+    },
+    Theme {
+        name: "暖阳纸感（暖亮底）",
+        mood: Mood::Orange,
+        background_follows: false,
+        glass: 1,
+        rings_only: true,
+        text_color: 12, // 暖咖
+        ring_colors: &[("codex", 17), ("antigravity", 16), ("claude", 5), ("gemini", 19)],
+    },
+    Theme {
+        name: "森屿薄荷（自然底）",
+        mood: Mood::Blue,
+        background_follows: false,
+        glass: 1,
+        rings_only: true,
+        text_color: 13, // 森墨
+        ring_colors: &[("codex", 18), ("antigravity", 19), ("claude", 17), ("gemini", 12)],
+    },
+    Theme {
+        name: "纯净黑白（极简）",
+        mood: Mood::Deep,
+        background_follows: false,
+        glass: 1,
+        rings_only: true,
+        text_color: 11, // 岩灰
+        ring_colors: &[("codex", 9), ("antigravity", 15), ("claude", 16), ("gemini", 18)],
+    },
+];
+
+pub fn ring_palette(provider: &str, choice: usize) -> [[f64; 3]; 2] {
+    match RING_COLORS.get(choice).filter(|_| choice != 0) {
+        Some((_, pair)) => pair.map(|rgb| [16, 8, 0].map(|shift| ((rgb >> shift) & 255) as f64 / 255.0)),
+        None => tints(provider),
+    }
+}
+
+/// Each provider's default deep and lighter colors, tuned for the Windows 11 Bloom palette.
 pub fn tints(id: &str) -> [[f64; 3]; 2] {
     match id {
-        "codex" => [[0.18, 0.55, 1.0], [0.56, 0.89, 1.0]],
-        "claude" => [[1.0, 0.35, 0.18], [1.0, 0.75, 0.54]],
-        _ => [[0.54, 0.30, 1.0], [0.88, 0.72, 1.0]],
+        "gemini" => [[0.06, 0.55, 0.61], [0.45, 0.85, 0.90]],      // 冰川青
+        "codex" => [[0.00, 0.40, 0.75], [0.30, 0.76, 1.00]],       // Fluent 蓝
+        "claude" => [[0.85, 0.40, 0.23], [1.00, 0.69, 0.52]],      // 柔和珊瑚橙
+        _ => [[0.29, 0.34, 0.75], [0.62, 0.66, 1.00]],             // 靛青紫
     }
 }
 
 /// The outer ring runs from the deep color to the lighter one; the inner ring is lighter all along.
 fn tint(id: &str, is_inner: bool, t: f64) -> [f64; 3] {
-    let [deep, light] = tints(id);
+    shade(tints(id), is_inner, t)
+}
+
+fn shade([deep, light]: [[f64; 3]; 2], is_inner: bool, t: f64) -> [f64; 3] {
     if is_inner { mix(light, WHITE, 0.12) } else { mix(deep, light, t * 0.75) }
 }
 
@@ -372,6 +560,18 @@ fn lit_marks(remaining: f64, count: usize) -> usize {
 impl Canvas {
     pub fn new(width: usize, height: usize) -> Self {
         Self { width, height, pixels: vec![[0; 4]; width * height] }
+    }
+
+    fn hit_disk(&mut self, cx: f64, cy: f64, radius: f64) {
+        let w = self.width;
+        for y in (cy - radius).max(0.0) as usize..((cy + radius).ceil() as usize).min(self.height) {
+            let dx = (radius * radius - (y as f64 + 0.5 - cy).powi(2)).max(0.0).sqrt();
+            let left = ((cx - dx).round() as usize).min(w);
+            let right = ((cx + dx).round() as usize).min(w);
+            for p in &mut self.pixels[y * w + left..y * w + right] {
+                p[3] = p[3].max(1);
+            }
+        }
     }
 
     /// Paint one pixel of plain color over what is there.
@@ -523,7 +723,7 @@ impl Canvas {
     }
 
     /// Part of a circle, clockwise between two angles, with round ends. In pixels.
-    fn arc(&mut self, (x, y): (f64, f64), radius: f64, (from, to): (f64, f64), width: f64, alpha: f64) {
+    fn arc(&mut self, (x, y): (f64, f64), radius: f64, (from, to): (f64, f64), width: f64, color: [f64; 3], alpha: f64) {
         let reach = radius + width / 2.0 + 1.0;
         let range = |middle: f64, limit: usize| ((middle - reach).max(0.0) as usize)..((middle + reach).ceil().max(0.0) as usize).min(limit);
         for row in range(y, self.height) {
@@ -538,7 +738,7 @@ impl Canvas {
                 };
                 let cover = (width / 2.0 - distance + 0.5).clamp(0.0, 1.0);
                 if cover > 0.0 {
-                    self.blend(column, row, WHITE, cover * alpha);
+                    self.blend(column, row, color, cover * alpha);
                 }
             }
         }
@@ -752,8 +952,9 @@ pub fn rows_width(dials: &[Dial], i: usize, ink: &mut Ink) -> f64 {
 /// One size for the small text of all dials, so that none stands out. When the longest row does not fit,
 /// all take slightly smaller letters. Nothing is ever cut.
 fn row_size(lines: &[Vec<[String; 3]>], ink: &mut Ink) -> f64 {
-    let widest = lines.iter().map(|l| Columns::measured(l, 13.5, ink).width()).fold(1.0, f64::max);
-    (13.5 * WORDS / widest).clamp(11.5, 13.5)
+    let requested = (PLAIN * ink.style.factor()).min(15.5);
+    let widest = lines.iter().map(|l| Columns::measured(l, requested, ink).width()).fold(1.0, f64::max);
+    (requested * WORDS / widest).clamp(10.0, requested)
 }
 
 const GAP: f64 = 8.0;
@@ -818,10 +1019,16 @@ struct Look {
 const LIFT: f64 = 0.03;
 
 /// One ring around a point given in pixels. `zoom` is the size of a point, `gauge` how far it is a half dial.
-fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x, y): (f64, f64), zoom: f64, gauge: f64, strength: f64) {
-    // Marks without anything left are a breath of the provider's own light, not grey.
-    const CLEAR: f64 = 0.3;
-    let empty = mix(tint(provider, true, 0.0), WHITE, 0.35);
+#[allow(clippy::too_many_arguments)]
+fn ring(canvas: &mut Canvas, palette: [[f64; 3]; 2], festival: Festival, look: &Look, (x, y): (f64, f64), zoom: f64, gauge: f64, strength: f64, dark_on_light: bool) {
+    // On dark glass, unlit marks stay a breath of the provider's light; on bright wallpapers with dark ink,
+    // use a soft muted dark tint so the ring track remains crisp instead of vanishing into white light.
+    let (empty, clear) = if dark_on_light {
+        (mix(shade(palette, false, 0.0), [0.16, 0.14, 0.22], 0.42), 0.22)
+    } else {
+        (mix(shade(palette, true, 0.0), WHITE, 0.35), 0.30)
+    };
+    let low_color = if dark_on_light { LOW_DARK } else { LOW };
     let glow = look.glow;
     for i in 0..MARKS {
         let at = i as f64;
@@ -832,10 +1039,10 @@ fn ring(canvas: &mut Canvas, provider: &str, festival: Festival, look: &Look, (x
             continue;
         }
         let light = glow.search_light(i);
-        let (mut color, mut alpha) = (empty, CLEAR + (1.0 - CLEAR) * share);
+        let (mut color, mut alpha) = (empty, clear + (1.0 - clear) * share);
         if share > 0.0 {
-            let own = tint(provider, look.band == INNER, (at / (look.lit - 1.0).max(1.0)).min(1.0));
-            color = if look.low { LOW } else { own };
+            let own = shade(palette, look.band == INNER, (at / (look.lit - 1.0).max(1.0)).min(1.0));
+            color = if look.low { low_color } else { own };
             let party = festival.glow(i, glow.party_phase, glow.party);
             let bright = party.max(light).max(glow.flash).max(if look.low { glow.warning } else { 0.0 });
             color = mix(color, WHITE, bright.max(0.0) * 0.7);
@@ -870,7 +1077,22 @@ impl<'a> Pen<'a> {
 
     /// Color what was written last.
     fn dye(&mut self, color: [f64; 3]) {
-        self.prints.iter_mut().rev().take(1).for_each(|p| p.4 = color);
+        if let Some(p) = self.prints.last_mut() { p.4 = self.ink.style.foreground(color); }
+    }
+
+    /// Tint a window label with its ring color while keeping strong contrast on both glass cards and bright wallpapers.
+    fn dye_accent(&mut self, ring_color: [f64; 3], dark_on_light: bool) {
+        if let Some(p) = self.prints.last_mut() {
+            p.4 = if self.ink.style.color == 0 {
+                mix(ring_color, WHITE, 0.28)
+            } else if dark_on_light {
+                mix(ring_color, self.ink.style.foreground(WHITE), 0.48)
+            } else if self.ink.style.is_dark() {
+                mix(ring_color, self.ink.style.foreground(WHITE), 0.35)
+            } else {
+                mix(ring_color, self.ink.style.foreground(WHITE), 0.55)
+            };
+        }
     }
 
     /// While sizes glide, whole pixels are close enough and save drawing each one anew.
@@ -899,7 +1121,7 @@ impl<'a> Pen<'a> {
         let (left, line) = (x * scale - width * align, (y + CAPITAL * size / 2.0) * scale);
         let (left, line) = if self.is_gliding { (left, line) } else { (left.round(), line.round()) };
         let top = line - print.ink.base as f64;
-        self.prints.push((print, left, top, alpha, WHITE));
+        self.prints.push((print, left, top, alpha, self.ink.style.foreground(WHITE)));
         width / scale
     }
 
@@ -910,7 +1132,8 @@ impl<'a> Pen<'a> {
 
     /// The large number of a dial. `y` is the middle of its line.
     fn figure(&mut self, value: &str, size: f64, x: f64, y: f64, alpha: f64, color: [f64; 3]) {
-        let print = self.ink.text(value, Font::Number, self.size(size));
+        let requested = self.size(size * self.ink.style.factor());
+        let print = self.ink.fitted(value, Font::Number, requested, size * 2.42);
         self.put(print, x, y, 0.5, alpha);
         self.dye(color);
     }
@@ -923,7 +1146,10 @@ impl<'a> Pen<'a> {
             let room = print.room as f64;
             // Too soft to show a fraction of a pixel.
             let corner = ((left - x - room).round(), (top - y - room + drop).round());
-            canvas.mask(&print.shadow, corner, [0.0; 3], 0.42 * alpha);
+            let is_dark = self.ink.style.is_dark();
+            let shadow = if is_dark { WHITE } else { [0.0; 3] };
+            let strength = if is_dark { 0.58 } else { 0.42 };
+            canvas.mask(&print.shadow, corner, shadow, strength * alpha);
         }
         for (print, left, top, alpha, color) in self.prints.iter().filter(|p| p.3 > 0.004) {
             canvas.mask(&print.ink, (left - x, top - y), *color, *alpha);
@@ -934,8 +1160,8 @@ impl<'a> Pen<'a> {
 /// A part of the panel that is drawn on its own, and only again when it looks different.
 #[derive(Clone, PartialEq)]
 enum Part {
-    Face { provider: String, rings: Vec<Look>, festival: Festival, age: f64, place: Place, zoom: f64, number: String, low: bool, fit: f64, alpha: f64, empty: bool },
-    Rows { provider: String, lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), low: Vec<bool>, alpha: f64, focus: bool, paler: f64 },
+    Face { provider: String, palette: [[f64; 3]; 2], dark_on_light: bool, rings: Vec<Look>, festival: Festival, age: f64, place: Place, zoom: f64, number: String, low: bool, fit: f64, alpha: f64, empty: bool },
+    Rows { palette: [[f64; 3]; 2], lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), low: Vec<bool>, alpha: f64, focus: bool, paler: f64 },
     Dots { chosen: Layout, count: usize, x: f64, y: f64, alpha: f64 },
     Detail { reading: Reading, updated: String, spin: f64, over: [f64; 2], open: f64, alpha: f64, bottom: f64 },
     Failure(String),
@@ -1054,6 +1280,8 @@ fn rounded((x, y): (f64, f64), half: f64, radius: f64) -> Vec<(f64, f64)> {
 
 /// Everything the panel shows at one moment.
 pub struct Scene<'a> {
+    pub rings_only: bool,
+    pub ring_colors: &'a HashMap<String, usize>,
     pub readings: &'a [Reading],
     pub dials: &'a [Dial],
     /// One for each dial.
@@ -1160,8 +1388,12 @@ impl Scene<'_> {
             }
             let low: Vec<bool> = rings.iter().zip(&dial.hands).map(|(r, h)| r.low && h.remaining.is_some()).collect();
             let zoom = place.scale * (1.0 + LIFT * pose.lift);
-            let festival = self.festival.filter(|_| !self.is_clock).unwrap_or_default();
+            let festival = self.festival.filter(|_| !self.is_clock && !self.rings_only).unwrap_or_default();
+            let palette = ring_palette(&dial.provider, self.ring_colors.get(&dial.provider).copied().unwrap_or_default());
+            let dark_on_light = self.rings_only && ink.style.is_dark();
             let face = Part::Face {
+                palette,
+                dark_on_light,
                 provider: dial.provider.clone(),
                 rings,
                 festival,
@@ -1184,18 +1416,19 @@ impl Scene<'_> {
             let is_below = place.rows_x < 0.0;
             let bottom = if is_below && !self.is_loose && !is_dressed { (place.y + reach).min(top - 1.0) } else { place.y + reach };
             parts.push((area(place.x - reach, place.y - reach, place.x + reach, bottom), face));
+            if self.rings_only { continue; }
             let focus = self.focus == Some(index);
             // In light of its own color, a title has to be paler to stand out.
             let paler = if self.lit == Some(&dial.provider) { 0.55 } else { 0.0 };
             let rows = area(left - 3.0, top - 1.0, left + across + 3.0, top + ROW * lines.len() as f64 + 5.0);
-            parts.push((rows, Part::Rows { provider: dial.provider.clone(), lines, columns, corner: (left, top), low, alpha: alpha * pose.rows, focus, paler }));
+            parts.push((rows, Part::Rows { palette, lines, columns, corner: (left, top), low, alpha: alpha * pose.rows, focus, paler }));
         }
 
         let (x, y) = self.dots();
         let count = if is_alone { 2 } else { 3 };
         // The handle of the lower edge takes their place.
         let shown = self.dots * (1.0 - if self.grows_up { 0.0 } else { self.handle.min(1.0) });
-        if shown > 0.004 {
+        if !self.rings_only && shown > 0.004 {
             parts.push((area(x - 24.0, y - 4.0, x + 24.0, y + 4.0), Part::Dots { chosen: self.layout, count, x, y, alpha: shown }));
         }
         let middle = width / 2.0;
@@ -1218,11 +1451,11 @@ impl Scene<'_> {
         if let Some(message) = self.failure {
             parts.push((area(8.0, height - FAILURE, width - 8.0, height - 6.0), Part::Failure(message.to_owned())));
         }
-        if self.handle > 0.0 {
+        if !self.rings_only && self.handle > 0.0 {
             let y = self.handle_at();
             parts.push((area(middle - 34.0, y - 2.5, middle + 34.0, y + 2.5), Part::Handle(self.handle)));
         }
-        if self.corner > 0.0 {
+        if !self.rings_only && self.corner > 0.0 {
             let (x, y) = (if self.from_right { 0.0 } else { width - 24.0 }, if self.grows_up { 0.0 } else { height - 24.0 });
             parts.push((area(x, y, x + 24.0, y + 24.0), Part::Corner(self.corner)));
         }
@@ -1231,6 +1464,7 @@ impl Scene<'_> {
 
     /// One light behind each dial. Unless it is deep, the glass lies in a wide pool of the light of one provider.
     fn lights(&self) -> Vec<Light> {
+        if self.rings_only { return Vec::new(); }
         let light = |(dial, pose): (&Dial, &Pose)| {
             let (reach, strength) = match self.lit {
                 Some(lit) => {
@@ -1299,7 +1533,12 @@ impl Scene<'_> {
         let (w, h) = pixel_size(self.size, scale);
         let mut touched = None;
         if sheet.as_ref().is_none_or(|s| (s.glass.width, s.glass.height) != (w, h)) {
-            let fresh = Sheet::resized(sheet.take(), self.size, self.grows_up, scale, backdrop);
+            let fresh = if self.rings_only {
+                Sheet { glass: Canvas::new(w, h), lights: Vec::new(), grows_up: self.grows_up,
+                    parts: Vec::new(), is_untidy: true, lit: None }
+            } else {
+                Sheet::resized(sheet.take(), self.size, self.grows_up, scale, backdrop)
+            };
             *sheet = Some(fresh);
         }
         let sheet = sheet.as_mut()?;
@@ -1350,21 +1589,35 @@ impl Scene<'_> {
         pen.is_gliding = self.is_loose;
         // Points from the glass' corner to pixels in the piece.
         let at = |x: f64, y: f64| ((MARGIN + x) * scale - corner.0 as f64, (MARGIN + y) * scale - corner.1 as f64);
+        let dark_on_light = self.rings_only && pen.ink.style.is_dark();
+        let chrome = if dark_on_light { pen.ink.style.foreground(WHITE) } else { WHITE };
+        let low_text = pen.ink.style.low_text(dark_on_light);
         match part {
-            Part::Face { provider, rings, festival, age, place, zoom, number, low, fit, alpha, empty } => {
+            Part::Face { provider, palette, dark_on_light, rings, festival, age, place, zoom, number, low, fit, alpha, empty } => {
+                if self.rings_only {
+                    // Win32 passes clicks through zero-alpha pixels. Keep the inside clickable
+                    // without covering the desktop between or beyond the rings.
+                    let (cx, cy) = at(place.x, place.y);
+                    piece.hit_disk(cx, cy, 54.0 * zoom * scale);
+                }
                 for look in rings {
-                    ring(piece, provider, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha);
+                    ring(piece, *palette, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha, *dark_on_light);
                 }
                 // Of two small dials, the upper one leaves its lowest place to the lower one's star.
                 let room = ((place.scale - 0.6) * 8.0).clamp(0.0, 1.0);
                 dress(piece, festival, at(place.x, place.y), zoom * scale, (place.gauge.clamp(0.0, 1.0), room), *age, *alpha);
                 let (x, y) = (MARGIN + place.x, MARGIN + place.y);
-                pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
-                if place.number_alpha > 0.004 {
-                    pen.figure(number, 1.07 * place.number_size * fit * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0), if *low { LOW_TEXT } else { WHITE });
+                let fig_low = pen.ink.style.low_text(*dark_on_light);
+                if self.rings_only {
+                    pen.figure(number, 29.0 * fit * zoom, x, y, *alpha, if *low { fig_low } else { WHITE });
+                } else {
+                    pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
+                }
+                if !self.rings_only && place.number_alpha > 0.004 {
+                    pen.figure(number, 1.07 * place.number_size * fit * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0), if *low { fig_low } else { WHITE });
                 }
             }
-            Part::Rows { provider, lines, columns, corner: (left, top), low, alpha, focus, paler } => {
+            Part::Rows { palette, lines, columns, corner: (left, top), low, alpha, focus, paler } => {
                 let Columns { widths: [title_width, value_width, _], size } = columns;
                 for (i, [title, value, caption]) in lines.iter().enumerate() {
                     let y = top + ROW * (i as f64 + 0.5);
@@ -1372,28 +1625,34 @@ impl Scene<'_> {
                     let right = left + title_width + if *value_width > 0.0 { GAP + value_width } else { 0.0 };
                     // The title is in its ring's color, so it says which ring this is.
                     pen.text(title, Font::Strong, *size, left, y, 0.0, *alpha, f64::MAX);
-                    pen.dye(mix(tint(provider, i + 1 < lines.len(), 0.7 / 0.75), WHITE, *paler));
+                    let is_inner = i + 1 < lines.len();
+                    let accent = if dark_on_light {
+                        shade(*palette, false, if is_inner { 0.35 } else { 0.0 })
+                    } else {
+                        mix(shade(*palette, is_inner, 0.7 / 0.75), WHITE, *paler)
+                    };
+                    pen.dye_accent(accent, dark_on_light);
                     pen.value(value, *size, right, y, 1.0, *alpha, f64::MAX);
                     if low[i] {
-                        pen.dye(LOW_TEXT);
+                        pen.dye(low_text);
                     }
                     pen.text(caption, Font::Text, *size, right + GAP, y, 0.0, 0.8 * alpha, f64::MAX);
                 }
                 if *focus {
                     let (y, x) = (top + ROW * lines.len() as f64 + 2.0, left + columns.width() / 2.0);
-                    piece.stroke(at(x - 9.0, y), at(x + 9.0, y), 2.0 * scale, WHITE, 0.9);
+                    piece.stroke(at(x - 9.0, y), at(x + 9.0, y), 2.0 * scale, chrome, 0.9);
                 }
             }
             Part::Dots { chosen, count, x, y, alpha: shown } => {
                 for (i, (layout, _)) in LAYOUTS.iter().take(*count).enumerate() {
                     let dot = at(x + (i as f64 - (*count as f64 - 1.0) / 2.0) * DOTS, *y);
                     let (size, alpha) = if layout == chosen { (5.8, 0.95) } else { (5.0, 0.35) };
-                    piece.stroke(dot, dot, size * scale, WHITE, alpha * shown);
+                    piece.stroke(dot, dot, size * scale, chrome, alpha * shown);
                 }
             }
             Part::Handle(alpha) => {
                 let (x, y, half) = (self.size.0 / 2.0, self.handle_at(), 23.0 + 8.0 * alpha);
-                piece.stroke(at(x - half, y), at(x + half, y), 3.0 * scale, WHITE, 0.8 * alpha);
+                piece.stroke(at(x - half, y), at(x + half, y), 3.0 * scale, chrome, 0.8 * alpha);
             }
             Part::Corner(alpha) => {
                 let (right, down) = (!self.from_right, !self.grows_up);
@@ -1405,7 +1664,7 @@ impl Scene<'_> {
                     (true, false) => 290.0,
                 };
                 let center = at(middle(right, self.size.0), middle(down, self.size.1));
-                piece.arc(center, (RADIUS - 6.0) * scale, (from.to_radians(), (from + 50.0).to_radians()), 2.5 * scale, 0.8 * alpha);
+                piece.arc(center, (RADIUS - 6.0) * scale, (from.to_radians(), (from + 50.0).to_radians()), 2.5 * scale, chrome, 0.8 * alpha);
             }
             Part::Detail { reading, updated, spin, over, open, alpha, bottom } => {
                 self.detail(&mut pen, piece, corner, reading, updated, (*spin, *over), *open, *alpha, *bottom);
@@ -1429,27 +1688,39 @@ impl Scene<'_> {
         // It comes down from just above its place.
         let stage = MARGIN + self.stage - 10.0 * (1.0 - open);
         let top = stage + 0.5;
-        piece.stroke(at(left, top), at(right, top), 1.0, WHITE, 0.18 * alpha(top));
+        if !self.rings_only {
+            piece.stroke(at(left, top), at(right, top), 1.0, WHITE, 0.18 * alpha(top));
+        }
         let y = stage + 1.0 + HEADER / 2.0;
-        pen.text(reading.name, Font::Strong, 15.0, left, y, 0.0, alpha(y), 170.0);
-        pen.text(updated, Font::Text, 12.0, right - 54.0, y, 1.0, 0.72 * alpha(y), 120.0);
+        let factor = pen.ink.style.factor();
+        let plain = PLAIN * factor;
+        let title = pen.text(reading.name, Font::Strong, 15.0 * factor, left, y, 0.0, alpha(y), 155.0);
+        pen.text(updated, Font::Text, 12.0 * factor, right - 54.0, y, 1.0, 0.72 * alpha(y), right - left - title - 64.0);
+        let dark_on_light = self.rings_only && pen.ink.style.is_dark();
+        let chrome = if dark_on_light { pen.ink.style.foreground(WHITE) } else { WHITE };
+        let low_text = pen.ink.style.low_text(dark_on_light);
+        let palette = ring_palette(&reading.id, self.ring_colors.get(&reading.id).copied().unwrap_or_default());
         for (x, shown) in [right - 37.0, right - 7.0].into_iter().zip(over) {
+            if self.rings_only {
+                let (cx, cy) = at(x, y);
+                piece.hit_disk(cx, cy, 13.0 * scale);
+            }
             if shown > 0.004 {
                 let plate: Vec<_> = rounded((x, y), 13.0, 8.0).into_iter().map(|(x, y)| at(x, y)).collect();
-                piece.fill(&plate, WHITE, 0.16 * shown * alpha(y));
+                piece.fill(&plate, chrome, 0.16 * shown * alpha(y));
             }
         }
         // An arrow going round, open at the upper right.
         let (x, radius, clear) = (right - 37.0, 4.6, 0.92 * alpha(y));
-        piece.arc(at(x, y + 0.4), radius * scale, (-0.05 + spin, 5.35 + spin), 1.5 * scale, clear);
+        piece.arc(at(x, y + 0.4), radius * scale, (-0.05 + spin, 5.35 + spin), 1.5 * scale, chrome, clear);
         let (sin, cos) = spin.sin_cos();
         let turned = |across: f64, down: f64| at(x + across * cos - down * sin, y + 0.4 + across * sin + down * cos);
         let tip = radius * 0.72;
-        piece.stroke(turned(tip, -tip), turned(tip + 0.1, -tip - 3.3), 1.5 * scale, WHITE, clear);
-        piece.stroke(turned(tip, -tip), turned(tip - 3.3, -tip - 0.1), 1.5 * scale, WHITE, clear);
+        piece.stroke(turned(tip, -tip), turned(tip + 0.1, -tip - 3.3), 1.5 * scale, chrome, clear);
+        piece.stroke(turned(tip, -tip), turned(tip - 3.3, -tip - 0.1), 1.5 * scale, chrome, clear);
         for i in 0..3 {
             let dot = at(right - 12.5 + i as f64 * 5.5, y);
-            piece.stroke(dot, dot, 3.0 * scale, WHITE, 0.92 * alpha(y));
+            piece.stroke(dot, dot, 3.0 * scale, chrome, 0.92 * alpha(y));
         }
         let first = stage + HEADER + LINE / 2.0;
         let is_wide = is_wide(self.open_width);
@@ -1459,33 +1730,38 @@ impl Scene<'_> {
             for line in lines {
                 match line {
                     Line::Group(name) => {
-                        pen.text(name, Font::Strong, PLAIN, left, y, 0.0, alpha(y), right - left);
+                        pen.text(name, Font::Strong, plain, left, y, 0.0, alpha(y), right - left);
                     }
                     Line::Window { text: [name, share, reset], is_inner, is_low } => {
                         // Its name has the color of its ring.
-                        let name = pen.text(name, Font::Strong, PLAIN, left, y, 0.0, alpha(y), f64::MAX);
-                        pen.dye(tint(&reading.id, *is_inner, 0.7 / 0.75));
+                        let name = pen.text(name, Font::Strong, plain, left, y, 0.0, alpha(y), f64::MAX);
+                        let accent = if dark_on_light {
+                            shade(palette, false, if *is_inner { 0.35 } else { 0.0 })
+                        } else {
+                            shade(palette, *is_inner, 0.7 / 0.75)
+                        };
+                        pen.dye_accent(accent, dark_on_light);
                         let from = left + (name + 10.0).max(52.0);
-                        pen.value(share, PLAIN, from, y, 0.0, alpha(y), f64::MAX);
+                        let share_width = pen.value(share, plain, from, y, 0.0, alpha(y), 56.0);
                         if *is_low {
-                            pen.dye(LOW_TEXT);
+                            pen.dye(low_text);
                         }
-                        let from = from + 48.0;
+                        let from = from + (share_width + 8.0).max(48.0);
                         let (x, align) = if is_wide { (from, 0.0) } else { (right, 1.0) };
-                        pen.text(reset, Font::Text, PLAIN, x, y, align, 0.86 * alpha(y), right - from);
+                        pen.text(reset, Font::Text, plain, x, y, align, 0.86 * alpha(y), right - from);
                     }
                     Line::Pair(title, value) if value.is_empty() => {
-                        pen.text(title, Font::Text, PLAIN, left, y, 0.0, alpha(y), right - left);
+                        pen.text(title, Font::Text, plain, left, y, 0.0, alpha(y), right - left);
                     }
                     Line::Pair(title, value) if is_wide => {
                         // The value is the news, so a long name gives way.
-                        let used = pen.ink.fitted(value, Font::Strong, value_size(value, PLAIN), (right - left) * 0.7).ink.width as f64 / scale + 10.0;
-                        let name = pen.text(title, Font::Text, PLAIN, left, y, 0.0, 0.84 * alpha(y), right - left - used);
-                        pen.value(value, PLAIN, left + name + 10.0, y, 0.0, alpha(y), (right - left) * 0.7);
+                        let used = pen.ink.fitted(value, Font::Strong, value_size(value, plain), (right - left) * 0.7).ink.width as f64 / scale + 10.0;
+                        let name = pen.text(title, Font::Text, plain, left, y, 0.0, 0.84 * alpha(y), right - left - used);
+                        pen.value(value, plain, left + name + 10.0, y, 0.0, alpha(y), (right - left) * 0.7);
                     }
                     Line::Pair(title, value) => {
-                        let used = pen.value(value, PLAIN, right, y, 1.0, alpha(y), (right - left) * 0.7) + 8.0;
-                        pen.text(title, Font::Text, PLAIN, left, y, 0.0, 0.84 * alpha(y), right - left - used);
+                        let used = pen.value(value, plain, right, y, 1.0, alpha(y), (right - left) * 0.7) + 8.0;
+                        pen.text(title, Font::Text, plain, left, y, 0.0, 0.84 * alpha(y), right - left - used);
                     }
                 }
                 y += LINE;
@@ -1759,6 +2035,7 @@ fn logo(id: &str, pixels: f64) -> Mask {
         "codex" => include_str!("../icons/codex.path"),
         "claude" => include_str!("../icons/claude.path"),
         "antigravity" => include_str!("../icons/antigravity.path"),
+        "gemini" => "M12 0 C13 7 17 11 24 12 C17 13 13 17 12 24 C11 17 7 13 0 12 C7 11 11 7 12 0 Z",
         _ => "",
     };
     // Centered in whole pixels, with room for the fraction.
@@ -1928,6 +2205,55 @@ fn fill(shapes: &[Vec<Point>], size: usize) -> Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dial_colors_preserve_defaults_and_distinguish_inner_and_outer() {
+        for id in ["codex", "claude", "gemini", "antigravity"] {
+            assert_eq!(ring_palette(id, 0), tints(id));
+            assert_eq!(ring_palette(id, usize::MAX), tints(id));
+            for index in 1..RING_COLORS.len() {
+                let palette = ring_palette(id, index);
+                assert_ne!(shade(palette, false, 0.0), shade(palette, true, 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn text_preferences_are_backward_compatible() {
+        let defaults = serde_json::from_str::<TextStyle>("{}").unwrap();
+        assert_eq!(defaults.factor(), 1.0);
+        assert_eq!(defaults.foreground(WHITE), WHITE);
+        assert!(!defaults.is_dark());
+        let style = TextStyle { size: 4, color: 3 };
+        assert_eq!(style.factor(), 1.2);
+        assert_ne!(style.foreground(WHITE), WHITE);
+        assert_eq!(style.foreground(LOW_TEXT), LOW_TEXT);
+        assert_eq!(style.foreground(LOW_TEXT_DARK), LOW_TEXT_DARK);
+        let saved = serde_json::to_string(&style).unwrap();
+        assert_eq!(serde_json::from_str::<TextStyle>(&saved).unwrap(), style);
+        let bad = TextStyle { size: 99, color: 99 };
+        assert_eq!(bad.factor(), 1.0);
+        assert_eq!(bad.foreground(WHITE), WHITE);
+        // Dark ink presets drive white shadow halo and readable low-quota red.
+        assert!(TextStyle { size: 2, color: 9 }.is_dark());  // 深海蓝
+        assert!(TextStyle { size: 2, color: 10 }.is_dark()); // 梅灰褐
+        assert!(!TextStyle { size: 2, color: 14 }.is_dark()); // 冰蓝白
+        assert_eq!(Mood::default(), Mood::Blue);
+        assert_eq!(serde_json::from_str::<Mood>("\"warm\"").unwrap(), Mood::Purple);
+        assert_eq!(serde_json::from_str::<Mood>("\"sakura\"").unwrap(), Mood::Sakura);
+        assert!(THEMES[0].matches(Mood::Blue, false, 1, false, 0, &HashMap::new()));
+    }
+
+    #[test]
+    fn desktop_hits_stay_inside_each_dial() {
+        let mut canvas = Canvas::new(160, 140);
+        canvas.hit_disk(75.0, 60.0, 54.0);
+        assert_eq!(canvas.pixels[60 * 160 + 75], [0, 0, 0, 1]);
+        assert_eq!(canvas.pixels[60 * 160 + 131], [0; 4]);
+        assert_eq!(canvas.pixels[0], [0; 4]);
+        canvas.hit_disk(-60.0, 50.0, 20.0);
+        canvas.hit_disk(185.0, 40.0, 30.0);
+    }
 
     #[test]
     fn lines_are_set_in_pieces() {

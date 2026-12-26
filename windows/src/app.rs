@@ -4,7 +4,7 @@ use crate::festival::{self, Festival};
 use crate::capsule::{About, Capsule};
 use crate::layout::{Arrangement, Layout, GAP, LAYOUTS};
 use crate::letter::{Choice, LetterWindow};
-use crate::paint::{tray, Hit, CAPSULE, Mood, Tinge, MOODS};
+use crate::paint::{tray, Hit, CAPSULE, Mood, Tinge, MOODS, TextStyle, FONT_SIZES, FONT_COLORS, FONT_COLOR_MENU, RING_COLORS, THEMES};
 use crate::panel::{Anchor, Content, Panel, Place, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
@@ -81,6 +81,19 @@ const GLASS: [&str; 3] = ["透一点", "适中", "实一点"];
 static MAIN: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
+const THEME_SLOTS: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersonalTheme {
+    background: Mood,
+    background_follows: bool,
+    glass: usize,
+    rings_only: bool,
+    text_style: TextStyle,
+    ring_colors: HashMap<String, usize>,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
@@ -107,6 +120,10 @@ struct Settings {
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
+    rings_only: bool,
+    text_style: TextStyle,
+    ring_colors: HashMap<String, usize>,
+    personal_themes: [Option<PersonalTheme>; THEME_SLOTS],
     /// New versions wait for a click instead of installing themselves.
     manual_updates: bool,
     /// The version last announced, and the one last installed or tried.
@@ -115,6 +132,26 @@ struct Settings {
 }
 
 impl Settings {
+    fn appearance(&self) -> PersonalTheme {
+        PersonalTheme {
+            background: self.background,
+            background_follows: self.background_follows,
+            glass: self.glass(),
+            rings_only: self.rings_only,
+            text_style: self.text_style,
+            ring_colors: self.ring_colors.clone(),
+        }
+    }
+
+    fn apply_theme(&mut self, theme: PersonalTheme) {
+        self.background = theme.background;
+        self.background_follows = theme.background_follows;
+        self.glass = Some(theme.glass);
+        self.rings_only = theme.rings_only;
+        self.text_style = theme.text_style;
+        self.ring_colors = theme.ring_colors;
+    }
+
     fn zoom(&self) -> f64 {
         self.zoom.unwrap_or(1.0)
     }
@@ -126,6 +163,43 @@ impl Settings {
 
     fn glass(&self) -> usize {
         self.glass.unwrap_or(1).min(GLASS.len() - 1)
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_settings_start_with_empty_slots() {
+        let s: Settings = serde_json::from_str(r#"{"ringsOnly":true,"ringColors":{"codex":4}}"#).unwrap();
+        assert!(s.personal_themes.iter().all(Option::is_none));
+        assert!(s.rings_only);
+        assert_eq!(s.ring_colors["codex"], 4);
+    }
+
+    #[test]
+    fn personal_themes_survive_restart_and_only_restore_appearance() {
+        let mut s = Settings::default();
+        s.personal_themes[0] = Some(s.appearance());
+        s.background = MOODS[1].0;
+        s.background_follows = true;
+        s.glass = Some(0);
+        s.rings_only = true;
+        s.text_style = TextStyle { size: 4, color: 3 };
+        s.ring_colors.insert("gemini".into(), 12);
+        let saved = s.appearance();
+        s.personal_themes[2] = Some(saved.clone());
+        s.apply_theme(s.personal_themes[0].clone().unwrap());
+        s.zoom = Some(1.5);
+        s.show_all = true;
+        let mut loaded: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_ne!(loaded.appearance(), saved);
+        loaded.apply_theme(loaded.personal_themes[2].clone().unwrap());
+        assert_eq!(loaded.appearance(), saved);
+        assert!(loaded.personal_themes[1].is_none());
+        assert_eq!(loaded.zoom(), 1.5);
+        assert!(loaded.show_all);
     }
 }
 
@@ -221,6 +295,9 @@ macro_rules! content {
             look: &$app.settings.look,
             tint: Tinge { clear: $app.settings.glass(), mood: $app.settings.background },
             follows: $app.settings.background_follows,
+            rings_only: $app.settings.rings_only,
+            text_style: $app.settings.text_style,
+            ring_colors: &$app.settings.ring_colors,
             failure: $app.failure.as_deref(),
         }
     };
@@ -300,10 +377,10 @@ impl App {
     // ---- Refresh ----
 
     fn refresh(&mut self, asked: bool) {
-        self.read(asked, false);
+        self.read(asked, false, asked);
     }
 
-    fn read(&mut self, asked: bool, is_second: bool) {
+    fn read(&mut self, asked: bool, is_second: bool, gemini: bool) {
         if self.still() {
             return;
         }
@@ -317,7 +394,7 @@ impl App {
         }
         unsafe { KillTimer(self.main, AGAIN) };
         // A short process of its own does the reading, so its memory goes back to Windows each time.
-        let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").creation_flags(0x0800_0000).spawn());
+        let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").args(gemini.then_some("--gemini")).creation_flags(0x0800_0000).spawn());
         match started {
             Ok(child) => (self.refresh, self.asked, self.is_second) = (Some((child, Instant::now())), asked, is_second),
             Err(_) => self.failed(),
@@ -864,7 +941,7 @@ impl App {
             }
             AGAIN => {
                 unsafe { KillTimer(self.main, AGAIN) };
-                self.read(false, true);
+                self.read(false, true, false);
             }
             UNREAD => self.close_unread(),
             CAPSULE_WAITS => {
@@ -917,19 +994,21 @@ impl App {
                 let alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
                 if alt {
                     self.press(window, i, true);
+                } else if is_pinned && self.settings.rings_only {
+                    self.hold(window, |p, at, screen, _| p.carry(at, Some(i), screen, true));
                 } else {
                     self.hold(window, |p, at, _, content| p.grab(i, at, content));
                 }
             }
             // The small text belongs to the card, so it carries it. A click still opens the detail.
-            Hit::Words(i) if is_pinned => self.hold(window, |p, at, screen, _| p.carry(at, Some(i), screen)),
+            Hit::Words(i) if is_pinned => self.hold(window, |p, at, screen, _| p.carry(at, Some(i), screen, false)),
             Hit::Words(i) => self.hold(window, |p, at, _, content| p.grab(i, at, content)),
             Hit::Edge => self.hold(window, |p, at, _, content| p.pull(at, content)),
             Hit::Corner => self.hold(window, |p, at, screen, _| p.stretch(at, screen)),
             Hit::Dot(layout) => self.lay_out(layout),
             Hit::Refresh => self.refresh(true),
             Hit::More => return After::Menu(window),
-            Hit::Glass if is_pinned => self.hold(window, |p, at, screen, _| p.carry(at, None, screen)),
+            Hit::Glass if is_pinned => self.hold(window, |p, at, screen, content| p.carry(at, None, screen, content.rings_only)),
             _ => {}
         }
         After::Nothing
@@ -1265,16 +1344,65 @@ impl App {
                 self.settle_pinned();
                 self.save();
             }
+            18 => {
+                self.settings.rings_only ^= true;
+                if let Some(p) = &mut self.pinned {
+                    p.forget_backdrop();
+                }
+                self.look_behind_pinned();
+                self.save();
+                self.redraw();
+            }
+            50..=54 | 60..=75 => {
+                if command < 60 {
+                    self.settings.text_style.size = command as usize - 50;
+                } else {
+                    self.settings.text_style.color = command as usize - 60;
+                }
+                self.save();
+                for p in [&mut self.pinned, &mut self.popup].into_iter().flatten() {
+                    p.repaint();
+                    p.move_on();
+                }
+                self.redraw();
+            }
+            80..=86 | 90..=92 => {
+                let theme = if command >= 90 {
+                    self.settings.personal_themes[command as usize - 90].clone()
+                } else {
+                    THEMES.get(command as usize - 80).map(|t| PersonalTheme {
+                        background: t.mood,
+                        background_follows: t.background_follows,
+                        glass: t.glass,
+                        rings_only: t.rings_only,
+                        text_style: TextStyle { color: t.text_color, ..self.settings.text_style },
+                        ring_colors: t.ring_colors.iter().map(|(id, color)| ((*id).to_owned(), *color)).collect(),
+                    })
+                };
+                if let Some(theme) = theme {
+                    self.settings.apply_theme(theme);
+                    if let Some(p) = &mut self.pinned {
+                        p.forget_backdrop();
+                    }
+                    self.look_behind_pinned();
+                    for p in [&mut self.pinned, &mut self.popup].into_iter().flatten() {
+                        p.repaint();
+                    }
+                    self.recolor();
+                }
+            }
             30..=32 => {
                 self.settings.glass = Some(command as usize - 30);
                 self.save();
                 self.redraw();
             }
-            40..=43 => {
-                self.settings.background = MOODS[command as usize - 40].0;
-                self.recolor();
+            40..=44 => {
+                if let Some((mood, _)) = MOODS.get(command as usize - 40) {
+                    self.settings.background = *mood;
+                    self.recolor();
+                }
             }
-            44 => {
+            49 => {
                 self.settings.background_follows ^= true;
                 self.recolor();
             }
@@ -1309,6 +1437,16 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
+    // Keep the menu's provider IDs stable even if a refresh completes while it is open.
+    let Some(dials) = with_app(|app| {
+        let mut all = crate::view::readings(app.state.as_ref(), when::now());
+        app.settings.look.borrow().sort(&mut all, |r| &r.id);
+        all.into_iter().map(|r| {
+            let color = app.settings.ring_colors.get(&r.id).copied().unwrap_or_default();
+            (r.id, r.name, color)
+        }).collect::<Vec<_>>()
+    }) else { return };
+    const FIRST_COLOR: usize = 100;
     let Some((busy, pinned, still, count, layout, zoom)) = with_app(|app| {
         let count = app.readings.len();
         let layout = app.settings.look.borrow().layout(count);
@@ -1316,9 +1454,10 @@ fn show_menu(owner: HWND) {
     }) else {
         return;
     };
-    let Some((in_front, show_all, auto_update, glass, mood, follows, found)) = with_app(|app| {
+    let Some((in_front, show_all, rings_only, text_style, auto_update, glass, mood, follows, found, active_theme)) = with_app(|app| {
         let s = &app.settings;
-        (s.in_front, s.show_all, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()))
+        let active_theme = THEMES.iter().position(|t| t.matches(s.background, s.background_follows, s.glass(), s.rings_only, s.text_style.color, &s.ring_colors));
+        (s.in_front, s.show_all, s.rings_only, s.text_style, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()), active_theme)
     })
     else {
         return;
@@ -1342,21 +1481,60 @@ fn show_menu(owner: HWND) {
         }
         line();
         add(13, "显示还没连接的", show_all, true);
-        let choices = |name: &str, first: usize, names: &[&str], chosen: Option<usize>| {
+        let choices = |parent: HMENU, name: &str, first: usize, names: &[&str], chosen: Option<usize>| {
             let part = CreatePopupMenu();
             for (i, name) in names.iter().enumerate() {
                 AppendMenuW(part, MF_STRING | if chosen == Some(i) { MF_CHECKED } else { 0 }, first + i, wide(name).as_ptr());
             }
             // It goes away together with the menu.
-            AppendMenuW(menu, MF_POPUP, part as usize, wide(name).as_ptr());
+            AppendMenuW(parent, MF_POPUP, part as usize, wide(name).as_ptr());
             part
         };
-        choices("大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
-        choices("玻璃", 30, &GLASS, Some(glass));
-        let part = choices("背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
+        let themes = choices(menu, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
+        let slots = with_app(|app| {
+            let current = app.settings.appearance();
+            app.settings.personal_themes.each_ref().map(|slot| (slot.is_some(), slot.as_ref() == Some(&current)))
+        }).unwrap_or_default();
+        AppendMenuW(themes, MF_SEPARATOR, 0, null());
+        let save_menu = CreatePopupMenu();
+        for (i, (used, selected)) in slots.iter().copied().enumerate() {
+            let name = format!("个人主题 {}{}", i + 1, if used { "" } else { "（空）" });
+            let flags = if selected { MF_CHECKED } else if used { 0 } else { MF_GRAYED };
+            AppendMenuW(themes, MF_STRING | flags, 90 + i, wide(&name).as_ptr());
+            AppendMenuW(save_menu, MF_STRING | if selected { MF_GRAYED } else { 0 }, 93 + i, wide(&name).as_ptr());
+        }
+        AppendMenuW(themes, MF_POPUP | if still { MF_GRAYED } else { 0 }, save_menu as usize, wide("保存当前外观到").as_ptr());
+        choices(menu, "组件大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
+        choices(menu, "字体大小", 50, &FONT_SIZES.map(|s| s.0), Some(text_style.size));
+        let font_menu = CreatePopupMenu();
+        for (index, sep) in FONT_COLOR_MENU {
+            let flags = MF_STRING | if text_style.color == index { MF_CHECKED } else { 0 };
+            AppendMenuW(font_menu, flags, 60 + index, wide(FONT_COLORS[index].0).as_ptr());
+            if sep {
+                AppendMenuW(font_menu, MF_SEPARATOR, 0, null());
+            }
+        }
+        AppendMenuW(menu, MF_POPUP, font_menu as usize, wide("字体颜色").as_ptr());
+        let colors = CreatePopupMenu();
+        for (index, (_, name, selected)) in dials.iter().enumerate() {
+            let ring_menu = CreatePopupMenu();
+            let first = FIRST_COLOR + index * RING_COLORS.len();
+            for (ci, (label, _)) in RING_COLORS.iter().enumerate() {
+                let flags = MF_STRING | if *selected == ci { MF_CHECKED } else { 0 };
+                AppendMenuW(ring_menu, flags, first + ci, wide(label).as_ptr());
+                if ci == 0 || ci == 10 {
+                    AppendMenuW(ring_menu, MF_SEPARATOR, 0, null());
+                }
+            }
+            AppendMenuW(colors, MF_POPUP, ring_menu as usize, wide(name).as_ptr());
+        }
+        AppendMenuW(menu, MF_POPUP, colors as usize, wide("轮盘颜色更改").as_ptr());
+        add(18, "桌面只显示圆环和数字", rings_only, true);
+        choices(menu, "玻璃", 30, &GLASS, Some(glass));
+        let part = choices(menu, "背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
         AppendMenuW(part, MF_SEPARATOR, 0, null());
-        let flags = if follows { MF_CHECKED } else { 0 } | if mood == Mood::Deep { MF_GRAYED } else { 0 };
-        AppendMenuW(part, MF_STRING | flags, 44, wide("点开时换颜色").as_ptr());
+        let flags = if follows { MF_CHECKED } else { 0 } | if mood.provider().is_none() { MF_GRAYED } else { 0 };
+        AppendMenuW(part, MF_STRING | flags, 49, wide("点开时换颜色").as_ptr());
         add(26, "隐藏时钟", false, true);
         line();
         add(2, "放在桌面上", pinned, !still);
@@ -1382,11 +1560,46 @@ fn show_menu(owner: HWND) {
         with_app(|app| app.is_in_menu = true);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, null());
         DestroyMenu(menu);
+        if (93..=95).contains(&chosen) && !still {
+            let i = chosen as usize - 93;
+            let prompt = format!("要用当前外观覆盖个人主题 {} 吗？", i + 1);
+            if !slots[i].0 || MessageBoxW(owner, wide(&prompt).as_ptr(), w!("QuotaGlass"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES {
+                let saved = with_app(|app| {
+                    let current = app.settings.appearance();
+                    let previous = app.settings.personal_themes[i].replace(current);
+                    if write_json(&settings_file(), &app.settings).is_err() {
+                        app.settings.personal_themes[i] = previous;
+                        return false;
+                    }
+                    true
+                });
+                if saved == Some(false) {
+                    MessageBoxW(owner, w!("无法保存个人主题，请检查设置目录的写入权限和磁盘空间。"), w!("QuotaGlass"), MB_ICONERROR);
+                }
+            }
+        }
         with_app(|app| {
             app.is_in_menu = false;
             app.keep_open();
         });
-        if chosen > 0 {
+        if let Some(offset) = (chosen as usize).checked_sub(FIRST_COLOR) {
+            if let Some((id, _, _)) = dials.get(offset / RING_COLORS.len()) {
+                with_app(|app| {
+                    let color = offset % RING_COLORS.len();
+                    if color == 0 {
+                        app.settings.ring_colors.remove(id);
+                    } else {
+                        app.settings.ring_colors.insert(id.clone(), color);
+                    }
+                    app.save();
+                    for p in [&mut app.pinned, &mut app.popup].into_iter().flatten() {
+                        p.repaint();
+                        p.move_on();
+                    }
+                    app.redraw();
+                });
+            }
+        } else if chosen > 0 {
             with_app(|app| app.command(chosen as u32, owner));
         }
     }
@@ -1522,7 +1735,7 @@ pub fn run(options: Options) {
             if !app.still() && !app.settings.off_desktop {
                 app.pin(true);
             }
-            app.refresh(false);
+            app.read(false, false, true);
             if app.still() {
                 let provider = app.state.as_ref().and_then(|s| s.provider.clone());
                 app.open_popup(provider.as_deref());

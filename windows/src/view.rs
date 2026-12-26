@@ -82,6 +82,7 @@ fn short_name(id: &str) -> &'static str {
     match id {
         "codex" => "Codex",
         "claude" => "Claude",
+        "gemini" => "Gemini",
         _ => "Antigravity",
     }
 }
@@ -131,6 +132,13 @@ impl Reading {
             ));
         } else if groups.is_empty() {
             windows.extend(live.iter().map(row));
+            if p.id == "codex" {
+                if let Some(plan) = live.iter().max_by(|a,b| a.observed_at.total_cmp(&b.observed_at)).and_then(|w| w.membership.as_deref()) {
+                    windows.push(note(format!("来自您的 {plan} 会员"), ""));
+                }
+            } else if p.id == "gemini" {
+                windows.push(note("来源：Gemini · 用量限额", ""));
+            }
         } else {
             // The first pool goes on the left, any other on the right.
             for (i, group) in groups.iter().enumerate() {
@@ -142,7 +150,7 @@ impl Reading {
 
         if is_stale {
             if !live.is_empty() {
-                lines.push(note("上次读到的数据，还没更新", ""));
+                lines.push(note(if p.id == "gemini" { "上次读数 · 打开 Gemini 后可手动刷新" } else { "上次读到的数据，还没更新" }, ""));
             }
         } else {
             let main = if groups.len() > 1 { None } else { live.last() };
@@ -230,7 +238,14 @@ pub fn shown(mut readings: Vec<Reading>) -> Vec<Reading> {
 }
 
 pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
-    ["codex", "claude", "antigravity"]
+    // Keep the two Google products separate in the three-slot layout.
+    let has = |id: &str| state.is_some_and(|s| s.providers.iter().any(|p| p.id == id && p.windows.iter().any(|w| w.reset_at > now)));
+    let slots = match (has("gemini"), has("antigravity")) {
+        (true, true) => ["codex", "antigravity", "gemini"],
+        (true, false) => ["codex", "claude", "gemini"],
+        _ => ["codex", "claude", "antigravity"],
+    };
+    slots
         .into_iter()
         .map(|id| {
             let found = state.and_then(|s| s.providers.iter().find(|p| p.id == id));
