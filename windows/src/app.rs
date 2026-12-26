@@ -669,9 +669,14 @@ impl App {
 
     /// "Show desktop" lifts the desktop over every ordinary window, the card too.
     /// Then the card goes above it, and back down once a program comes to the front.
-    fn watch_desktop(&mut self) {
+    fn watch_desktop(&mut self, foreground: HWND) {
         let Some(p) = &self.pinned else { return };
-        let is_in_front = system::is_desktop(unsafe { GetForegroundWindow() });
+        // TrackPopupMenu pumps timers while its owner temporarily has focus.
+        // Lowering the card here puts it behind the Show Desktop surface.
+        if self.is_in_menu || foreground.is_null() || foreground == p.window || foreground == self.main {
+            return;
+        }
+        let is_in_front = system::is_desktop(foreground);
         let is_raised = is_in_front && (self.is_raised || system::is_desktop(unsafe { WindowFromPoint(corner(p.frame())) }));
         if is_raised != self.is_raised {
             self.is_raised = is_raised;
@@ -918,7 +923,7 @@ impl App {
             }
             DESKTOP => {
                 unsafe { KillTimer(self.main, DESKTOP) };
-                self.watch_desktop();
+                self.watch_desktop(unsafe { GetForegroundWindow() });
             }
             PROVEN => {
                 unsafe { KillTimer(self.main, PROVEN) };
@@ -1412,6 +1417,36 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+
+    #[test]
+    fn show_desktop_keeps_the_card_above_the_wallpaper_until_another_app_takes_focus() {
+        // Use hidden windows so this test never changes the user's foreground window.
+        let window = || unsafe {
+            CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), null(), WS_POPUP, 0, 0, 0, 0,
+                null_mut(), null_mut(), null_mut(), null())
+        };
+        let (card, other) = (window(), window());
+        assert!(!card.is_null() && !other.is_null());
+        let mut app = App::new(null_mut(), Options { demo: true, ..Default::default() });
+        app.readings = current_readings(app.state.as_ref(), true);
+        let screen = system::screen_at(POINT::default());
+        app.pinned = Some(Panel::new(card, true, Anchor::default(), &screen, 1.0, &content!(app)));
+        app.is_raised = true;
+        app.is_in_menu = true;
+        app.watch_desktop(other);
+        assert!(app.is_raised, "a transient menu must not lower the card");
+        app.is_in_menu = false;
+        app.watch_desktop(card);
+        assert!(app.is_raised, "the card itself can still own focus after the menu closes");
+        app.watch_desktop(other);
+        assert!(!app.is_raised, "switching to another program should restore normal layering");
+        unsafe { DestroyWindow(other) };
+    }
+}
+
 /// Hear when the pointer leaves this window.
 fn track_leave(window: HWND) {
     let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
@@ -1555,9 +1590,9 @@ fn show_menu(owner: HWND) {
 
         let mut at = POINT::default();
         GetCursorPos(&mut at);
+        with_app(|app| app.is_in_menu = true);
         // Without this the menu would not close when something else is clicked.
         SetForegroundWindow(owner);
-        with_app(|app| app.is_in_menu = true);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, null());
         DestroyMenu(menu);
         if (93..=95).contains(&chosen) && !still {
@@ -1581,6 +1616,8 @@ fn show_menu(owner: HWND) {
         with_app(|app| {
             app.is_in_menu = false;
             app.keep_open();
+            // An outside click can change focus while desktop checks are suspended.
+            SetTimer(app.main, DESKTOP, 60, None);
         });
         if let Some(offset) = (chosen as usize).checked_sub(FIRST_COLOR) {
             if let Some((id, _, _)) = dials.get(offset / RING_COLORS.len()) {
