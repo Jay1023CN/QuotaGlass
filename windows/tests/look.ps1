@@ -227,7 +227,7 @@ function Expect($step, $layout, $order) {
     Same $step "$($look.layout), $($look.order -join ' ')" "$layout, $order"
 }
 function Windows($step, $count) { Same $step "$(@(Frames).Count) windows" "$count windows" }
-$usual = 'codex claude antigravity'
+$usual = 'codex claude antigravity gemini'
 Expect 'edge pulled up' 'gauge' $usual
 Click 278 157; Expect 'third dot' 'hero' $usual
 Click 262 157; Expect 'second dot' 'gauge' $usual
@@ -236,18 +236,22 @@ Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'af
 Drag 180 161 180 117; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
 1..5 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-# The backgrounds are the ninth line; the switch comes after the four colors.
-function Background($down) {
+# Background is the 14th selectable entry. The switch is always last, after the colors.
+function Background([ValidateSet('blue', 'purple', 'follow')] $choice) {
     Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
-    1..9 | ForEach-Object { Key 0x28 }; Key 0x27; Start-Sleep -Milliseconds 400
-    if ($down) { 1..$down | ForEach-Object { Key 0x28 } }
-    Picture "menu, background $down"; Key 0x0D; Start-Sleep 1
+    Key 0x24; 1..13 | ForEach-Object { Key 0x28 }; Key 0x27; Start-Sleep -Milliseconds 400
+    if ($choice -eq 'follow') { Key 0x23 } else {
+        Key 0x24
+        if ($choice -eq 'purple') { Key 0x28 }
+    }
+    Picture "menu, background $choice"; Key 0x0D; Start-Sleep 1
 }
-Background 1; Same 'menu, blue' (Saved).background 'blue'
-Background 4; Same 'menu, change when opened' (Saved).backgroundFollows 'True'
+Background purple; Same 'menu, purple' (Saved).background 'warm'
+Background blue; Same 'menu, blue' (Saved).background 'blue'
+Background follow; Same 'menu, change when opened' (Saved).backgroundFollows 'True'
 Click 60 76; Click 60 76; Same 'took the color of' (Saved).look.lit 'codex'
-Background 0; Same 'menu, purple again' "$((Saved).background) $((Saved).look.lit)" 'warm '
-Background 4; Same 'menu, stays when opened' (Saved).backgroundFollows 'False'
+Background purple; Same 'menu, purple again' "$((Saved).background) $((Saved).look.lit)" 'warm '
+Background follow; Same 'menu, stays when opened' (Saved).backgroundFollows 'False'
 Click 246 157; Expect 'back to the first dot' 'ring' $usual
 
 # The small text carries the card, and a click on it opens the detail.
