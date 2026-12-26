@@ -236,14 +236,12 @@ Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'af
 Drag 180 161 180 117; Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
 1..5 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-# Background is the 14th selectable entry. The switch is always last, after the colors.
+# Down first selects Refresh. Background is entry 14, with five colors before the switch.
 function Background([ValidateSet('blue', 'purple', 'follow')] $choice) {
     Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
-    Key 0x24; 1..13 | ForEach-Object { Key 0x28 }; Key 0x27; Start-Sleep -Milliseconds 400
-    if ($choice -eq 'follow') { Key 0x23 } else {
-        Key 0x24
-        if ($choice -eq 'purple') { Key 0x28 }
-    }
+    1..14 | ForEach-Object { Key 0x28 }; Key 0x27; Start-Sleep -Milliseconds 400
+    $down = @{ blue = 0; purple = 1; follow = 5 }[$choice]
+    for ($i = 0; $i -lt $down; $i++) { Key 0x28 }
     Picture "menu, background $choice"; Key 0x0D; Start-Sleep 1
 }
 Background purple; Same 'menu, purple' (Saved).background 'warm'
