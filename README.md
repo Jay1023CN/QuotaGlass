@@ -79,7 +79,7 @@ Antigravity 只用桌面版就够了。想接入 CLI 状态栏，Mac 上运行 `
 | | 安装包 | 内存 | 静止时的 CPU |
 |---|---|---|---|
 | **Mac** | 约 0.2 MB | 约 19 MB | 接近 0% |
-| **Windows** | 约 1.3 MB | 3 到 6 MB | 0% |
+| **Windows** | 约 1.5 MB | 3 到 6 MB | 0% |
 
 Mac 的数字来自一台 Mac mini，Windows 内存和 CPU 为旧版在 GitHub 的 Windows Server 2025 上的测量值。动画播放时会高一些。
 
