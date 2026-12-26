@@ -30,10 +30,36 @@ fn main() -> std::io::Result<()> {
     });
     let mood: Mood = arguments.get(5).and_then(|m| serde_json::from_value(m.as_str().into()).ok()).unwrap_or_default();
     let is_violet = arguments.get(4).is_some_and(|name| name == "violet");
+    let bg_ppm = arguments.iter().find_map(|a| a.strip_prefix("--bg-ppm=")).and_then(|p| {
+        let bytes = std::fs::read(p).ok()?;
+        let mut i = 0;
+        let mut next_tok = || {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+            if i < bytes.len() && bytes[i] == b'#' {
+                while i < bytes.len() && bytes[i] != b'\n' { i += 1; }
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() { i += 1; }
+            std::str::from_utf8(&bytes[start..i]).ok()
+        };
+        if next_tok()? != "P6" { return None; }
+        let w: usize = next_tok()?.parse().ok()?;
+        let h: usize = next_tok()?.parse().ok()?;
+        let _max: usize = next_tok()?.parse().ok()?;
+        let data = bytes.get(i + 1..i + 1 + w * h * 3)?.to_vec();
+        Some((w, h, data))
+    });
     std::fs::create_dir_all(&to)?;
 
     // Broad bands of color, the kind of picture that shows glass at its best and text at its worst.
     let wallpaper = |x: f64, y: f64| -> [f64; 3] {
+        if let Some((w, h, data)) = &bg_ppm {
+            let px = (x.max(0.0) as usize).min(w - 1);
+            let py = (y.max(0.0) as usize).min(h - 1);
+            let o = (py * w + px) * 3;
+            return [data[o] as f64, data[o + 1] as f64, data[o + 2] as f64];
+        }
         if let Some(color) = plain {
             return color;
         }
@@ -48,7 +74,15 @@ fn main() -> std::io::Result<()> {
         let shade = 1.0 - 0.3 * t.fract();
         [(a.0, b.0), (a.1, b.1), (a.2, b.2)].map(|(a, b)| (a * shade * (1.0 - f) + b * f) as f64)
     };
+    let only_first = arguments.iter().any(|s| s == "--only-first");
+    let theme_arg = arguments.iter().find_map(|a| a.strip_prefix("--theme=")).and_then(|s| s.parse::<usize>().ok()).and_then(|i| THEMES.get(i));
     let mut ink = Ink::new(Fonts::default(), scale);
+    if let Some(theme) = theme_arg {
+        ink.style.color = theme.text_color;
+    }
+    if let Some(style) = arguments.iter().find_map(|a| a.strip_prefix("--text-style=")) {
+        ink.style = serde_json::from_str(style)?;
+    }
     let mut files: Vec<PathBuf> = std::fs::read_dir(from)?.flatten().map(|e| e.path()).collect();
     files.sort();
     let mut jobs: Vec<(PathBuf, String, Option<Festival>)> =
@@ -79,7 +113,16 @@ fn main() -> std::io::Result<()> {
             dials.iter().zip(&mut poses).filter(|(d, _)| d.provider != *chosen).for_each(|(_, p)| p.presence = 0.64);
         }
         let below = detail.map_or(0.0, |i| detail_height(&readings[i], Layout::Ring.open_width(count))) + if state.failure.is_some() { FAILURE } else { 0.0 };
+        let mood = theme_arg.map_or(mood, |t| t.mood);
+        let ring_colors = match theme_arg {
+            Some(theme) => theme.ring_colors.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
+            None => arguments.iter().find_map(|a| a.strip_prefix("--ring-colors="))
+                .map(serde_json::from_str).transpose()?.unwrap_or_default(),
+        };
+        let rings_only = theme_arg.map_or_else(|| arguments.iter().any(|s| s == "--rings-only"), |t| t.rings_only);
         let mut scene = Scene {
+            ring_colors: &ring_colors,
+            rings_only,
             readings: &readings, dials: &dials, poses: &poses,
             size: (whole(if below > 0.0 { Layout::Ring.open_width(count) } else { Layout::Ring.width(count) }, scale), whole(HEIGHT + below, scale)),
             stage: HEIGHT, layout: Layout::Ring, is_loose: false, held: None, handle: 0.0, corner: if below > 0.0 { 0.8 } else { 0.0 },
@@ -200,6 +243,7 @@ fn main() -> std::io::Result<()> {
             canvases.push(capsule(&text, Some(8.0), width, true, 1.0, &mut ink, Some(&backdrop((width, CAPSULE)))));
         }
         for (i, canvas) in canvases.iter().enumerate() {
+            if only_first && i > 0 { break; }
             let mut bytes = Vec::with_capacity(54 + canvas.pixels.len() * 4);
             bytes.extend(b"BM");
             bytes.extend((54 + canvas.pixels.len() as u32 * 4).to_le_bytes());

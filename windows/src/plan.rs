@@ -29,6 +29,8 @@ pub struct Quota {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
 }
 
@@ -45,6 +47,7 @@ impl Quota {
             observed_at: at,
             reset_unknown: false,
             group: None,
+            membership: None,
             plan: None,
         })
     }
@@ -195,6 +198,7 @@ pub fn bank_plan(weekly: Option<&Quota>, banked: Option<&Banked>, history: &[Quo
 pub fn prune_history(mut rows: Vec<Quota>, now: f64) -> Vec<Quota> {
     rows.retain_mut(|x| {
         x.plan = None;
+        x.membership = None;
         x.observed_at > now - DAY / 2.0
     });
     rows.sort_by(|a, b| a.id.cmp(&b.id).then(a.observed_at.total_cmp(&b.observed_at)));

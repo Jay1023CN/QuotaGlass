@@ -30,7 +30,7 @@ fn main() -> std::process::ExitCode {
         Some("--download-update") if updates::download().is_err() => return 1.into(),
         Some("--check-update" | "--download-update") => {}
         Some("--refresh") => {
-            if refresh::run(system::fetch).is_err() {
+            if refresh::run(system::fetch, arguments.iter().any(|arg| arg == "--gemini")).is_err() {
                 return 1.into();
             }
         }

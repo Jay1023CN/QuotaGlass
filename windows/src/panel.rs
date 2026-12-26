@@ -309,6 +309,9 @@ pub struct Content<'a> {
     pub tint: Tinge,
     /// The card turns to the color of whoever is opened, and keeps it.
     pub follows: bool,
+    pub rings_only: bool,
+    pub text_style: TextStyle,
+    pub ring_colors: &'a HashMap<String, usize>,
 }
 
 impl Content<'_> {
@@ -525,14 +528,14 @@ impl Panel {
     }
 
     /// The button went down on bare glass.
-    pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen) {
+    pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen, rings_only: bool) {
         // Caught on its way, it is in the hand already.
         let is_moving = self.slide.take().is_some();
         self.carry = Some(Carry {
             start: at, before: self.anchor, words: words.filter(|_| !is_moving), sense: ShakeSense::new(at.x as f64 / self.dpi),
             is_moving, landing: None, was_above: self.is_above() && !is_moving,
         });
-        self.look_around(screen);
+        if rings_only { self.move_on(); } else { self.look_around(screen); }
     }
 
     /// The button went down on the free corner.
@@ -812,6 +815,7 @@ impl Panel {
 
         let dress = self.festival.filter(|_| self.clock_until.is_none()).map_or(Dress::default(), |f| f.dress());
         let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
+        ink.style = content.text_style;
         // The order may just have changed.
         let mut dials = dials;
         content.look.borrow().sort(&mut dials, |d| &d.provider);
@@ -878,6 +882,7 @@ impl Panel {
 
     /// Take a new picture of what lies behind. Before a panel first shows, nothing needs leaving out.
     pub fn look_behind(&mut self, content: &Content, on_screen: bool) {
+        if self.pinned && content.rings_only { return; }
         let (width, height) = content.largest();
         let Anchor { x, y, from_right, grows_up } = self.anchor;
         let left = if from_right { x - self.pixels(width) } else { x };
@@ -1206,6 +1211,8 @@ impl Panel {
         let held = self.grab.as_ref().filter(|g| g.is_drag);
         let lit = content.lit().map(|own| self.lit.clone().unwrap_or(own));
         use_scene(Scene {
+            rings_only: self.pinned && content.rings_only,
+            ring_colors: content.ring_colors,
             readings: content.readings,
             poses: &dials.iter().map(pose).collect::<Vec<_>>(),
             dials: &dials,
@@ -1258,6 +1265,7 @@ impl Panel {
         }
         let place = (left - margin, top - margin, self.alpha());
         let mut ink = self.ink.take().unwrap_or_else(|| Ink::new(Fonts::default(), self.scale));
+        ink.style = content.text_style;
         if let Some(still) = self.still.take() {
             if place == self.shown && self.scene(content, |s| s.is_same(&mut ink, &still)) {
                 (self.still, self.ink) = (Some(still), Some(ink));

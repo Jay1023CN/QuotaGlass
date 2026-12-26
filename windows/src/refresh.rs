@@ -115,7 +115,7 @@ fn ask_pages(fetch: Fetch, old: Feeds, now: f64, wait: Duration) -> impl FnOnce(
     }
 }
 
-pub fn run(fetch: Fetch) -> std::io::Result<()> {
+pub fn run(fetch: Fetch, query_gemini: bool) -> std::io::Result<()> {
     let previous: Option<State> = read_json(&state_file());
     let now = crate::when::now();
     let (old, asked_at) = previous.as_ref().map(|s| (s.announcements.clone(), s.announced_at)).unwrap_or_default();
@@ -124,7 +124,13 @@ pub fn run(fetch: Fetch) -> std::io::Result<()> {
     let pages = is_due.then(|| ask_pages(fetch, old.clone(), now, PAGES_WAIT));
     let root = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| sources::home().join(".codex"));
     let recent = sources::recent_codex_history(&root.join("sessions"), now);
-    let providers = sources::read_providers(&recent, now);
+    let mut providers = sources::read_providers(&recent, now, query_gemini);
+    // Timer and wake-up refreshes must neither navigate Gemini nor renew its observation time.
+    if !query_gemini {
+        if let Some(old) = previous.as_ref().and_then(|s| s.providers.iter().find(|p| p.id == "gemini")) {
+            providers.push(sources::cached_gemini(old, now));
+        }
+    }
     let feeds = match pages {
         Some(answers) => answers(),
         None if is_off => Feeds::new(),
