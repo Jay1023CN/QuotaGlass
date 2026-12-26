@@ -65,7 +65,7 @@ $env:USERPROFILE = Join-Path $env:TEMP ('home-' + [guid]::NewGuid()); $env:QUOTA
 New-Item -ItemType Directory $env:QUOTAGLASS_DATA_DIR | Out-Null
 $share = Join-Path $env:USERPROFILE 'share.txt'; Set-Content $share 0.98
 $hub = Start-Process node -ArgumentList (Join-Path $PSScriptRoot 'fake-hub.mjs'), $env:USERPROFILE, $share -PassThru -WindowStyle Hidden
-# Starting node takes a busy machine anything from one second to more than ten.
+# The first start of node on a new machine takes about three seconds, at times more.
 $clock = [Diagnostics.Stopwatch]::StartNew()
 while (-not (Test-Path (Join-Path $env:USERPROFILE '.gemini/antigravity/daemon/hub_now.json'))) {
     if ($hub.HasExited) { throw "The stand-in app ended with $($hub.ExitCode)" }
@@ -73,11 +73,22 @@ while (-not (Test-Path (Join-Path $env:USERPROFILE '.gemini/antigravity/daemon/h
     Start-Sleep -Milliseconds 100
 }
 "The stand-in app was ready after $([Math]::Round($clock.Elapsed.TotalSeconds, 1)) s"
-function Left {
-    Start-Process $Program -ArgumentList '--refresh' -Wait
+function Saved {
     $found = (Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Raw | ConvertFrom-Json).providers | Where-Object id -eq 'antigravity'
     "$([Math]::Round($found.windows[0].remaining)) $($found.status)"
 }
+function Left { Start-Process $Program -ArgumentList '--refresh' -Wait; Saved }
+
+# The card asks when it starts and once more eight seconds later, in case the first answer was an old one. Then it waits.
+$asked = Join-Path $env:USERPROFILE 'asked.txt'
+$card = Start-Process $Program -PassThru
+while (-not (Test-Path $asked)) { if ($clock.Elapsed.TotalSeconds -gt 120) { throw 'The card does not ask Antigravity' }; Start-Sleep -Milliseconds 100 }
+Start-Sleep 3; $before = Saved; Set-Content $share 0.95; Start-Sleep 9; $after = Saved; Start-Sleep 12
+$times = (Get-Content $asked -Raw).Trim().Length
+Stop $card; Set-Content $share 0.98
+"Antigravity on the card: $before, a little later $after, asked $times times"
+if ("$before, $after, $times" -ne '98 live, 95 live, 2') { throw 'The card does not look at Antigravity again' }
+
 $first = Left; Set-Content $share 0.9; Start-Sleep 6; $second = Left; Stop $hub; Start-Sleep 6; $third = Left
 "Antigravity: $first, then $second, then closed $third"
 if ("$first, $second, $third" -ne '98 live, 90 live, 90 live') {
