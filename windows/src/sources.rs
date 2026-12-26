@@ -12,7 +12,8 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const STALE: f64 = 15.0 * MINUTE;
-const DESKTOP_INTERVAL: f64 = 30.0 * MINUTE;
+/// Two refreshes at the same moment ask the Antigravity app only once.
+const DESKTOP_INTERVAL: f64 = 5_000.0;
 
 pub fn home() -> PathBuf {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
@@ -328,7 +329,7 @@ fn newest(id: &str, sources: Vec<Vec<Quota>>, now: f64) -> Provider {
         }
     }
     // The Claude app writes its percentages down every fifteen minutes.
-    let stale = match id { "antigravity" => DESKTOP_INTERVAL, "claude" => 2.0 * STALE, _ => STALE };
+    let stale = if id == "claude" { 2.0 * STALE } else { STALE };
     provider(id, if windows.is_empty() { "unavailable" } else if windows.iter().any(|w| now - w.observed_at >= stale) { "stale" } else { "live" }, windows)
 }
 
@@ -350,7 +351,8 @@ fn read_antigravity(
     let mut cached = read_json::<DesktopQuota>(file).unwrap_or_default();
     sources.push(cached.windows.clone());
     let current = newest("antigravity", sources, now);
-    if current.status == "live" || now - cached.attempted_at < DESKTOP_INTERVAL { return current }
+    // Even a live reading may be minutes old, so the running app is asked every time.
+    if (0.0..DESKTOP_INTERVAL).contains(&(now - cached.attempted_at)) { return current }
     cached.attempted_at = now;
     // Only a running hub consumes the attempt. Save it before sending, including on failure.
     let Some(raw) = query(&mut || {
@@ -358,7 +360,7 @@ fn read_antigravity(
             if fs::create_dir_all(dir).is_err() { return false }
         }
         let Ok(lock) = File::options().write(true).create(true).truncate(false).open(file.with_extension("lock")) else { return false };
-        if lock.try_lock().is_err() || read_json::<DesktopQuota>(file).is_some_and(|q| now - q.attempted_at < DESKTOP_INTERVAL) {
+        if lock.try_lock().is_err() || read_json::<DesktopQuota>(file).is_some_and(|q| (0.0..DESKTOP_INTERVAL).contains(&(now - q.attempted_at))) {
             return false;
         }
         write_json(file, &cached).is_ok()
@@ -590,32 +592,42 @@ mod desktop_tests {
     use super::*;
 
     #[test]
-    fn desktop_and_cli_share_a_cooldown_and_one_reading() {
-        let dir = env::temp_dir().join(format!("quota-hub-test-{}",std::process::id()));
+    fn every_refresh_asks_the_running_desktop_app() {
+        let dir = env::temp_dir().join(format!("quota-hub-test-{}", std::process::id()));
         let file = dir.join("antigravity-desktop.json");
         let start = now();
-        let read = |minutes: f64, cli: Vec<Quota>, success| {
-            read_antigravity(vec![cli], &file, start+minutes*MINUTE, |mark| {
+        // The hub answers with this share, or fails to.
+        let read = |seconds: f64, share: Option<f64>| {
+            read_antigravity(vec![], &file, start + seconds * 1000.0, |mark| {
                 assert!(mark());
-                if !success { return None }
-                Some(json!({"response":{"groups":[{"displayName":"Gemini Models","buckets":[
-                    {"window":"weekly","remainingFraction":0.58,"resetTime":start+crate::when::DAY}
-                ]}]}}))
+                Some(json!({ "response": { "groups": [{ "displayName": "Gemini Models", "buckets": [
+                    { "window": "weekly", "remainingFraction": share?, "resetTime": start + 24.0 * HOUR }
+                ] }] } }))
             })
         };
-        let first = read(0.0,vec![],true);
-        assert_eq!(first.windows[0].id,"antigravity:Gemini Models:7d");
-        assert_eq!(first.windows[0].remaining.round(),58.0);
-        let cli = parse_antigravity(&json!({"quota":{"gemini-weekly":{"remaining_fraction":0.5,"reset_in_seconds":85000}}}),start+29.0*MINUTE);
-        let cached = |minutes: f64| read_antigravity(vec![cli.clone()], &file, start+minutes*MINUTE, |_| panic!("unexpected hub request"));
-        assert_eq!(cached(31.0).windows[0].remaining,50.0);
-        assert_eq!(read(60.0,cli.clone(),false).status,"stale");
-        for minute in [60.0, 61.0, 75.0, 89.99] {
-            assert_eq!(cached(minute).status, "stale");
-        }
-        assert_eq!(cached(89.0).windows[0].observed_at,start+29.0*MINUTE);
-        assert_eq!(read(90.0,cli.clone(),true).status,"live");
+        let seen = |p: &Provider| (p.windows[0].remaining.round(), p.status.clone());
+        assert_eq!(read(0.0, Some(0.98)).windows[0].id, "antigravity:Gemini Models:7d");
+        // A reading a few seconds old is still live, and is replaced all the same.
+        assert_eq!(seen(&read(6.0, Some(0.9))), (90.0, "live".into()));
+        // Twice at the same moment is once too often.
+        let again = read_antigravity(vec![], &file, start + 8_000.0, |_| panic!("asked twice at once"));
+        assert_eq!(seen(&again), (90.0, "live".into()));
+        // Without an answer the last one stays, and is old after a quarter of an hour.
+        assert_eq!(seen(&read(12.0, None)), (90.0, "live".into()));
+        assert_eq!(seen(&read(6.0 + 15.0 * 60.0, None)), (90.0, "stale".into()));
+        assert_eq!(seen(&read(20.0 * 60.0, Some(0.4))), (40.0, "live".into()));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_newer_reading_from_the_command_line_wins_when_the_desktop_app_is_closed() {
+        let file = env::temp_dir().join(format!("quota-hub-none-{}.json", std::process::id()));
+        let start = now();
+        let cli = |share: f64, at: f64| parse_antigravity(&json!({ "quota": { "gemini-weekly": { "remaining_fraction": share, "reset_in_seconds": 85000 } } }), at);
+        let read = read_antigravity(vec![cli(0.8, start - MINUTE), cli(0.7, start)], &file, start, |_| None);
+        assert_eq!((read.windows[0].remaining.round(), read.status.as_str()), (70.0, "live"));
+        // Nothing was asked, so nothing is written down.
+        assert!(!file.exists());
     }
 }
 

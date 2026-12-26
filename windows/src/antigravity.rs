@@ -16,9 +16,11 @@ struct Hub {
     csrf_token: String,
 }
 
-fn active_hub() -> Option<Hub> {
+/// The hubs still running, the one started last first. One that crashed leaves its file behind.
+fn active_hubs() -> Vec<Hub> {
     let directory = home().join(".gemini/antigravity/daemon");
-    fs::read_dir(directory).ok()?.flatten().find_map(|entry| {
+    let Ok(files) = fs::read_dir(directory) else { return Vec::new() };
+    let mut hubs: Vec<_> = files.flatten().filter_map(|entry| {
         let name = entry.file_name();
         let name = name.to_str()?;
         if !name.starts_with("hub_") || !name.ends_with(".json") || !entry.file_type().ok()?.is_file()
@@ -31,13 +33,16 @@ fn active_hub() -> Option<Hub> {
             if process.is_null() { return None }
             let running = WaitForSingleObject(process, 0) == windows_sys::Win32::Foundation::WAIT_TIMEOUT;
             CloseHandle(process);
-            running.then_some(hub)
+            running.then_some((entry.metadata().ok()?.modified().ok()?, hub))
         }
-    })
+    }).collect();
+    hubs.sort_by_key(|(written, _)| std::cmp::Reverse(*written));
+    hubs.into_iter().map(|(_, hub)| hub).collect()
 }
 
 pub fn desktop_quota(mark_attempt: impl FnOnce() -> bool) -> Option<Value> {
-    let hub = active_hub()?;
-    if !mark_attempt() { return None }
-    serde_json::from_slice(&fetch_desktop_quota(hub.http_port, &hub.csrf_token)?).ok()
+    let hubs = active_hubs();
+    if hubs.is_empty() || !mark_attempt() { return None }
+    // Its number may belong to another program by now, which then does not answer.
+    hubs.iter().take(3).find_map(|hub| serde_json::from_slice(&fetch_desktop_quota(hub.http_port, &hub.csrf_token)?).ok())
 }
