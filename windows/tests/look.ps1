@@ -65,8 +65,14 @@ $env:USERPROFILE = Join-Path $env:TEMP ('home-' + [guid]::NewGuid()); $env:QUOTA
 New-Item -ItemType Directory $env:QUOTAGLASS_DATA_DIR | Out-Null
 $share = Join-Path $env:USERPROFILE 'share.txt'; Set-Content $share 0.98
 $hub = Start-Process node -ArgumentList (Join-Path $PSScriptRoot 'fake-hub.mjs'), $env:USERPROFILE, $share -PassThru -WindowStyle Hidden
-Start-Sleep 3
-if ($hub.HasExited) { throw "The stand-in app ended with $($hub.ExitCode)" }
+# Starting node takes a busy machine anything from one second to more than ten.
+$clock = [Diagnostics.Stopwatch]::StartNew()
+while (-not (Test-Path (Join-Path $env:USERPROFILE '.gemini/antigravity/daemon/hub_now.json'))) {
+    if ($hub.HasExited) { throw "The stand-in app ended with $($hub.ExitCode)" }
+    if ($clock.Elapsed.TotalSeconds -gt 60) { throw 'The stand-in app did not start' }
+    Start-Sleep -Milliseconds 100
+}
+"The stand-in app was ready after $([Math]::Round($clock.Elapsed.TotalSeconds, 1)) s"
 function Left {
     Start-Process $Program -ArgumentList '--refresh' -Wait
     $found = (Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Raw | ConvertFrom-Json).providers | Where-Object id -eq 'antigravity'
