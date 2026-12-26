@@ -66,6 +66,7 @@ New-Item -ItemType Directory $env:QUOTAGLASS_DATA_DIR | Out-Null
 $share = Join-Path $env:USERPROFILE 'share.txt'; Set-Content $share 0.98
 $hub = Start-Process node -ArgumentList (Join-Path $PSScriptRoot 'fake-hub.mjs'), $env:USERPROFILE, $share -PassThru -WindowStyle Hidden
 Start-Sleep 3
+if ($hub.HasExited) { throw "The stand-in app ended with $($hub.ExitCode)" }
 function Left {
     Start-Process $Program -ArgumentList '--refresh' -Wait
     $found = (Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Raw | ConvertFrom-Json).providers | Where-Object id -eq 'antigravity'
@@ -73,7 +74,10 @@ function Left {
 }
 $first = Left; Set-Content $share 0.9; Start-Sleep 6; $second = Left; Stop $hub; Start-Sleep 6; $third = Left
 "Antigravity: $first, then $second, then closed $third"
-if ("$first, $second, $third" -ne '98 live, 90 live, 90 live') { throw 'Antigravity does not follow its app' }
+if ("$first, $second, $third" -ne '98 live, 90 live, 90 live') {
+    Get-ChildItem $env:USERPROFILE -Recurse -File -Force | ForEach-Object { "$($_.FullName): $(Get-Content $_ -Raw)" }
+    throw 'Antigravity does not follow its app'
+}
 $env:USERPROFILE, $env:QUOTAGLASS_DATA_DIR = $kept
 
 # ---- The card on the desktop ----

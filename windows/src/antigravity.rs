@@ -46,3 +46,32 @@ pub fn desktop_quota(mark_attempt: impl FnOnce() -> bool) -> Option<Value> {
     // Its number may belong to another program by now, which then does not answer.
     hubs.iter().take(3).find_map(|hub| serde_json::from_slice(&fetch_desktop_quota(hub.http_port, &hub.csrf_token)?).ok())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn asks_a_hub_on_this_computer() {
+        let hub = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = hub.local_addr().unwrap().port();
+        let heard = std::thread::spawn(move || {
+            let (mut line, _) = hub.accept().unwrap();
+            let mut request = String::new();
+            while !request.ends_with("\r\n\r\n{}") {
+                let mut some = [0; 1024];
+                let read = line.read(&mut some).unwrap();
+                request.push_str(std::str::from_utf8(&some[..read]).unwrap());
+            }
+            line.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"quota\":{}}").unwrap();
+            request.to_lowercase()
+        });
+        let answer = fetch_desktop_quota(port, "only-a-test");
+        let last = std::io::Error::last_os_error();
+        assert_eq!(answer.as_deref(), Some(&b"{\"quota\":{}}"[..]), "{last}");
+        let request = heard.join().unwrap();
+        assert!(request.starts_with("post /exa.language_server_pb.languageserverservice/retrieveuserquotasummary "));
+        assert!(request.contains("x-codeium-csrf-token: only-a-test\r\n"));
+    }
+}
