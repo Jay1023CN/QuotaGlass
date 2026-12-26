@@ -297,7 +297,7 @@ impl App {
             return;
         }
         // A short process of its own does the reading, so its memory goes back to Windows each time.
-        let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").args(asked.then_some("--asked")).creation_flags(0x0800_0000).spawn());
+        let started = std::env::current_exe().and_then(|me| Command::new(me).arg("--refresh").creation_flags(0x0800_0000).spawn());
         match started {
             Ok(child) => (self.refresh, self.asked) = (Some((child, Instant::now())), asked),
             Err(_) => self.failed(),

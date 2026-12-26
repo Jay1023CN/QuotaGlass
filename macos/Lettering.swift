@@ -7,11 +7,16 @@ enum Lettering {
         value.hasSuffix("%") ? words * 15 / 13.5 : words
     }
 
-    private static var fonts: [String: NSFont] = [:]
+    private struct FontKey: Hashable {
+        let size: Double
+        let weight: CGFloat
+        let isEven: Bool
+    }
+    private static var fonts: [FontKey: NSFont] = [:]
 
     /// The system's round letters, which go with the round ends of the marks. Numbers of one line of text are all equally wide, so columns line up and nothing jumps.
     static func font(_ size: Double, _ weight: NSFont.Weight, isEven: Bool = true) -> NSFont {
-        let key = "\(size) \(weight.rawValue) \(isEven)"
+        let key = FontKey(size: size, weight: weight.rawValue, isEven: isEven)
         if let font = fonts[key] { return font }
         let plain = isEven ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
         let font = plain.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? plain

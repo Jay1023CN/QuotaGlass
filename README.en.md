@@ -34,13 +34,11 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 
 ## Where the numbers come from
 
-- **Codex:** `account/rateLimits/read` from the installed, signed-in CLI. Banked resets are counted, never redeemed.
-- **Claude Code:** its official status line. `node src/connect-claude.mjs` (on Windows, a command in the right-click menu) connects an unused one after backing up the settings; an existing one is never replaced.
-- **Antigravity:** `agy usage --json`.
-- **When one of them does not answer,** QuotaGlass uses what is already on this computer: Codex session logs, the usage entries Claude Desktop has cached, and snapshots of the optional, separately installed [usage](https://github.com/aqua5230/usage) tool. The detail says how old a number is.
-- **Announcements:** [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/). They are reminders only; suggestions count nothing the account has not confirmed. `QUOTAGLASS_DISABLE_RESET_FEED=1` turns them off.
+- **Codex** reads up to 12 session logs from the last six hours, up to 512 KiB per file. A local `codex-status.json` can supply `observedAt`, `rateLimits` and optional `rateLimitResetCredits`. Credits are never redeemed.
+- **Claude Code** uses its desktop cache and status line. Run `node src/connect-claude.mjs` on Mac or use the Windows tray menu to connect an unused status line.
+- **Antigravity** shows the newest valid desktop, CLI or cached reading on one dial. The desktop app alone is enough. To connect the CLI status line, run `node src/connect-claude.mjs --antigravity` on Mac or `QuotaGlass-Windows-x64.exe --connect-antigravity` on Windows.
 
-QuotaGlass never sends a prompt to refresh a number. On its own it contacts only the three announcement sites and GitHub. It collects no telemetry and stores its data in the system's local application data folder.
+All three can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. Quota refresh starts no provider tools and does not poll announcement sites. The only quota request goes to the running Antigravity app on `127.0.0.1`, at most once every 30 minutes across failures, manual refreshes and restarts. The app itself may contact Google. GitHub software updates run separately. QuotaGlass collects no telemetry.
 
 ## Development
 

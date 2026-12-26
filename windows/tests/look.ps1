@@ -23,10 +23,15 @@ function Memory($process, $name) {
     if ($process.HasExited) { throw 'QuotaGlass ended early' }
 }
 
-# A stand-in Codex, installed the way npm does it, and one reply from Claude Code.
-$codex = Join-Path $env:TEMP 'codex.cmd'
-Set-Content $codex ('@node "{0}" %*' -f (Join-Path $PSScriptRoot 'fake-codex.mjs'))
-$env:QUOTAGLASS_CODEX = $codex
+# Local readings for the live card.
+function SaveCodex {
+    $at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $data = @{ observedAt = $at; rateLimits = @{ primary = @{ usedPercent = 40; windowDurationMins = 10080; resetsAt = $at + 216000 } }
+        rateLimitResetCredits = @{ availableCount = 1; credits = @(@{ status = 'available'; resetType = 'codexRateLimits'; expiresAt = $at + 144000 }) } }
+    $data | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'codex-status.json') -Encoding utf8
+}
+New-Item -ItemType Directory -Force $env:QUOTAGLASS_DATA_DIR | Out-Null
+SaveCodex
 $soon = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($soon + 11000) + '},"seven_day":{"used_percentage":51,"resets_at":' + ($soon + 200000) + '}}}'
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
@@ -49,8 +54,7 @@ Start-Sleep 2; Picture 'keyboard'
 Start-Sleep 20; Memory $live 'card and tray, later'
 Get-ChildItem $env:QUOTAGLASS_DATA_DIR | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length } | Tee-Object (Join-Path $Out 'files.txt')
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Encoding utf8 | Set-Content (Join-Path $Out 'state.json') -Encoding utf8
-$left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*fake-codex*')
-if ($left.Count) { throw 'A refresh left its tools running' }
+if ((Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'state.json') -Raw | ConvertFrom-Json).providers[0].windows[0].remaining -ne 60) { throw 'Codex snapshot missing' }
 Stop $live
 
 # ---- The card on the desktop ----
@@ -416,9 +420,8 @@ Start-Sleep -Milliseconds 1200; Work $p 'confetti' 0.8; Picture 'confetti'; Star
 
 $env:QUOTAGLASS_DATA_DIR = Join-Path $env:TEMP ('quotaglass-' + [guid]::NewGuid())
 New-Item -ItemType Directory $env:QUOTAGLASS_DATA_DIR | Out-Null
-$agy = Join-Path $env:TEMP 'agy.cmd'; $env:QUOTAGLASS_AGY = $agy
-$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-Set-Content $agy ('@echo {"groups":[{"name":"Gemini","buckets":[{"window":"5h","remainingFraction":0.82,"resetTime":' + ($now + 15900) + '},{"window":"weekly","remainingFraction":0.91,"resetTime":' + ($now + 500000) + '}]}]}')
+SaveCodex
+'{"quota":{"gemini-5h":{"remaining_fraction":0.82,"reset_in_seconds":15900},"gemini-weekly":{"remaining_fraction":0.91,"reset_in_seconds":500000}}}' | & $Program --antigravity-status | Out-Null
 $reply | & $Program --claude-status | Out-Null
 [void][Display]::Set(1920, 1080); Start-Sleep 3
 function Portrait($name, $x = 100, $y = 900, $wait = 2000) {

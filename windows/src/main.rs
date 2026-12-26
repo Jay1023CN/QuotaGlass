@@ -2,13 +2,20 @@
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    use quotaglass::{app, refresh, sources, system, updates, when};
+    use quotaglass::{app, refresh, sources, updates, when};
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| arguments.iter().skip_while(|a| *a != name).nth(1).cloned();
     match arguments.first().map(String::as_str) {
-        Some("--claude-status") => {
+        Some("--connect-antigravity") => {
+            let settings = sources::home().join(".gemini/antigravity-cli/settings.json");
+            let Ok(program) = std::env::current_exe() else { return 1.into() };
+            if !matches!(sources::connect_status(&settings, &program, true), sources::Connected::Done | sources::Connected::Already) {
+                return 1.into();
+            }
+        }
+        Some("--claude-status" | "--antigravity-status") => {
             use std::io::Write;
-            let _ = writeln!(std::io::stdout(), "{}", sources::claude_status_line());
+            let _ = writeln!(std::io::stdout(), "{}", sources::status_line(arguments[0] == "--antigravity-status"));
         }
         Some("--apply-update") => {
             let result = arguments.get(1).and_then(|p| p.parse().ok()).zip(arguments.get(2));
@@ -23,8 +30,7 @@ fn main() -> std::process::ExitCode {
         Some("--download-update") if updates::download().is_err() => return 1.into(),
         Some("--check-update" | "--download-update") => {}
         Some("--refresh") => {
-            system::end_children_with_me();
-            if refresh::run(system::fetch, arguments.iter().any(|a| a == "--asked")).is_err() {
+            if refresh::run().is_err() {
                 return 1.into();
             }
         }

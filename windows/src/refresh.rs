@@ -5,7 +5,6 @@ use crate::resets::*;
 use crate::sources::{self, data_dir, provider, read_json, write_json};
 use crate::when::HOUR;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -17,8 +16,6 @@ pub struct State {
     pub announcements: Feeds,
     pub baseline: Option<Baselines>,
     pub events: Vec<Event>,
-    /// When the optional usage tool was last run, and whether it knew something the others did not.
-    pub tool: Option<(f64, bool)>,
     /// Set only by `--state` files, to show a situation that is not live.
     #[serde(skip_serializing)]
     pub failure: Option<String>,
@@ -41,12 +38,10 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
     let Readings { mut providers, feeds } = readings;
     for p in &mut providers {
         let old = previous.providers.iter().find(|x| x.id == p.id);
-        if p.status == "unavailable" {
-            let kept: Vec<Quota> = old.into_iter().flat_map(|o| &o.windows).filter(|w| w.reset_at > now).cloned().collect();
-            if !kept.is_empty() {
-                p.status = "stale".into();
-                p.windows = kept;
-            }
+        if let Some(o) = old.filter(|o| sources::latest_open(&o.windows, now) > sources::latest_open(&p.windows, now)) {
+            p.status = "stale".into();
+            p.banked = None;
+            p.windows = o.windows.iter().filter(|w| w.reset_at > now).cloned().collect();
         }
         if p.id == "codex" && p.status == "live" {
             let weekly = p.windows.iter().find(|w| w.duration_minutes == Some(10080));
@@ -85,40 +80,20 @@ fn keep_known_reset(w: &mut Quota, old: Option<&Provider>, now: f64) {
     }
 }
 
-pub fn run(fetch: fn(&str, &str) -> Option<Vec<u8>>, asked: bool) -> std::io::Result<()> {
+pub fn run() -> std::io::Result<()> {
     let previous: Option<State> = read_json(&state_file());
-    let feeds_off = std::env::var("QUOTAGLASS_DISABLE_RESET_FEED").is_ok_and(|v| v == "1");
-    let web = {
-        let old = previous.as_ref().map(|p| p.announcements.clone()).unwrap_or_default();
-        std::thread::spawn(move || {
-            if feeds_off {
-                return Feeds::new();
-            }
-            let now = crate::when::now();
-            let read = |(id, host): (&str, &str)| {
-                let body = fetch(host, "/api/v1/status").and_then(|body| serde_json::from_slice::<Value>(&body).ok());
-                let old = old.get(id);
-                (id.to_owned(), body.map_or_else(|| keep_announcement(old, now), |b| parse_announcement(id, &b, old, now)))
-            };
-            std::thread::scope(|s| PAGES.map(|page| s.spawn(move || read(page))).into_iter().flat_map(|t| t.join()).collect())
-        })
-    };
-    let started = crate::when::now();
-    let codex = std::env::var_os("CODEX_HOME").map_or_else(|| sources::home().join(".codex"), PathBuf::from);
-    let recent = sources::recent_codex_history(&codex.join("sessions"), started);
-    // It takes a while to start, so when it was of no use it is not tried again right away.
-    let tool = previous.as_ref().and_then(|p| p.tool);
-    let may_ask_tool = asked || tool.is_none_or(|(at, helped)| helped || started - at > HOUR / 2.0);
-    let (providers, helped) = sources::read_providers(&recent, may_ask_tool);
-    let feeds = web.join().unwrap_or_default();
     let now = crate::when::now();
+    let feeds = previous.iter().flat_map(|s| &s.announcements)
+        .map(|(id, old)| (id.clone(), Feed { latest: None, ..keep_announcement(Some(old), now) })).collect();
+    let root = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| sources::home().join(".codex"));
+    let recent = sources::recent_codex_history(&root.join("sessions"), now);
+    let providers = sources::read_providers(&recent, now);
 
     let history_file = data_dir().join("history.json");
     let mut history: Vec<Quota> = read_json(&history_file).unwrap_or_default();
     let before = history.clone();
     history.extend(recent);
-    let mut state = assemble(Readings { providers, feeds }, previous, &history, now);
-    state.tool = helped.map(|helped| (started, helped)).or(tool);
+    let state = assemble(Readings { providers, feeds }, previous, &history, now);
     for p in state.providers.iter().filter(|p| p.status == "live") {
         history.extend(p.windows.iter().cloned());
     }
@@ -165,6 +140,23 @@ pub fn demo(now: f64) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fallback_cannot_roll_back_a_newer_open_window() {
+        let now = 1_798_170_000_000.0;
+        for id in ["codex", "claude", "antigravity"] {
+            for until in [-1.0, 0.0, 1.0, HOUR] {
+                let source = |used, at, reset| {
+                    let w = Quota::new(id.into(), "7d", Some(used), Some(reset), Some(10080), at).unwrap();
+                    Readings { providers: vec![provider(id, "live", vec![w])], feeds: Feeds::new() }
+                };
+                let previous = assemble(source(25.0, now - HOUR, now + until), None, &[], now - HOUR);
+                let result = assemble(source(90.0, now - HOUR - 1.0, now + HOUR), Some(previous), &[], now);
+                let p = &result.providers[0];
+                assert_eq!((p.windows[0].remaining, p.status.as_str()), if until > 0.0 { (75.0, "stale") } else { (10.0, "live") });
+            }
+        }
+    }
 
     #[test]
     fn a_reading_without_a_reset_time() {

@@ -135,7 +135,12 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
     if points.last().is_some_and(|last| last.used > window.used) {
         points.clear();
     }
-    let Some(first) = keep_last_per_bin(&mut points).then(|| points[0]) else {
+    points.dedup_by(|later, earlier| {
+        if bin(later) != bin(earlier) { return false; }
+        *earlier = *later;
+        true
+    });
+    let Some(first) = points.first() else {
         return plan("measuring", deadline, None, Some(budget));
     };
 
@@ -153,19 +158,6 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
 /// The quarter hour a reading belongs to.
 pub fn bin(q: &Quota) -> i64 {
     (q.observed_at / (15.0 * MINUTE)).floor() as i64
-}
-
-/// Keep the last reading of each quarter hour; false when nothing is left.
-fn keep_last_per_bin(points: &mut Vec<&Quota>) -> bool {
-    let mut out: Vec<&Quota> = Vec::with_capacity(points.len());
-    for p in points.drain(..) {
-        match out.last_mut() {
-            Some(last) if bin(last) == bin(p) => *last = p,
-            _ => out.push(p),
-        }
-    }
-    *points = out;
-    !points.is_empty()
 }
 
 /// Nobody redeems a credit asleep, and little is used overnight: wait for morning,
@@ -200,23 +192,21 @@ pub fn bank_plan(weekly: Option<&Quota>, banked: Option<&Banked>, history: &[Quo
 }
 
 /// History the forecasts can still use: half a day of readings, one per quarter hour.
-pub fn prune_history(history: Vec<Quota>, now: f64) -> Vec<Quota> {
-    let mut rows: Vec<Quota> = history.into_iter().filter(|x| x.observed_at > now - DAY / 2.0).collect();
+pub fn prune_history(mut rows: Vec<Quota>, now: f64) -> Vec<Quota> {
+    rows.retain_mut(|x| {
+        x.plan = None;
+        x.observed_at > now - DAY / 2.0
+    });
     rows.sort_by(|a, b| a.id.cmp(&b.id).then(a.observed_at.total_cmp(&b.observed_at)));
-    let mut out: Vec<Quota> = Vec::with_capacity(rows.len());
-    for mut row in rows {
-        row.plan = None;
-        let same = |x: &Quota| x.id == row.id && (x.reset_at - row.reset_at).abs() <= 120_000.0;
-        // Never thin away a drop in use: that is where a forecast starts over.
-        let replaces = match out.as_slice() {
-            [.., before, last] if same(before) && before.used > last.used => false,
-            [.., last] => same(last) && bin(last) == bin(&row) && last.used <= row.used,
-            [] => false,
-        };
-        if replaces {
-            out.pop();
-        }
-        out.push(row);
-    }
-    out
+    // Keep both sides of a correction, even within one quarter hour.
+    let mut after_drop = false;
+    rows.dedup_by(|later, earlier| {
+        let same = earlier.id == later.id && (earlier.reset_at - later.reset_at).abs() <= 120_000.0;
+        let drop = same && earlier.used > later.used;
+        let replace = same && !drop && !after_drop && bin(earlier) == bin(later);
+        after_drop = drop;
+        if replace { std::mem::swap(earlier, later); }
+        replace
+    });
+    rows
 }

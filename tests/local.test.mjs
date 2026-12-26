@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {detectEvents} from '../src/resets.mjs';
 
 test('a provider that cannot be asked is read from what its app saved on this computer', t => {
@@ -15,14 +16,18 @@ test('a provider that cannot be asked is read from what its app saved on this co
     fs.writeFileSync(path.join(home, file), JSON.stringify(value));
   };
   write(path.join('.codex/sessions', ...new Date(now).toISOString().slice(0, 10).split('-'), 'log.jsonl'), {
-    type: 'event_msg', timestamp: new Date(now).toISOString(),
+    type: 'event_msg', timestamp: new Date(now-1000).toISOString(),
     payload: {type: 'token_count', rate_limits: {limit_id: 'codex', primary: {window_minutes: 10080, used_percent: 42, resets_at: reset}}},
+  });
+  write(path.join('.codex/sessions', ...new Date(now).toISOString().slice(0, 10).split('-'), 'expired.jsonl'), {
+    type: 'event_msg', timestamp: new Date(now).toISOString(),
+    payload: {type:'token_count',rate_limits:{limit_id:'codex',primary:{window_minutes:300,used_percent:87,resets_at:now-1}}},
   });
   write('.claude/usage-status.json', {_received_at_ts: now / 1000, rate_limits: {five_hour: {used_percentage: 24, resets_at: reset}}});
   write('.usage/agy_quota_cache.json', {
     fetched_at: now / 1000, groups: [{name: 'Gemini Models', five_hour: {remaining_percent: 40, resets_at: reset}}],
   });
-  const script = `import {readLocal} from ${JSON.stringify(new URL('../src/local.mjs', import.meta.url).href)};console.log(JSON.stringify(readLocal()))`;
+  const script = `import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs', import.meta.url).href)};console.log(JSON.stringify(await readProviders()))`;
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: {HOME: home, USERPROFILE: home, QUOTAGLASS_DATA_DIR: home, PATH: ''}, encoding: 'utf8',
   });
@@ -43,19 +48,134 @@ test('a refill seconds before its deadline is an ordinary one', () => {
   assert.deepEqual(events(10080, now + 3600000), ['early']);
 });
 
-test('a quota nobody uses is asked less often, one in use every time', async () => {
-  const { resting, remembered } = await import('../src/adapters.mjs');
-  const now = Date.now(), minute = 60000;
-  const at = (age, used) => ({ id: 'antigravity:g:7d', used, remaining: 100 - used, resetAt: now + 9e7, durationMinutes: 10080, observedAt: now - age * minute });
-  const state = age => ({ providers: [{ id: 'antigravity', name: 'Antigravity', status: 'live', windows: [{ ...at(age, 3), plan: {} }] }] });
-  const quiet = [at(40, 3), at(20, 3), at(5, 3)];
-  assert.equal(resting('antigravity', state(5), quiet, now).windows[0].observedAt, now - 5 * minute);
-  assert.equal(resting('antigravity', state(5), quiet, now).windows[0].plan, undefined);
-  assert.equal(resting('antigravity', state(5), [at(40, 2), ...quiet.slice(1)], now), null);
-  assert.equal(resting('antigravity', state(5), quiet.slice(1), now), null);
-  assert.equal(resting('antigravity', state(14), quiet, now), null);
-  assert.equal(resting('antigravity', null, [], now), null);
-  assert.equal(remembered('antigravity', state(5), now).status, 'live');
-  assert.equal(remembered('antigravity', state(20), now).status, 'stale');
-  assert.equal(remembered('claude', state(5), now), null);
+test('local refresh reads three providers with no network or child tools', t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'local-quota-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const root=fileURLToPath(new URL('../',import.meta.url));
+ const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''};
+ const run=(file,args=[],input='')=>{
+  const result=spawnSync(process.execPath,[...args,path.join(root,'src',file)],{env,encoding:'utf8',input});
+  assert.equal(result.status,0,result.stderr);
+  return result.stdout;
+ };
+ const now=Date.now(),reset=Math.floor(now/1000)+3600;
+ const dir=path.join(home,'.codex','sessions',...new Date(now).toISOString().slice(0,10).split('-'));
+ fs.mkdirSync(dir,{recursive:true});
+ fs.writeFileSync(path.join(dir,'log.jsonl'),JSON.stringify({type:'event_msg',timestamp:new Date(now).toISOString(),
+  payload:{type:'token_count',rate_limits:{limit_id:'codex',primary:{window_minutes:10080,used_percent:42,resets_at:reset}}}}));
+ run('claude-status.mjs',[],JSON.stringify({rate_limits:{five_hour:{used_percentage:24,resets_at:reset}}}));
+ const claude=path.join(home,'claude-status.json');
+ const before=JSON.parse(fs.readFileSync(claude));
+ before.observedAt-=20*60000;
+ before.windows[0].observedAt=before.observedAt;
+ fs.writeFileSync(claude,JSON.stringify(before));
+ run('claude-status.mjs',[],JSON.stringify({rate_limits:{five_hour:{used_percentage:24,resets_at:reset}}}));
+ assert.ok(JSON.parse(fs.readFileSync(claude)).windows[0].observedAt>=now);
+ const agy=spawnSync(process.execPath,[path.join(root,'src/claude-status.mjs'),'--antigravity'],{env,input:JSON.stringify({
+  private:'discard-me',quota:{'gemini-5h':{remaining_fraction:0.4,reset_in_seconds:1200},'3p-weekly':{remaining_fraction:0.7,reset_in_seconds:90000}}
+ })});
+ assert.equal(agy.status,0);
+ assert.ok(!fs.readFileSync(path.join(home,'antigravity-status.json'),'utf8').includes('discard-me'));
+ const block=path.join(home,'block.mjs');
+ fs.writeFileSync(block,`import cp from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';
+  import http from 'node:http';import https from 'node:https';
+  const block=()=>process.exit(99);globalThis.fetch=http.request=https.request=cp.spawn=cp.execFile=cp.exec=block;syncBuiltinESMExports();`);
+ const refresh=()=>JSON.parse(run('refresh.mjs',['--import',block])).providers;
+ const history=path.join(home,'history.json');
+ const live=refresh();
+ const saved=JSON.parse(fs.readFileSync(history));
+ fs.writeFileSync(history,JSON.stringify([{...saved[0],observedAt:now-13*3600000},...saved]));
+ refresh();
+ assert.deepEqual(JSON.parse(fs.readFileSync(history)),saved);
+ assert.deepEqual(live.map(p=>p.windows.map(w=>w.remaining)),[[58],[76],[40,70]]);
+ fs.unlinkSync(path.join(home,'antigravity-status.json'));
+ const old=refresh()[2];
+ assert.equal(old.status,'stale');
+ assert.equal(old.windows[0].observedAt,live[2].windows[0].observedAt);
+});
+
+test('Antigravity shares one dial and backs off across refresh processes, including on failure', async t=>{
+ const {createServer}=await import('node:http');
+ const {execFile}=await import('node:child_process');
+ const {promisify}=await import('node:util');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-hub-'));
+ const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''};
+ const hub=path.join(home,'.gemini','antigravity','daemon');
+ fs.mkdirSync(hub,{recursive:true});
+ let calls=0;
+ const server=createServer((req,res)=>{
+  calls++;
+  assert.equal(req.method,'POST');
+  assert.equal(req.url,'/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary');
+  assert.equal(req.headers['x-codeium-csrf-token'],'fake-local-test');
+  if(calls>1){
+   res.writeHead(302,{Location:'/should-never-follow'});
+   res.end();
+   return;
+  }
+  res.end(JSON.stringify({response:{groups:[{displayName:'Gemini Models',buckets:[
+   {window:'weekly',remainingFraction:0.58,resetTime:new Date(start+6*3600000).toISOString()},
+   {window:'5h',remainingFraction:0.91,resetTime:new Date(start+3*3600000).toISOString()},
+  ]}]}}));
+ });
+ t.after(()=>{server.close();fs.rmSync(home,{recursive:true,force:true});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const start=Date.now(),minute=60000;
+ const read=async m=>{
+  const code='import {readProviders} from "./src/local.mjs";console.log(JSON.stringify(await readProviders('+(start+m*minute)+',[])))';
+  const {stdout}=await promisify(execFile)(process.execPath,['--input-type=module','-e',code],{env,cwd:fileURLToPath(new URL('../',import.meta.url))});
+  const providers=JSON.parse(stdout).filter(p=>p.id==='antigravity');
+  assert.equal(providers.length,1);
+  return providers[0];
+ };
+ assert.equal((await read(0)).status,'unavailable');
+ fs.writeFileSync(path.join(hub,'hub_test.json'),JSON.stringify({pid:process.pid,subclientType:'hub',
+  httpPort:server.address().port,csrfToken:'fake-local-test'}),{mode:0o600});
+ const batch=await Promise.all(Array.from({length:6},()=>read(0)));
+ const desktop=batch.find(p=>p.status==='live');
+ assert.equal(calls,1);
+ assert.equal(desktop.status,'live');
+ assert.deepEqual(desktop.windows.map(w=>Math.round(w.remaining)),[58,91]);
+ assert.equal((await read(29)).status,'live');
+ assert.equal(calls,1);
+ const cli=path.join(home,'antigravity-status.json');
+ fs.writeFileSync(cli,JSON.stringify({windows:desktop.windows.map(w=>({...w,remaining:50,used:50,observedAt:start+29*minute}))}));
+ assert.equal((await read(31)).windows[0].remaining,50);
+ assert.equal(calls,1);
+ for(const m of [58.99,59,59.01,75,88.99]){
+  assert.equal((await read(m)).status,m<59?'live':'stale');
+  assert.equal(calls,m<59?1:2);
+ }
+ await read(89);
+ assert.equal(calls,3);
+ assert.ok(!fs.readFileSync(path.join(home,'antigravity-desktop.json'),'utf8').includes('fake-local-test'));
+});
+
+test('newer valid readings survive fallback until the exact deadline', async ()=>{
+ const {enrichProviders}=await import('../src/core.mjs');
+ const now=Date.now();
+ for(const id of ['codex','claude','antigravity'])for(const age of [1,60000,3600000])for(const until of [-1,0,1,60000]){
+  const window={id,label:'7d',used:25,remaining:75,observedAt:now-age,resetAt:now+until};
+  const previous={providers:[{id,windows:[window]}]};
+  const source={id,status:'live',windows:[{...window,used:90,remaining:10,observedAt:now-age-1,resetAt:now+60000}]};
+  const [p]=enrichProviders([source],previous,[],now);
+  assert.equal(p.windows[0].remaining,until>0?75:10);
+  assert.equal(p.status,until>0?'stale':'live');
+ }
+});
+
+test('Codex tails ignore partial lines and non-quota text', async t=>{
+ const {recentCodexHistory}=await import('../src/adapters.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'quota-tail-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const now=Date.now(),dir=path.join(root,...new Date(now).toISOString().slice(0,10).split('-'));
+ fs.mkdirSync(dir,{recursive:true});
+ const event=(age,until)=>JSON.stringify({type:'event_msg',timestamp:new Date(now-age).toISOString(),
+  payload:{type:'token_count',rate_limits:{limit_id:'codex',primary:{window_minutes:300,used_percent:24,resets_at:now+until}}}});
+ const file=path.join(dir,'test.jsonl');
+ for(const length of [0,100,512*1024,600*1024]){
+  fs.writeFileSync(file,['文'.repeat(length),'"token_count" "rate_limits"',event(2000,60000),event(0,-1)].join('\n'));
+  const recent=recentCodexHistory(now,root);
+  assert.deepEqual(recent.map(w=>w.observedAt),[now-2000,now]);
+ }
 });

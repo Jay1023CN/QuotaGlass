@@ -55,10 +55,12 @@ final class Model {
         let file = value("--state")
         still = file != nil
         demo = still || arguments.contains("--demo")
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd"
-        pretendDate = value("--date").flatMap(format.date).map { $0.addingTimeInterval(12 * 3600) }
+        pretendDate = value("--date").flatMap {
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.dateFormat = "yyyy-MM-dd"
+            return format.date(from: $0)?.addingTimeInterval(12 * 3600)
+        }
         source = file.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QuotaGlass")
             .appendingPathComponent(demo ? "demo.json" : "state.json")
@@ -126,7 +128,6 @@ final class Model {
         watch(system, "lock", from: .init("com.apple.screenIsLocked"), to: .init("com.apple.screenIsUnlocked"))
     }
 
-    /// A refresh starts three programs, so it waits until there is someone to see the answer.
     private func watch(_ center: NotificationCenter, _ reason: String, from start: Notification.Name, to end: Notification.Name) {
         center.addObserver(forName: start, object: nil, queue: .main) { [weak self] _ in self?.hidden.insert(reason) }
         center.addObserver(forName: end, object: nil, queue: .main) { [weak self] _ in
@@ -152,14 +153,9 @@ final class Model {
         let resources = Bundle.main.resourceURL!
         let process = Process()
         process.executableURL = URL(fileURLWithPath: node)
-        process.arguments = [resources.appendingPathComponent("src/refresh.mjs").path] + (demo ? ["--demo"] : asked ? [] : ["--scheduled"])
+        process.arguments = [resources.appendingPathComponent("src/refresh.mjs").path] + (demo ? ["--demo"] : [])
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin:\(home)/.gemini/bin:"
-            + (environment["PATH"] ?? "/usr/bin:/bin")
-        process.environment = environment
         process.terminationHandler = { [weak self] process in
             DispatchQueue.main.async { self?.finish(succeeded: process.terminationStatus == 0) }
         }

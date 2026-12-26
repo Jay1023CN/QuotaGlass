@@ -3,8 +3,7 @@
 use crate::paint::{Area, Backdrop, Canvas, BLEED, CELL, MARGIN};
 use crate::text::Picture;
 use std::ffi::c_void;
-use std::os::windows::ffi::OsStringExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::{null, null_mut};
 use windows_sys::core::w;
 use windows_sys::Win32::Foundation::*;
@@ -12,7 +11,6 @@ use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_ALG_HANDLE, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::*;
@@ -43,13 +41,6 @@ pub fn fetch_release_asset(host: &str, path: &str) -> Option<Vec<u8>> {
 
 /// What came back, and the address it came from after all redirects.
 fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<(Vec<u8>, String)> {
-    struct Handle(*mut c_void);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            unsafe { WinHttpCloseHandle(self.0) };
-        }
-    }
-    let handle = |h: *mut c_void| (!h.is_null()).then_some(Handle(h));
     unsafe {
         let session = handle(WinHttpOpen(w!("QuotaGlass"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
         WinHttpSetTimeouts(session.0, 5000, 5000, 5000, 5000);
@@ -61,64 +52,66 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<(Vec<u8>,
         if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
             return None;
         }
-        let (mut status, mut size) = (0u32, 4u32);
-        let query = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
-        WinHttpQueryHeaders(request.0, query, null(), (&raw mut status).cast(), &mut size, null_mut());
-        if status != 200 {
-            return None;
-        }
         let mut address = [0u16; 1024];
         let mut length = size_of_val(&address) as u32;
         if WinHttpQueryOption(request.0, WINHTTP_OPTION_URL, address.as_mut_ptr().cast(), &mut length) == 0 {
             return None;
         }
         let address = String::from_utf16_lossy(address.split(|c| *c == 0).next().unwrap_or_default());
+        Some((read_response(&request, 4 << 20, None)?, address))
+    }
+}
+
+fn read_response(request: &HttpHandle, limit: usize, timeout: Option<std::time::Duration>) -> Option<Vec<u8>> {
+    unsafe {
+        let (mut status, mut size) = (0u32, 4u32);
+        let query = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
+        WinHttpQueryHeaders(request.0, query, null(), (&raw mut status).cast(), &mut size, null_mut());
+        if status != 200 {
+            return None;
+        }
+        let started = std::time::Instant::now();
         let mut body = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
+            if timeout.is_some_and(|t| started.elapsed() > t) { return None; }
             let mut read = 0;
             if WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read) == 0 {
                 return None;
             }
             if read == 0 {
-                return Some((body, address));
+                return Some(body);
             }
             body.extend_from_slice(&chunk[..read as usize]);
-            if body.len() > 4 << 20 {
+            if body.len() > limit {
                 return None;
             }
         }
     }
 }
 
-/// The folder a running program was started from.
-pub fn program_folder(name: &str) -> Option<PathBuf> {
+struct HttpHandle(*mut c_void);
+impl Drop for HttpHandle {
+    fn drop(&mut self) { unsafe { WinHttpCloseHandle(self.0) }; }
+}
+
+fn handle(h: *mut c_void) -> Option<HttpHandle> {
+    (!h.is_null()).then(|| HttpHandle(h))
+}
+
+pub fn fetch_desktop_quota(port: u16, csrf_token: &str) -> Option<Vec<u8>> {
     unsafe {
-        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if list == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..std::mem::zeroed() };
-        let mut found = None;
-        let mut more = Process32FirstW(list, &mut entry);
-        while more != 0 && found.is_none() {
-            let length = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
-            if String::from_utf16_lossy(&entry.szExeFile[..length]).eq_ignore_ascii_case(name) {
-                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
-                if !process.is_null() {
-                    let mut path = [0u16; 1024];
-                    let mut size = path.len() as u32;
-                    if QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size) != 0 {
-                        let path = PathBuf::from(std::ffi::OsString::from_wide(&path[..size as usize]));
-                        found = path.parent().map(Path::to_owned);
-                    }
-                    CloseHandle(process);
-                }
-            }
-            more = Process32NextW(list, &mut entry);
-        }
-        CloseHandle(list);
-        found
+        let session = handle(WinHttpOpen(w!("QuotaGlass"), WINHTTP_ACCESS_TYPE_NO_PROXY, null(), null(), 0))?;
+        if WinHttpSetTimeouts(session.0, 1000, 1000, 1000, 3000) == 0 { return None }
+        let connection = handle(WinHttpConnect(session.0, w!("127.0.0.1"), port, 0))?;
+        let request = handle(WinHttpOpenRequest(connection.0, w!("POST"),
+            w!("/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"), null(), null(), null(), 0))?;
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        if WinHttpSetOption(request.0, WINHTTP_OPTION_REDIRECT_POLICY, (&raw const policy).cast(), 4) == 0 { return None }
+        let headers = wide(&format!("Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nx-codeium-csrf-token: {}\r\n", csrf_token));
+        if WinHttpSendRequest(request.0, headers.as_ptr(), (headers.len()-1) as u32, b"{}".as_ptr().cast(), 2, 2, 0) == 0
+            || WinHttpReceiveResponse(request.0, null_mut()) == 0 { return None }
+        read_response(&request, 1 << 20, Some(std::time::Duration::from_secs(3)))
     }
 }
 

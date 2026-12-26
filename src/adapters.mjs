@@ -1,56 +1,71 @@
-import {spawn,execFile} from 'node:child_process';import {promisify} from 'node:util';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import readline from 'node:readline';import {windowOf,epochMs} from './core.mjs';
-const exec=promisify(execFile);const home=os.homedir();
+import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';
+const home=os.homedir();
 export function dataDir(){return process.env.QUOTAGLASS_DATA_DIR|| (process.platform==='win32'?path.join(process.env.LOCALAPPDATA||home,'QuotaGlass'):process.platform==='darwin'?path.join(home,'Library','Application Support','QuotaGlass'):path.join(home,'.local','share','quotaglass'));}
-export function atomicJSON(p,o){fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});const tmp=`${p}.${process.pid}.${Date.now()}.tmp`;fs.writeFileSync(tmp,JSON.stringify(o),{mode:0o600});fs.renameSync(tmp,p);}
+export function atomicJSON(p,o){fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});const tmp=`${p}.${process.pid}.${Date.now()}.tmp`;const json=JSON.stringify(o);fs.writeFileSync(tmp,json,{mode:0o600});fs.renameSync(tmp,p);return json;}
 export function readJSON(p,fallback=null){try{return JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''))}catch{return fallback;}}
-async function which(name,env,alternates=[]){const found=[process.env[env],...alternates].filter(Boolean).find(p=>fs.existsSync(p));if(found)return found;try{return (await exec(process.platform==='win32'?'where.exe':'which',[name],{timeout:2000,windowsHide:true})).stdout.trim().split(/\r?\n/)[0]||null}catch{return null;}}
-export async function codexExecutable(){const alternates=['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',path.join(home,'.local','bin','codex')];if(process.platform==='win32'){try{const {stdout}=await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$p=Get-Process ChatGPT -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path; if($p){Join-Path (Split-Path $p) 'resources\\codex.exe'}"],{timeout:3000,windowsHide:true});if(stdout.trim())alternates.push(stdout.trim());}catch{}}return which('codex','QUOTAGLASS_CODEX',alternates);}
-export function codexRPC(exe){return new Promise((resolve,reject)=>{const p=spawn(exe,['app-server','--listen','stdio://'],{stdio:['pipe','pipe','ignore'],windowsHide:true});let done=false;const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);try{p.stdin.end();p.kill()}catch{};err?reject(err):resolve(value);};const send=o=>p.stdin.write(JSON.stringify(o)+'\n');p.on('error',()=>finish(Error('Codex CLI unavailable')));p.on('exit',()=>finish(Error('Codex app-server closed')));p.stdin.on('error',()=>finish(Error('Codex app-server pipe closed')));const timer=setTimeout(()=>finish(Error('Codex timed out')),12000);const rl=readline.createInterface({input:p.stdout});rl.on('line',l=>{let m;try{m=JSON.parse(l)}catch{return}if(m.id===1){if(m.error)return finish(Error('Codex initialization unavailable'));send({method:'initialized',params:{}});send({jsonrpc:'2.0',id:2,method:'account/rateLimits/read',params:{}})}if(m.id===2){if(m.error)return finish(Error('Codex subscription quota unavailable'));finish(null,m.result)}});send({jsonrpc:'2.0',id:1,method:'initialize',params:{clientInfo:{name:'quotaglass',title:'QuotaGlass',version:'0.1.0'},capabilities:{experimentalApi:true}}});});}
 export function parseCodex(raw,at=Date.now()){const r=raw?.rateLimitsByLimitId?.codex??raw?.rateLimits;return ['primary','secondary'].map(k=>{const w=r?.[k];if(!w)return null;const n=w.windowDurationMins;return windowOf({id:`codex:${n??k}`,label:n===300?'5h':n===10080?'7d':n?`${n}m`:k,used:w.usedPercent,reset:w.resetsAt,duration:n,at});}).filter(Boolean);}
-export function parseBanked(raw){const c=raw?.rateLimitResetCredits;if(!c||!Number.isInteger(c.availableCount)||c.availableCount<0)return null;return{availableCount:c.availableCount,details:Array.isArray(c.credits)?c.credits.filter(x=>x.status==='available'&&x.resetType==='codexRateLimits').map(x=>({expiresAt:epochMs(x.expiresAt)})):null};}
+export function parseBanked(raw){const c=raw?.rateLimitResetCredits;if(!c||!Number.isInteger(c.availableCount)||c.availableCount<0)return null;return{availableCount:c.availableCount,details:Array.isArray(c.credits)?c.credits.filter(x=>x?.status==='available'&&x.resetType==='codexRateLimits').map(x=>({expiresAt:epochMs(x.expiresAt)})):null};}
 export function parseClaude(obj,at=Date.now()){return Object.entries({five_hour:[300,'5h'],seven_day:[10080,'7d']}).map(([k,[n,label]])=>{const w=obj?.rate_limits?.[k];if(!w)return null;return windowOf({id:`claude:${k}`,label,used:w.used_percentage,reset:w.resets_at,duration:n,at});}).filter(Boolean);}
 export function parseAntigravity(obj,at=Date.now()){
+ if(obj?.quota){
+  const groups={gemini:'Gemini Models','3p':'Claude and GPT Models',argon:'Argon'};
+  const quotas=[];
+  for(const [key,w] of Object.entries(obj.quota)){
+   const [pool,window]=key.split('-');
+   if(!Object.hasOwn(groups,pool)||!['5h','weekly'].includes(window)||!(w?.reset_in_seconds>0)||!Number.isFinite(w.reset_in_seconds))continue;
+   quotas.push({group:groups[pool],window,remainingFraction:w.remaining_fraction,resetAt:at+w.reset_in_seconds*1000});
+  }
+  obj={quotas};
+ }
  // Google CLI JSON may wrap /usage in `result`; parse only provider quota records, never token/cost counters.
  let raw=obj?.command?.name==='usage'?obj.command.data:(obj?.response??obj?.result??obj);if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return []}}
  const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>(g.buckets??[]).map(b=>({...b,group:g.name??g.displayName}))):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
- const found=[];for(const x of rows){const group=String(x.modelGroup??x.group??x.model_group??'').trim();const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);const windowName=String(x.window??'').toLowerCase();const duration=x.windowDurationMins??x.windowMinutes??x.window_minutes??(windowName==='weekly'?10080:windowName.includes('hour')||windowName==='5h'?300:null);const label=(duration===10080?'7d':duration===300?'5h':null)??x.window??x.limitName??(duration===300?'5h':duration===10080?'7d':null);if(!group||typeof remaining!=='number'||!label||!epochMs(reset)||epochMs(reset)<=0)continue;const w=windowOf({id:`antigravity:${group}:${label}`,label:String(label),used:100-remaining,reset,duration,at});if(w)found.push({...w,group});}return found;
+ const found=[];for(const x of rows){const group=String(x.modelGroup??x.group??x.model_group??'').trim();const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);const windowName=String(x.window??'').toLowerCase();const duration=x.windowDurationMins??x.windowMinutes??x.window_minutes??(windowName==='weekly'?10080:windowName.includes('hour')||windowName==='5h'?300:null);const label=(duration===10080?'7d':duration===300?'5h':null)??x.window??x.limitName;if(!group||typeof remaining!=='number'||!label||!epochMs(reset)||epochMs(reset)<=0)continue;const w=windowOf({id:`antigravity:${group}:${label}`,label:String(label),used:100-remaining,reset,duration,at});if(w)found.push({...w,group});}return found;
 }
 export function parseUsageStatus(raw,now=Date.now()){
  if(raw?.schema_version!==1)return {};const out={};const map={"claude-code":"claude",codex:"codex",antigravity:"antigravity"};
  for(const [key,id] of Object.entries(map)){const a=raw.agents?.[key];if(!a?.available)continue;const at=epochMs(a.updated_at);if(!at||at>now+60000)continue;const windows=[];
   const groups=id==='antigravity'&&Array.isArray(a.groups)?a.groups.map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
   for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){const w=g[k];const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;const q=windowOf({id:wid,label,used:w?.used_percent,reset:w?.resets_at,duration:minutes,at});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});}
-  if(windows.length)out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:now-at>15*60000?'stale':'live',windows,source:'usage-cli local snapshot'};
+  if(windows.length)out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:now-at>15*60000?'stale':'live',windows,source:'local snapshot'};
  }return out;
 }
-async function readUsageCLI(){try{const exe=await which('usage','QUOTAGLASS_USAGE',[path.join(home,'.local','bin','usage'),path.join(home,'.local','bin','usage.exe'),path.join(dataDir(),'usage-cli-venv','Scripts','usage.exe')]);if(!exe)return {};const {stdout}=await exec(exe,['status','--json'],{timeout:8000,windowsHide:true,maxBuffer:1024*1024});return parseUsageStatus(JSON.parse(stdout));}catch{return {};}}
-const plain=({plan,...w})=>w,newest=p=>Math.max(0,...p.windows.map(w=>w.observedAt));
-/** The last reading, while nobody seems to be using this quota: the same for half an hour, and never kept for 15 minutes. */
-export function resting(id,previous,history,now=Date.now()){
- const last=previous?.providers?.find(p=>p.id===id);
- if(last?.status!=='live'||!last.windows.length||last.windows.some(w=>w.resetAt<=now||w.observedAt>now||now-w.observedAt>13.5*60000))return null;
- const same=last.windows.every(w=>{const seen=history.filter(x=>x.id===w.id&&x.observedAt>=now-45*60000);return seen.length>1&&now-seen[0].observedAt>=30*60000&&seen.every(x=>x.used===w.used);});
- return same?{id,name:last.name,status:'live',windows:last.windows.map(plain)}:null;
-}
-/** What was known before, for a provider whose sources have only something older to say. */
-export function remembered(id,previous,now=Date.now()){
- const last=previous?.providers?.find(p=>p.id===id),windows=(last?.windows??[]).filter(w=>w.resetAt>now&&w.observedAt<=now).map(plain);
- return windows.length?{id,name:last.name,status:now-newest({windows})>15*60000?'stale':'live',windows}:null;
-}
-/** `asked` means someone wants to know now. Otherwise the two slow command lines run only when they may have news. */
-export async function readProviders({previous=null,history=[],asked=true,memory={}}={}){const now=Date.now();const codex=async()=>{try{const exe=await codexExecutable();if(!exe)throw Error('Codex CLI not found');const raw=await codexRPC(exe);const windows=parseCodex(raw);if(!windows.length)throw Error('No subscription window reported');return{id:'codex',name:'Codex',status:'live',windows,banked:parseBanked(raw)};}catch(e){return{id:'codex',name:'Codex',status:'unavailable',windows:[],message:e.message}}};const claude=async()=>{const data=readJSON(path.join(dataDir(),'claude-status.json'));const windows=(data?.windows??[]).filter(x=>x.resetAt>now);const age=now-(data?.observedAt??0);return{id:'claude',name:'Claude Code',status:windows.length?(age>15*60000?'stale':'live'):'unavailable',windows,message:windows.length?'':'Connect the Claude Code status line'};};const anti=async()=>{const kept=asked?null:resting('antigravity',previous,history,now);if(kept)return kept;try{const exe=await which('agy','QUOTAGLASS_AGY',[path.join(dataDir(),'bin',process.platform==='win32'?'agy.exe':'agy'),path.join(home,'.local','bin','agy'),path.join(home,'.local','bin','agy.exe'),path.join(home,'.gemini','bin',process.platform==='win32'?'agy.exe':'agy'),'/opt/homebrew/bin/agy','/usr/local/bin/agy']);if(!exe)throw Error('Antigravity CLI not found');const {stdout}=await exec(exe,['usage','--json'],{timeout:12000,windowsHide:true,maxBuffer:1024*1024,env:{...process.env,AGY_CLI_DISABLE_AUTO_UPDATE:'true'}});const windows=parseAntigravity(JSON.parse(stdout));if(!windows.length)throw Error('No supported quota rows reported');return{id:'antigravity',name:'Antigravity',status:'live',windows};}catch(e){return{id:'antigravity',name:'Antigravity',status:'unavailable',windows:[],message:e.message?.slice(0,120)}}};const primary=await Promise.all([codex(),claude(),anti()]);const fresher=(p,f)=>f?.windows.length&&p.status!=='live'&&newest(f)>newest(p)?f:p;let result=primary;
- // Whoever did not answer is read from what its own app saved here, then from the optional usage tool.
- if(result.some(p=>p.status!=='live')){const {readLocal}=await import('./local.mjs');const local=readLocal(now);result=result.map(p=>fresher(p,local[p.id]));}
- if(result.some(p=>p.status!=='live'))result=result.map(p=>fresher(p,remembered(p.id,previous,now)));
- if(result.some(p=>p.status!=='live')&&(asked||!(now-memory.usageAt<30*60000))){memory.usageAt=now;const usage=await readUsageCLI();result=result.map(p=>fresher(p,usage[p.id]));}
- return result;}
-
 // Bounded, local-only recent Codex telemetry; never persists conversation text.
 export function recentCodexHistory(now=Date.now(),root=path.join(process.env.CODEX_HOME||path.join(home,'.codex'),'sessions')){
  const cutoff=now-6*3600000,files=[];
  function walk(d){let entries;try{entries=fs.readdirSync(d,{withFileTypes:true})}catch{return};for(const e of entries){const p=path.join(d,e.name);if(e.isSymbolicLink())continue;if(e.isDirectory())walk(p);else if(e.isFile()&&e.name.endsWith('.jsonl'))try{const st=fs.statSync(p);if(st.mtimeMs>=cutoff)files.push({p,st})}catch{}}}
  // Date-sharded telemetry: look only in recent UTC and local calendar folders, never the entire session archive.
  const dirs=new Set();for(const t of [cutoff,now]){const d=new Date(t);for(const utc of [true,false]){const y=utc?d.getUTCFullYear():d.getFullYear(),m=(utc?d.getUTCMonth():d.getMonth())+1,day=utc?d.getUTCDate():d.getDate();dirs.add(path.join(root,String(y),String(m).padStart(2,'0'),String(day).padStart(2,'0')));}}for(const d of dirs)walk(d);
- const out=[];for(const {p,st} of files.sort((a,b)=>b.st.mtimeMs-a.st.mtimeMs).slice(0,12)){const len=Math.min(st.size,512*1024);if(!len)continue;let fd;try{const b=Buffer.alloc(len);fd=fs.openSync(p,'r');fs.readSync(fd,b,0,len,st.size-len);for(const l of b.toString('utf8').split('\n').slice(st.size>len?1:0)){if(!l.includes('"token_count"')||!l.includes('"rate_limits"'))continue;let e;try{e=JSON.parse(l)}catch{continue}if(e.type!=='event_msg'||e.payload?.type!=='token_count')continue;const t=Date.parse(e.timestamp),r=e.payload?.rate_limits;if(!Number.isFinite(t)||t<cutoff||t>now||r?.limit_id!=='codex')continue;for(const w of [r.primary,r.secondary]){const n=w?.window_minutes;if(!n)continue;const q=windowOf({id:`codex:${n}`,label:n===10080?'7d':n===300?'5h':`${n}m`,used:w.used_percent,reset:w.resets_at,duration:n,at:t});if(q)out.push(q);}}}catch{}finally{if(fd!==undefined)fs.closeSync(fd);}}
+ if(!files.length)return [];
+ const out=[],buffer=Buffer.allocUnsafe(512*1024);
+ for(const {p,st} of files.sort((a,b)=>b.st.mtimeMs-a.st.mtimeMs).slice(0,12)){
+  const len=Math.min(st.size,buffer.length);
+  if(!len)continue;
+  let fd;
+  try{
+   fd=fs.openSync(p,'r');
+   const bytes=buffer.subarray(0,fs.readSync(fd,buffer,0,len,st.size-len));
+   // Only decode candidate events. A tail can begin inside a conversation line.
+   let start=st.size>len?bytes.indexOf(10)+1:0;
+   if(st.size>len&&!start)continue;
+   while(start<bytes.length){
+    const hit=bytes.indexOf('"token_count"',start);
+    if(hit<0)break;
+    const from=Math.max(start,bytes.lastIndexOf(10,hit)+1),end=bytes.indexOf(10,hit);
+    start=end<0?bytes.length:end+1;
+    const line=bytes.subarray(from,start);
+    if(!line.includes('"rate_limits"'))continue;
+    let e;try{e=JSON.parse(line.toString())}catch{continue}
+    const t=Date.parse(e?.timestamp),r=e?.payload?.rate_limits;
+    if(e?.type!=='event_msg'||e.payload?.type!=='token_count'||!Number.isFinite(t)||t<cutoff||t>now||r?.limit_id!=='codex')continue;
+    for(const w of [r.primary,r.secondary]){
+     const n=w?.window_minutes;
+     if(!Number.isInteger(n)||n<=0)continue;
+     const q=windowOf({id:`codex:${n}`,label:n===10080?'7d':n===300?'5h':`${n}m`,used:w.used_percent,reset:w.resets_at,duration:n,at:t});
+     if(q)out.push(q);
+    }
+   }
+  }catch{}finally{if(fd!==undefined)fs.closeSync(fd);}
+ }
  return out;
 }

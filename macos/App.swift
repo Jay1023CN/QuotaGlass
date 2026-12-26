@@ -484,8 +484,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { model.stop() }
 
     private func modelChanged() {
-        icon.update(model.readings(now: Date().timeIntervalSince1970 * 1000))
-        for panel in [popup, desktop] { panel?.view.reload() }
+        let readings = model.readings(now: Date().timeIntervalSince1970 * 1000)
+        icon.update(readings)
+        for panel in [popup, desktop] { panel?.view.reload(readings) }
 
         let news = (model.snapshot?.events ?? []).filter { $0.at > lastEvent }
         guard let newest = news.map(\.at).max() else { return }

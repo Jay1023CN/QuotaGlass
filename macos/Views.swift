@@ -49,12 +49,23 @@ private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFo
 /// Kept as a picture, because they move far more often than they change.
 private struct Words {
     typealias Row = (color: NSColor, title: String, value: String, caption: String, isLow: Bool)
-    let key: String
+    struct Text: Equatable {
+        let title, value, caption: String
+        let isLow: Bool
+    }
+    let text: [Text]
+    let lit: Bool
     let width: Double
     let image: NSImage
 
-    init(key: String, rows: [Row], limit: Double) {
-        self.key = key
+    init(provider: String, text: [Text], lit: Bool, limit: Double) {
+        self.text = text
+        self.lit = lit
+        let tint = Tint.of(provider)
+        let rows: [Row] = text.enumerated().map { index, row in
+            let color = (index == text.count - 1 ? tint : tint.inner).color(0.5).paler(lit ? 0.55 : 0)
+            return (color, row.title, row.value, row.caption, row.isLow)
+        }
         let full = Self.measure(rows, size: 13.5)
         // A long row takes slightly smaller letters rather than an ellipsis.
         let size = full.width > limit ? max(11.5, 13.5 * limit / full.width) : 13.5
@@ -282,15 +293,18 @@ final class PanelView: NSView {
         warned = opened
         hasNews = !low.isEmpty || readings.contains { model.uncheered($0.id) != nil }
             || dials.flatMap(\.hands).contains { ($0.remaining ?? 0) - (model.seen[$0.id] ?? 100) >= 5 }
-        idle = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.reload() }
+        idle = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.reload(tick: true) }
         idle?.tolerance = 10
         animate()
     }
 
-    func reload() {
-        readings = model.visible(model.readings(now: Date().timeIntervalSince1970 * 1000))
+    func reload(_ current: [Reading]? = nil, tick: Bool = false) {
+        let previous = readings
+        readings = model.visible(current ?? model.readings(now: Date().timeIntervalSince1970 * 1000))
         let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
         let today = Festival.on(model.pretendDate ?? Date(), allFull: full)
+        if tick, expanded == nil, !isClock, today?.name == festival?.name,
+           previous.elementsEqual(readings, by: { $0.dial == $1.dial }) { return }
         // The card is there all day, so a festival that begins gets its entrance too.
         if window != nil, let today, today.name != festival?.name { opened = CACurrentMediaTime() }
         festival = today
@@ -739,17 +753,13 @@ final class PanelView: NSView {
     private func isLow(_ hand: Hand) -> Bool { (hand.remaining ?? 100) <= 10 }
 
     private func write(_ dial: Dial) {
-        // In light of its own color, a title has to be paler to stand out.
-        let paler = dial.provider == lit ? 0.55 : 0
-        let rows = dial.hands.enumerated().map { index, hand in
-            let tint = index == dial.hands.count - 1 ? Tint.of(dial.provider) : Tint.of(dial.provider).inner
-            return (
-                color: tint.color(0.5).paler(paler), title: hand.title, value: hand.remaining == nil ? "" : value(hand),
-                caption: hand.caption, isLow: !isClock && isLow(hand)
-            )
+        let text = dial.hands.map { hand in
+            Words.Text(title: hand.title, value: hand.remaining == nil ? "" : value(hand),
+                       caption: hand.caption, isLow: !isClock && isLow(hand))
         }
-        let key = rows.map { "\($0.title) \($0.value) \($0.caption)" }.joined(separator: "/") + " \(paler)"
-        if words[dial.provider]?.key != key { words[dial.provider] = Words(key: key, rows: rows, limit: 146) }
+        let lit = dial.provider == self.lit
+        if let previous = words[dial.provider], previous.lit == lit, previous.text == text { return }
+        words[dial.provider] = Words(provider: dial.provider, text: text, lit: lit, limit: 146)
     }
 
     override var needsDisplay: Bool { didSet { if needsDisplay { outdated = .infinite } } }

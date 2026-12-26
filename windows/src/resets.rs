@@ -97,10 +97,6 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
 
 pub type Baselines = BTreeMap<String, Baseline>;
 
-/// Small status pages that follow the official accounts, one per provider.
-pub const PAGES: [(&str, &str); 3] =
-    [("codex", "codex-resets.com"), ("claude", "claude-reset.com"), ("antigravity", "antigravity-resets.com")];
-
 /// Whether a link leads to a post by the provider itself. Nothing else on those pages counts.
 fn is_official(id: &str, url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };

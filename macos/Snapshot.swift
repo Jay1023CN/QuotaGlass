@@ -181,7 +181,7 @@ func ago(_ ms: Double, now: Double) -> String {
 }
 
 /// One window on a dial: a ring of marks and its three lines of text.
-struct Hand {
+struct Hand: Equatable {
     let id: String
     let remaining: Double?
     let value: String
@@ -190,7 +190,7 @@ struct Hand {
 }
 
 /// One provider. Its longest window is the outer ring, a shorter one goes inside.
-struct Dial {
+struct Dial: Equatable {
     let provider: String
     let hands: [Hand]
     var isStale = false
@@ -334,9 +334,9 @@ struct Reading: Identifiable {
     }
 
     private static let connectHint = [
-        "codex": "登录 Codex 后会自动显示",
+        "codex": "使用 Codex 后读取本机记录",
         "claude": "接上 Claude Code 状态栏后显示",
-        "antigravity": "安装并登录 agy 后会自动显示",
+        "antigravity": "打开 Antigravity 桌面版后刷新",
     ]
 }
 

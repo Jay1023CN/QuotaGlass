@@ -1,8 +1,17 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {windowOf,forecast,HOUR} from '../src/core.mjs';import {parseAnnouncement} from '../src/resets.mjs';import {parseCodex,parseClaude,parseAntigravity} from '../src/adapters.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {windowOf,forecast,compactHistory,HOUR} from '../src/core.mjs';import {parseAnnouncement} from '../src/resets.mjs';import {parseCodex,parseClaude,parseAntigravity} from '../src/adapters.mjs';
 process.env.TZ='Asia/Shanghai';const now=Date.parse('2026-12-24T09:00:00Z');const w=windowOf({id:'codex:7d',label:'7d',used:62,reset:now+60*HOUR,duration:10080,at:now});const row=(h,u,r=w.resetAt)=>({...w,used:u,remaining:100-u,observedAt:now-h*HOUR,resetAt:r});
 test('one weekly window, no synthetic 5h',()=>assert.equal(parseCodex({rateLimits:{primary:{usedPercent:62,windowDurationMins:10080,resetsAt:(now+60*HOUR)/1000}}}).length,1));
 test('dual Claude windows',()=>assert.equal(parseClaude({rate_limits:{five_hour:{used_percentage:12,resets_at:(now+5*HOUR)/1000},seven_day:{used_percentage:24,resets_at:(now+60*HOUR)/1000}}}).length,2));
 test('missing provider data stays unknown',()=>{assert.deepEqual(parseCodex({}),[]);assert.deepEqual(parseClaude({}),[]);assert.deepEqual(parseAntigravity({tokens:100}),[])});
+test('compact history keeps corrections and the point before the current reading',()=>{
+ const rows=[row(3,20),row(2,30),row(1.99,34),row(1.98,32),row(1.97,36),row(1.96,40),row(.05,52),row(.04,53),row(.03,54)];
+ const kept=compactHistory(rows);
+ assert.deepEqual(kept.map(x=>x.used),[20,34,32,40,53,54]);
+ assert.deepEqual(compactHistory(kept),kept);
+ const delayed=rows.at(-2);
+ assert.deepEqual(forecast(delayed,compactHistory(rows,[delayed]),now),forecast(delayed,rows,now));
+ for(const current of [rows.at(-1),w])assert.deepEqual(forecast(current,kept,now),forecast(current,rows,now));
+});
 test('same reset cycle predicts',()=>{const f=forecast(w,[row(4,38),row(2,50),row(1,56)],now);assert.equal(f.state,'depleting');assert.equal(f.rate,6);assert.equal(Math.round((f.eta-now)/HOUR*60),380);});
 test('unconfirmed announcement cannot change the confirmed forecast',()=>{const f=forecast(w,[],now,now+2*HOUR);assert.equal(f.conditional,false);assert.deepEqual(f,forecast(w,[],now));assert.equal(f.deadline,w.resetAt)});
 test('after account reset old cycle ignored',()=>assert.equal(forecast(w,[row(4,38,w.resetAt-7*24*HOUR),row(2,50,w.resetAt-7*24*HOUR)],now).state,'measuring'));
