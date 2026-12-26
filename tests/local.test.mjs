@@ -48,11 +48,11 @@ test('a refill seconds before its deadline is an ordinary one', () => {
   assert.deepEqual(events(10080, now + 3600000), ['early']);
 });
 
-test('local refresh reads three providers with no network or child tools', t=>{
+test('local refresh reads three providers with no network or child tools when the reset pages are off', t=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'local-quota-'));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
  const root=fileURLToPath(new URL('../',import.meta.url));
- const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''};
+ const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:'',QUOTAGLASS_DISABLE_RESET_FEED:'1'};
  const run=(file,args=[],input='')=>{
   const result=spawnSync(process.execPath,[...args,path.join(root,'src',file)],{env,encoding:'utf8',input});
   assert.equal(result.status,0,result.stderr);

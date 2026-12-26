@@ -63,6 +63,7 @@ Windows 上是同一张卡片：
 | **Codex** | 最近 6 小时的本机会话日志。也可在数据目录提供含 `observedAt` 和 `rateLimits` 的 `codex-status.json`，其中的 `rateLimitResetCredits` 只用于提醒 |
 | **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node src/connect-claude.mjs`，Windows 上在右键菜单点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
 | **Antigravity** | 正在运行的桌面版、本机 CLI 状态栏和 `~/.usage/agy_quota_cache.json` 共用一个表盘，显示最新有效读数 |
+| **重置公告** | [codex-resets.com](https://codex-resets.com/)、[claude-reset.com](https://claude-reset.com/)、[antigravity-resets.com](https://antigravity-resets.com/)，都是第三方网站，只用来提醒 |
 
 Antigravity 只用桌面版就够了。想接入 CLI 状态栏，Mac 上运行 `node src/connect-claude.mjs --antigravity`，Windows 上运行 `QuotaGlass-Windows-x64.exe --connect-antigravity`。桌面版开着时，每次刷新都会问它，包括右键“刷新额度”。
 
@@ -70,8 +71,9 @@ Antigravity 只用桌面版就够了。想接入 CLI 状态栏，Mac 上运行 `
 
 ## 隐私
 
-- 不发送提示词，不收集使用数据。刷新额度不启动供应商 CLI，也不自动查询第三方公告。菜单中的公告链接可手动打开。
-- 仅向正在运行的 Antigravity 桌面版发起本机额度查询（`127.0.0.1`）。桌面版本身可能向 Google 更新数据。GitHub 软件更新独立运行。
+- 不发送提示词，不收集使用数据。刷新额度不启动供应商 CLI。
+- 仅向正在运行的 Antigravity 桌面版发起本机额度查询（`127.0.0.1`）。桌面版本身可能向 Google 更新数据。
+- 自己联网只做两件事：每 5 分钟左右看一次三个重置公告网站，和到 GitHub 看新版。设置环境变量 `QUOTAGLASS_DISABLE_RESET_FEED=1` 可以关掉公告。
 - 额度记录留在本机：Mac 在 `~/Library/Application Support/QuotaGlass`，Windows 在 `%LOCALAPPDATA%\QuotaGlass`，历史只留半天。
 
 ## 占用
