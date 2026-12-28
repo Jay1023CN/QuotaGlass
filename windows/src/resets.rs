@@ -45,6 +45,9 @@ pub struct Provider {
     pub windows: Vec<Quota>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_observed_at: Option<f64>,
+    /// Antigravity-only time/conflict evidence; no historical quota balance.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub antigravity_order: BTreeMap<String, WindowOrder>,
     #[serde(skip)]
     pub banked: Option<Banked>,
     pub bank_plan: Option<BankPlan>,
@@ -52,6 +55,14 @@ pub struct Provider {
     /// When an official post says the next reset comes. Shown, never budgeted.
     pub scheduled_reset: Option<f64>,
     pub announcement_scenario: Option<AnnouncementScenario>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WindowOrder {
+    pub observed_at: f64,
+    pub reset_at: f64,
+    pub conflicted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
