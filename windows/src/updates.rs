@@ -3,6 +3,11 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(windows, test))]
+mod attempt;
+#[cfg(windows)]
+pub(crate) use attempt::{attempt_install, InstallAttempt};
+
 pub const REPOSITORY: &str = "Jay1023CN/QuotaGlass";
 /// The Mac version looks for its own file in the same release.
 const ASSET: &str = "QuotaGlass-Windows-x64.exe";
