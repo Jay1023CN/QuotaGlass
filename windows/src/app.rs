@@ -900,13 +900,19 @@ impl App {
 
     /// Everything stops here and comes back as the new version.
     fn install(&mut self) {
+        if self.still() {
+            return;
+        }
         let Some(update) = &self.found else { return };
         self.is_ready = false;
-        self.settings.tried = update.version.clone();
-        self.save();
-        match updates::start_install() {
-            Ok(()) => unsafe { PostQuitMessage(0) },
-            Err(_) => self.tell(About::Card, "新版本装不上，QuotaGlass 所在的文件夹不能写入"),
+        match updates::attempt_install(
+            &mut self.settings, &update.version, |settings| &mut settings.tried,
+            |settings| write_json(&settings_file(), settings), updates::start_install,
+        ) {
+            updates::InstallAttempt::Started => unsafe { PostQuitMessage(0) },
+            updates::InstallAttempt::CouldNotRecord => self.tell(About::Card, "更新状态无法保存，稍后再试"),
+            updates::InstallAttempt::CouldNotStart => self.tell(About::Card, "新版本暂时没有启动，稍后再试"),
+            updates::InstallAttempt::CouldNotRestore => self.tell(About::Card, "新版本没有启动，旧的更新状态暂时无法保存，稍后再试"),
         }
     }
 

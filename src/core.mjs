@@ -111,16 +111,58 @@ export function dailyPace(w, old, history, now, scenario, live) {
  return {dayStart,dayEnd,resetAt:w.resetAt,horizon,early:!!early,anchorAt,anchorRemaining,targetReserve};
 }
 export function providerPlan(windows,history,now){return windows.map(w=>({...w,plan:forecast(w,history,now)}));}
+// History contains compact real observations (used, not always remaining).
+// An explicit conflicting legacy group, a future time or expired reading
+// is not a usable ordering watermark.
+export function antigravityHistoryShape(x){
+ return finite(x?.observedAt)&&x.observedAt>0&&finite(x.resetAt)&&x.resetAt>0&&
+  finite(x.used)&&x.used>=0&&x.used<=100&&!x.resetUnknown&&
+  (x.remaining==null||finite(x.remaining)&&Math.abs(x.used+x.remaining-100)<=1e-6)&&
+  (x.group==null||typeof x.group==='string'&&['','gemini','gemini models'].includes(x.group.trim().replace(/\s+/g,' ').toLowerCase()));
+}
+export function antigravityOrderingEvidence(x,now){
+ return antigravityHistoryShape(x)&&x.observedAt<=now&&now-x.observedAt<15*60000&&x.resetAt>now;
+}
+const antiIds=['antigravity:Gemini Models:5h','antigravity:Gemini Models:7d'];
+const conflicting=(a,b)=>Math.abs(a.used-b.used)>1e-6||a.resetAt!==b.resetAt;
+function antigravityOrder(provider,old,history,now){
+ const marks={}, rows=[...primaryAntigravityWindows(old?.windows),...history].filter(w=>antiIds.includes(w.id)&&antigravityOrderingEvidence(w,now));
+ for(const id of antiIds){
+  const earlier=old?.antigravityOrder?.[id];
+  const valid=finite(earlier?.observedAt)&&earlier.observedAt>0&&earlier.observedAt<=now&&now-earlier.observedAt<15*60000&&
+    finite(earlier.resetAt)&&earlier.resetAt>now&&typeof earlier.conflicted==='boolean';
+  const matching=rows.filter(w=>w.id===id);
+  const at=matching.reduce((t,w)=>Math.max(t,w.observedAt),valid?earlier.observedAt:0);
+  if(!at)continue;
+  const same=matching.filter(w=>w.observedAt===at), retained=valid&&earlier.observedAt===at?earlier:null;
+  const resetAt=retained?.resetAt??same[0].resetAt;
+  marks[id]={observedAt:at,resetAt,conflicted:!!retained?.conflicted||same.some(w=>w.resetAt!==resetAt||conflicting(w,same[0]))};
+ }
+ // Source files cannot prove account identity. The watermark holds only
+ // actual times/conflict status, never a balance. Unknown stays unknown
+ // even when bounded forecast history loses the comparison sample.
+ let windows=provider.windows;
+ if(provider.status==='live')windows=windows.filter(w=>{
+  if(!antiIds.includes(w.id)||!antigravityOrderingEvidence(w,now))return true;
+  const mark=marks[w.id];
+  if(!mark||w.observedAt>mark.observedAt){marks[w.id]={observedAt:w.observedAt,resetAt:w.resetAt,conflicted:false};return true;}
+  if(w.observedAt<mark.observedAt||mark.conflicted)return false;
+  const same=rows.filter(x=>x.id===w.id&&x.observedAt===w.observedAt);
+  if(w.resetAt!==mark.resetAt||same.some(x=>conflicting(w,x))){mark.conflicted=true;return false;}
+  return same.length>0; // identical evidence is usable; an unknown equal-time value is not
+ });
+ return {...provider,windows,status:windows.length?provider.status:'unavailable',antigravityOrder:marks};
+}
 // The actual refresh entry point uses this pure function. Neither announcements nor
 // credit redemption reminders can become an input to a spending forecast.
-export function enrichProviders(providers,previous,history,now){return providers.map(p=>{
+export function enrichProviders(providers,previous,history,now,orderingHistory=history){return providers.map(p=>{
  const anti=p.id==='antigravity'&&p.status!=='demo';
  if(anti){
   const windows=primaryAntigravityWindows(p.windows);
   p={...p,windows,status:!windows.length?'unavailable':p.status==='stale'?'stale':windows.some(w=>now-w.observedAt>=15*60000)?'stale':p.status};
  }
  let what=p;
- const old=previous?.providers?.find(x=>x.id===p.id);
+ const old=anti&&previous?.updatedAt>now?null:previous?.providers?.find(x=>x.id===p.id);
  if(anti&&old?.primaryObservedAt>(p.primaryObservedAt??0)&&!old.windows?.length){
   p={...p,primaryObservedAt:old.primaryObservedAt,windows:[],status:'unavailable'};
   what=p;
@@ -131,6 +173,7 @@ export function enrichProviders(providers,previous,history,now){return providers
  if(kept?.length&&newest(kept)>Math.max(newest(p.windows),anti?(p.primaryObservedAt??0):0)){
   what={...p,banked:null,status:'stale',windows:kept.map(({plan,...w})=>w)};
  }
+ if(anti)what=antigravityOrder(what,old,orderingHistory,now);
  const bank=p.id==='codex'&&what.status==='live'?bankedPlan(what.windows.find(w=>w.durationMinutes===10080),what.banked,history,now):null;
  return {...what,windows:providerPlan(what.windows,history,now),bankPlan:bank};
 });}

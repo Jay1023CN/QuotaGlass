@@ -65,11 +65,60 @@ pub struct Readings {
     pub feeds: Feeds,
 }
 
+fn antigravity_history_shape(w:&Quota)->bool {
+    w.observed_at.is_finite()&&w.observed_at>0.&&w.reset_at.is_finite()&&w.reset_at>0.&&
+        (0.0..=100.0).contains(&w.used)&&(0.0..=100.0).contains(&w.remaining)&&
+        (w.used+w.remaining-100.).abs()<=1e-6&&!w.reset_unknown&&w.group.as_deref().is_none_or(|g|{
+            let group=g.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            matches!(group.as_str(),""|"gemini"|"gemini models")
+        })
+}
+fn antigravity_ordering_evidence(w:&Quota,now:f64)->bool {
+    antigravity_history_shape(w)&&crate::advice::fresh(w,now)
+}
+
+const ANTI_IDS:[&str;2]=["antigravity:Gemini Models:5h","antigravity:Gemini Models:7d"];
+fn conflicting(a:&Quota,b:&Quota)->bool {(a.used-b.used).abs()>1e-6||a.reset_at!=b.reset_at}
+fn anti_order(p:&mut Provider,old:Option<&Provider>,history:&[Quota],now:f64) {
+    let mut marks=std::collections::BTreeMap::<String,WindowOrder>::new();
+    let prior=old.map_or(&[][..],|p|p.windows.as_slice());
+    let rows:Vec<&Quota>=prior.iter().chain(history).filter(|w|ANTI_IDS.contains(&w.id.as_str())&&antigravity_ordering_evidence(w,now)).collect();
+    for id in ANTI_IDS {
+        let earlier=old.and_then(|p|p.antigravity_order.get(id)).filter(|m|
+            m.observed_at.is_finite()&&m.observed_at>0.&&m.observed_at<=now&&now-m.observed_at<15.*MINUTE&&m.reset_at.is_finite()&&m.reset_at>now);
+        let at=rows.iter().filter(|w|w.id==id).map(|w|w.observed_at).fold(earlier.map_or(0.,|m|m.observed_at),f64::max);
+        if at<=0. {continue;}
+        let same:Vec<&Quota>=rows.iter().copied().filter(|w|w.id==id&&w.observed_at==at).collect();
+        let retained=earlier.filter(|m|m.observed_at==at);
+        let reset_at=retained.map_or_else(||same[0].reset_at,|m|m.reset_at);
+        let conflicted=retained.is_some_and(|m|m.conflicted)||same.iter().any(|w|w.reset_at!=reset_at||conflicting(w,same[0]));
+        marks.insert(id.into(),WindowOrder{observed_at:at,reset_at,conflicted});
+    }
+    if p.status=="live" {
+        p.windows.retain(|w|{
+            if !ANTI_IDS.contains(&w.id.as_str())||!antigravity_ordering_evidence(w,now) {return true;}
+            let mark=marks.entry(w.id.clone()).or_default();
+            if w.observed_at>mark.observed_at {*mark=WindowOrder{observed_at:w.observed_at,reset_at:w.reset_at,conflicted:false};return true;}
+            if w.observed_at<mark.observed_at||mark.conflicted {return false;}
+            let same:Vec<&Quota>=rows.iter().copied().filter(|x|x.id==w.id&&x.observed_at==w.observed_at).collect();
+            if w.reset_at!=mark.reset_at||same.iter().any(|x|conflicting(w,x)) {mark.conflicted=true;return false;}
+            !same.is_empty() // no content evidence after history trim: wait for a newer observation
+        });
+    }
+    p.antigravity_order=marks;
+}
+
 pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], now: f64) -> State {
-    let previous = previous.unwrap_or_default().with_primary_antigravity(now);
+    let mut previous = previous.unwrap_or_default().with_primary_antigravity(now);
+    // A backwards wall clock cannot establish account chronology.
+    // Re-seed Antigravity only; do not compare against a future state.
+    let rolled_back=previous.updated_at>now;
+    if rolled_back {
+        if let Some(b)=previous.baseline.as_mut().and_then(|b|b.get_mut("antigravity")) {b.windows.clear();}
+    }
     let Readings { mut providers, feeds } = readings;
     for p in &mut providers {
-        let old = previous.providers.iter().find(|x| x.id == p.id);
+        let old = if p.id=="antigravity"&&rolled_back {None}else{previous.providers.iter().find(|x| x.id==p.id)};
         let evidence=|p:&Provider| {
             let open=sources::latest_open(&p.windows,now);
             if p.id=="antigravity" {p.primary_observed_at.filter(|t|t.is_finite()&&*t>0.&&*t<=now+MINUTE).unwrap_or(open).max(open)} else {open}
@@ -90,6 +139,10 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
             let at=carried.map_or(current_evidence,evidence);
             p.primary_observed_at=Some(at).filter(|at|*at>0.);
             p.windows=sources::primary_antigravity(&p.windows);
+            if carried.is_none() {anti_order(p,old,history,now);}else{
+                let status=std::mem::replace(&mut p.status,"stale".into());
+                anti_order(p,old,history,now);p.status=status;
+            }
             p.status=if p.windows.is_empty() {"unavailable"} else if carried.is_some()||p.windows.iter().any(|w|now-w.observed_at>=15.*MINUTE) {"stale"} else {"live"}.into();
         }
         if p.id == "codex" && p.status == "live" {
@@ -183,15 +236,16 @@ pub fn run(fetch: Fetch, query_gemini: bool) -> std::io::Result<()> {
     let history_file = data_dir().join("history.json");
     let mut history: Vec<Quota> = read_json(&history_file).unwrap_or_default();
     let before = history.clone();
-    history.retain(|w|!w.id.starts_with("antigravity:")||sources::primary_antigravity_id(&w.id));
+    history.retain(|w|!w.id.starts_with("antigravity:")||sources::primary_antigravity_id(&w.id)&&antigravity_history_shape(w)&&w.observed_at<=now);
+    let removed_history=before.len()!=history.len();
     history.extend(recent);
     let mut state = assemble(Readings { providers, feeds }, previous, &history, now);
     state.announced_at = if is_due { now } else { asked_at };
     for p in state.providers.iter().filter(|p| p.status == "live") {
-        history.extend(p.windows.iter().cloned());
+        history.extend(p.windows.iter().filter(|w|p.id!="antigravity"||antigravity_history_shape(w)&&w.observed_at<=now).cloned());
     }
     let history = prune_history(history, now);
-    if !says_the_same(&before, &history) {
+    if removed_history || !says_the_same(&before, &history) {
         write_json(&history_file, &history)?;
     }
     write_json(&state_file(), &state)
