@@ -49,6 +49,21 @@ fn numbers(version: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(numbers)
 }
 
+impl Update {
+    pub(crate) fn newer_than(&self, version: &str) -> bool {
+        matches!((numbers(&self.version), numbers(version)), (Some(a), Some(b)) if a > b)
+    }
+
+    pub(crate) fn same_payload(&self, other: &Update) -> bool {
+        self.version == other.version && self.digest == other.digest
+    }
+}
+
+#[cfg(any(windows, test))]
+mod staged;
+#[cfg(windows)]
+pub(crate) use staged::Candidate;
+
 /// The newest release that has a file for Windows, if it is newer than what is installed.
 pub fn newest(releases: &[u8], installed: &str) -> Answer {
     let Ok(releases) = serde_json::from_slice::<Vec<Release>>(releases) else { return Answer::Failed };
@@ -208,15 +223,18 @@ mod swap {
         start("--check-update")
     }
 
-    pub fn start_download() -> Result<Child> {
-        start("--download-update")
+    pub(crate) fn start_download(update: &Update) -> Result<(Child, Candidate)> {
+        use std::os::windows::process::CommandExt;
+        let candidate = Candidate::reserve(&folder())?;
+        let child = Command::new(std::env::current_exe()?).arg("--download-update")
+            .arg(&update.version).arg(&update.digest).arg(candidate.token()).creation_flags(0x0800_0000).spawn()?;
+        Ok((child, candidate))
     }
 
     pub fn check() -> Result<()> {
         end_children_with_me();
         fs::create_dir_all(folder())?;
-        // Left from the last update.
-        let _ = fs::remove_file(staged());
+        // Discovery never changes a verified staged payload.
         // Tests look what happens without it.
         let has_api = std::env::var_os("QUOTAGLASS_WITHOUT_API").is_none();
         let releases = has_api.then(|| fetch("api.github.com", &format!("/repos/{REPOSITORY}/releases?per_page=20"))).flatten();
@@ -250,19 +268,36 @@ mod swap {
         Some(newest_listed_on_pages(&String::from_utf8_lossy(&list), &installed, checked, files_for))
     }
 
-    pub fn download() -> Result<()> {
+    pub fn download(version: &str, digest: &str, token: &str) -> Result<()> {
         end_children_with_me();
         let Answer::Found(update) = answer() else { return Err(Error::other("nothing to fetch")) };
+        // A worker must download the exact release chosen by its parent, not a
+        // different answer.json written between discovery and worker start.
+        if update.version != version || update.digest != digest || !update.newer_than(&installed()) {
+            return Err(Error::other("update selection changed"));
+        }
         let file = fetch_release_asset("github.com", &format!("/{REPOSITORY}/releases/download/{}/{ASSET}", update.tag))
             .ok_or_else(|| Error::other("not reachable"))?;
         if sha256(&file).as_deref() != Some(update.digest.as_str()) {
             return Err(Error::other("not the file that was released"));
         }
-        fs::write(staged(), file)
+        staged::write(&folder(), token, &file)
+    }
+
+    pub(crate) fn publish_download(candidate: Candidate, update: &Update) -> Result<()> {
+        // The tray calls this only after a successful worker exit.
+        candidate.publish(&staged(), &update.digest, sha256)
+    }
+
+    pub fn staged_matches(update: &Update) -> bool {
+        staged::matches(&staged(), &update.digest, sha256)
     }
 
     /// Hand over to the new program, which waits for this one to leave.
-    pub fn start_install() -> Result<()> {
+    pub fn start_install(update: &Update) -> Result<()> {
+        if !staged_matches(update) {
+            return Err(Error::other("staged update no longer matches"));
+        }
         let me = std::env::current_exe()?;
         // Better to find out now, while there is still a panel to say so on.
         let trial = me.with_extension("trial");

@@ -221,7 +221,7 @@ struct Note {
 /// What a short run of this program is doing about updates.
 enum Job {
     Check { asked: bool },
-    Download { asked: bool },
+    Download { asked: bool, update: Update, candidate: updates::Candidate, check_after: bool },
 }
 
 #[derive(Default)]
@@ -264,8 +264,11 @@ struct App {
     looks: u32,
     job: Option<(Child, Job)>,
     found: Option<Update>,
-    /// The new version is downloaded and checked.
-    is_ready: bool,
+    /// Exact metadata for the verified staged file, separate from discovery.
+    ready: Option<Update>,
+    /// A failed handoff can be attempted explicitly, or after a later check.
+    auto_install_paused: bool,
+    installing: bool,
     /// Where the pointer last was on the screen. Windows also tells of moves that are none.
     pointed: (i32, i32),
     is_in_menu: bool,
@@ -352,7 +355,9 @@ impl App {
             looks: 0,
             job: None,
             found: None,
-            is_ready: false,
+            ready: None,
+            auto_install_paused: false,
+            installing: false,
             pointed: (0, 0),
             is_in_menu: false,
             resting: None,
@@ -806,15 +811,16 @@ impl App {
     // ---- Updates ----
 
     fn check_for_update(&mut self, asked: bool) {
-        if self.still() {
+        if self.still() || self.installing {
             return;
         }
-        if self.is_ready {
-            return if asked { self.install() };
-        }
+        self.resting = None;
         match &mut self.job {
             // One is on its way already; now someone waits for it.
-            Some((_, Job::Check { asked: before } | Job::Download { asked: before })) => *before |= asked,
+            Some((_, Job::Check { asked: before })) => *before |= asked,
+            // An explicit request to check the latest release while an older
+            // download is in flight must not turn that download into an install.
+            Some((_, Job::Download { check_after, .. })) => *check_after |= asked,
             None => self.job = updates::start_check().ok().map(|child| (child, Job::Check { asked })),
         }
         if asked {
@@ -824,10 +830,12 @@ impl App {
 
     /// Whoever asked for an update hears at once what is going on.
     fn tell_progress(&mut self) {
-        let text = match (&self.job, &self.found) {
-            (Some((_, Job::Download { .. })), Some(update)) => format!("正在下载 {}，装好会自己回来", update.version),
+        let text = match (&self.job, &self.ready) {
+            (Some((_, Job::Download { update, check_after: true, .. })), _) => format!("正在下载 {}，随后检查最新版本", update.version),
+            (Some((_, Job::Download { update, .. })), _) => format!("正在下载 {}，装好会自己回来", update.version),
             (Some(_), _) => "正在检查更新".into(),
-            (None, _) => "更新没有开始，稍后再试".into(),
+            (None, Some(update)) => format!("更新没有开始，已保留 {}，稍后再试", update.version),
+            (None, None) => "更新没有开始，稍后再试".into(),
         };
         self.tell(About::Card, &text);
     }
@@ -835,9 +843,24 @@ impl App {
     fn job_done(&mut self) {
         let Some((mut child, job)) = self.job.take() else { return };
         let went_well = child.wait().is_ok_and(|status| status.success());
+        if self.installing { return; }
+        self.resting = None;
         match job {
             Job::Check { asked } => match if went_well { updates::answer() } else { Answer::Failed } {
                 Answer::Found(update) => {
+                    if self.ready.as_ref().is_some_and(|old| !update.newer_than(&old.version)) {
+                        // Same or older releases cannot replace a verified file.
+                        self.found = self.ready.clone();
+                        if asked {
+                            self.install();
+                        } else if self.ready.as_ref().is_some_and(|old| self.settings.tried != old.version) {
+                            self.auto_install_paused = false;
+                            if !self.settings.manual_updates {
+                                unsafe { SetCoalescableTimer(self.main, RESTING, 10_000, None, 2_000) };
+                            }
+                        }
+                        return;
+                    }
                     let version = update.version.clone();
                     self.found = Some(update);
                     // One that did not start here is not tried again by itself.
@@ -850,30 +873,70 @@ impl App {
                         self.show_capsule();
                     }
                 }
-                Answer::Current if asked => self.tell(About::Notes, &format!("已经是最新版 {}", updates::installed())),
-                Answer::Failed if asked => self.tell(About::Card, "连不上 GitHub，稍后再试"),
+                Answer::Current => {
+                    self.found = self.ready.clone();
+                    if asked {
+                        if let Some(update) = &self.ready {
+                            self.tell(About::Card, &format!("没有发现更高的 Windows 版本，已保留 {}，可安装已下载版本", update.version));
+                        } else {
+                            self.tell(About::Notes, &format!("已经是最新版 {}", updates::installed()));
+                        }
+                    }
+                }
+                Answer::Failed if asked => {
+                    let text = self.ready.as_ref().map_or_else(|| "连不上 GitHub，稍后再试".into(),
+                        |update| format!("无法检查最新版，已保留 {}，可安装已下载版本", update.version));
+                    self.tell(About::Card, &text);
+                }
                 _ => {}
             },
-            Job::Download { asked: true } if went_well => self.install(),
-            Job::Download { .. } if went_well => {
-                self.is_ready = true;
-                self.resting = None;
-                unsafe { SetCoalescableTimer(self.main, RESTING, 10_000, None, 2_000) };
+            Job::Download { asked, update, candidate, check_after } => {
+                // A failed/aborted child never publishes the candidate. The
+                // tray alone verifies its bytes and atomically replaces the stage.
+                let published = went_well && updates::publish_download(candidate, &update).is_ok();
+                if published {
+                    self.ready = Some(update);
+                    self.auto_install_paused = false;
+                    if check_after || !asked {
+                        unsafe { SetCoalescableTimer(self.main, RESTING, 10_000, None, 2_000) };
+                    }
+                } else if self.ready.as_ref().is_some_and(|old| !updates::staged_matches(old)) {
+                    // If anything else changed the staged file, don't keep metadata
+                    // for bytes that are no longer there.
+                    self.ready = None;
+                }
+                if check_after {
+                    // The latest request supersedes the earlier install intent.
+                    self.check_for_update(true);
+                } else if published && asked {
+                    self.install();
+                } else if !published && asked {
+                    let text = self.ready.as_ref().map_or_else(|| "新版本没有下载完整，稍后再试".into(),
+                        |old| format!("新版本没有下载完整，已保留 {}，可安装已下载版本", old.version));
+                    self.tell(About::Card, &text);
+                }
             }
-            Job::Download { asked: true } => self.tell(About::Card, "新版本没有下载完整，稍后再试"),
-            // The next look is in half a day.
-            Job::Download { .. } => {}
         }
     }
 
     fn download(&mut self, asked: bool) {
-        if self.is_ready {
-            return self.install();
-        }
+        if self.still() || self.installing { return; }
         if self.job.is_some() {
-            return self.check_for_update(asked);
+            if asked { self.tell_progress(); }
+            return;
         }
-        self.job = updates::start_download().ok().map(|child| (child, Job::Download { asked }));
+        let Some(update) = self.found.clone() else {
+            if asked { self.check_for_update(true); }
+            return;
+        };
+        if let Some(old) = &self.ready {
+            if !update.newer_than(&old.version) {
+                if asked && update.same_payload(old) { self.install(); }
+                return;
+            }
+        }
+        self.resting = None;
+        self.job = updates::start_download(&update).ok().map(|(child, candidate)| (child, Job::Download { asked, update, candidate, check_after: false }));
         if asked {
             self.tell_progress();
         }
@@ -881,15 +944,20 @@ impl App {
 
     /// A new version takes over once the card has been closed, still and without the pointer for a minute.
     fn install_if_resting(&mut self) {
-        if !self.is_ready || self.settings.manual_updates {
+        if self.ready.is_none() || self.settings.manual_updates || self.installing || self.auto_install_paused ||
+            self.ready.as_ref().is_some_and(|update| self.settings.tried == update.version) {
             unsafe { KillTimer(self.main, RESTING) };
+            self.resting = None;
+            return;
+        }
+        if self.job.is_some() {
             self.resting = None;
             return;
         }
         let mut pointer = POINT::default();
         unsafe { GetCursorPos(&mut pointer) };
         let is_at = |r: RECT| (r.left..r.right).contains(&pointer.x) && (r.top..r.bottom).contains(&pointer.y);
-        let is_used = self.popup.is_some() || self.letter.is_some() || self.capsule.is_some() || self.refresh.is_some() || system::is_busy()
+        let is_used = self.is_in_menu || self.popup.is_some() || self.letter.is_some() || self.capsule.is_some() || self.refresh.is_some() || system::is_busy()
             || self.pinned.as_ref().is_some_and(|p| p.is_open() || p.is_held() || p.is_moving() || is_at(p.frame()));
         if is_used {
             self.resting = None;
@@ -898,18 +966,33 @@ impl App {
         }
     }
 
-    /// Everything stops here and comes back as the new version.
+    /// Everything stops here and comes back as the verified, staged version.
     fn install(&mut self) {
-        if self.still() {
+        if self.still() || self.installing { return; }
+        if self.job.is_some() {
+            self.tell_progress();
             return;
         }
-        let Some(update) = &self.found else { return };
-        self.is_ready = false;
-        match updates::attempt_install(
+        let Some(update) = self.ready.take() else { return };
+        let attempt = updates::attempt_install(
             &mut self.settings, &update.version, |settings| &mut settings.tried,
-            |settings| write_json(&settings_file(), settings), updates::start_install,
-        ) {
-            updates::InstallAttempt::Started => unsafe { PostQuitMessage(0) },
+            |settings| write_json(&settings_file(), settings), || updates::start_install(&update),
+        );
+        if attempt == updates::InstallAttempt::Started {
+            self.installing = true;
+            unsafe { PostQuitMessage(0) };
+            return;
+        }
+        // Preserve a still-verified payload for an explicit retry, but avoid
+        // hammering a failed save/spawn on every idle tick.
+        if updates::staged_matches(&update) {
+            self.ready = Some(update);
+        }
+        self.auto_install_paused = true;
+        self.resting = None;
+        unsafe { KillTimer(self.main, RESTING) };
+        match attempt {
+            updates::InstallAttempt::Started => unreachable!(),
             updates::InstallAttempt::CouldNotRecord => self.tell(About::Card, "更新状态无法保存，稍后再试"),
             updates::InstallAttempt::CouldNotStart => self.tell(About::Card, "新版本暂时没有启动，稍后再试"),
             updates::InstallAttempt::CouldNotRestore => self.tell(About::Card, "新版本没有启动，旧的更新状态暂时无法保存，稍后再试"),
@@ -1387,12 +1470,12 @@ impl App {
                 self.save();
                 if !self.settings.manual_updates {
                     self.check_for_update(false);
-                    if self.is_ready {
+                    if self.ready.is_some() {
                         unsafe { SetCoalescableTimer(self.main, RESTING, 10_000, None, 2_000) };
                     }
                 }
             }
-            17 => self.download(true),
+            17 => if self.ready.is_some() { self.install(); } else { self.download(true); },
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             20..=23 => {
                 self.settings.zoom = Some(SIZES[command as usize - 20].0);
@@ -1621,10 +1704,10 @@ fn show_menu(owner: HWND) {
     }) else {
         return;
     };
-    let Some((in_front, show_all, rings_only, text_style, auto_update, glass, mood, follows, found, active_theme, mute_reminders)) = with_app(|app| {
+    let Some((in_front, show_all, rings_only, text_style, auto_update, glass, mood, follows, found, ready, active_theme, mute_reminders)) = with_app(|app| {
         let s = &app.settings;
         let active_theme = THEMES.iter().position(|t| t.matches(s.background, s.background_follows, s.glass(), s.rings_only, s.text_style.color, &s.ring_colors));
-        (s.in_front, s.show_all, s.rings_only, s.text_style, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()), active_theme, s.mute_quota_reminders)
+        (s.in_front, s.show_all, s.rings_only, s.text_style, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()), app.ready.as_ref().map(|u| u.version.clone()), active_theme, s.mute_quota_reminders)
     })
     else {
         return;
@@ -1652,10 +1735,11 @@ fn show_menu(owner: HWND) {
         // The first two commands are the glance-and-go actions. Everything else is grouped
         // by intent, not by how many settings the card happens to support.
         add(menu, 1, "刷新额度	F5", false, !busy);
-        if let Some(version) = found {
-            add(menu, 17, &format!("立即更新到 {version}"), false, true);
-        } else {
-            add(menu, 14, "立即更新", false, !still);
+        add(menu, 14, if found.is_some() || ready.is_some() { "检查最新版本" } else { "立即更新" }, false, !still);
+        if let Some(version) = ready {
+            add(menu, 17, &format!("安装已下载 {version}"), false, !still);
+        } else if let Some(version) = found {
+            add(menu, 17, &format!("立即更新到 {version}"), false, !still);
         }
         line(menu);
 

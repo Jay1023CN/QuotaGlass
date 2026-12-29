@@ -27,8 +27,13 @@ fn main() -> std::process::ExitCode {
             }
         }
         Some("--check-update") if updates::check().is_err() => return 1.into(),
-        Some("--download-update") if updates::download().is_err() => return 1.into(),
-        Some("--check-update" | "--download-update") => {}
+        Some("--download-update") => {
+            let Some(((version, digest), token)) = arguments.get(1).zip(arguments.get(2)).zip(arguments.get(3)) else { return 1.into() };
+            if updates::download(version, digest, token).is_err() {
+                return 1.into();
+            }
+        }
+        Some("--check-update") => {}
         Some("--refresh") => {
             if refresh::run(system::fetch, arguments.iter().any(|arg| arg == "--gemini")).is_err() {
                 return 1.into();
