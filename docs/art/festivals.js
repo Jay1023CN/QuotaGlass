@@ -39,10 +39,9 @@ const cake=[...Array.from({length:10},(_,i)=>O('#eda14f',3*Math.sin(i*.6283),-3*
 const wheel=['#ff86a8',G,'#5fd6a0',BL].flatMap((c,i)=>mv([P(c,'M 0 0 L 0 -3.9 C 2.6 -4 3.6 -1.9 0 0 Z')],0,0,1,i*Math.PI/2)).concat([O(W,0,0,.75)]);
 const candy=c=>[rp(c,[[-1.8,0],[-4.7,-2],[-4.2,0],[-4.7,2]],.4),rp(c,[[1.8,0],[4.7,-2],[4.2,0],[4.7,2]],.4),O(c,0,0,2.6),S('#ffffff',.95,'M -.4 -1.8 C .7 -.8 .7 .8 -.4 1.8')];
 const puff=[P('#dfe8ff','M -3.9 2.5 C -5.6 2.5 -5.6 0 -3.9 -.1 C -3.7 -2.2 -1.2 -2.8 -.2 -1.4 C 1.2 -2.9 3.6 -1.7 3.5 .1 C 5.4 0 5.4 2.5 3.8 2.5 Z'),P(W,'M -3.9 1.7 C -5.2 1.7 -5.2 0 -3.9 -.1 C -3.7 -2.2 -1.2 -2.8 -.2 -1.4 C 1.2 -2.9 3.6 -1.7 3.5 .1 C 4.8 .1 4.8 1.7 3.6 1.7 Z')];
-const pop=(c,m)=>[...Array.from({length:6},(_,i)=>{const t=i*Math.PI/3;return S(c,1.3,`M ${f(2.1*Math.sin(t))} ${f(-2.1*Math.cos(t))} L ${f(4.1*Math.sin(t))} ${f(-4.1*Math.cos(t))}`)}),O(m,0,0,1.15)];
 const st2=[rstar('#ffe08a',0,.1,4.5,2.3,.6),rstar('#f4412f',0,.1,2.9,1.4,.35)];
 const st=(c,k=1)=>[rstar(c,0,.1,3.7*k,1.75*k,.45*k)];
-const gl=c=>[L.star(c,0,0,4,4.6,1.25)];
+const gl=c=>[L.star(c,0,0,4,4.8,1.6)];
 const heart=[P('#ff6b90','M 0 3.4 C -6 -.4 -3.6 -4.8 0 -1.9 C 3.6 -4.8 6 -.4 0 3.4 Z'),P('#ffc2d2','M -2.5 -.6 C -2.7 -1.8 -1.9 -2.3 -1.2 -2.2 C -1.7 -1.7 -1.8 -1.2 -1.8 -.6 Z')];
 const flo=(c,ci)=>fl(0,0,4.3,c,ci,G2);
 const tieB=mv([...two(s=>[P(BL,`M 0 -.6 C ${s*1.8} -1.2 ${s*3} -2.8 ${s*4.2} -2.6 C ${s*5} -2.4 ${s*5} 2.4 ${s*4.2} 2.6 C ${s*3} 2.8 ${s*1.8} 1.2 0 .6 Z`)]),rbox('#e2f3ff',-1,-1.2,2,2.4,.6)],0,0,.95);
@@ -57,4 +56,4 @@ const egg=(c,k)=>[P(c,eggP),k==0?S(W,.75,'M -2.4 -1.1 L 2.4 -1.1 M -2.8 1.5 L 2.
 module.exports={rp,rbox,rstar,all:{
  春节:[fu,[lan(RED,'#ffa08c'),lan('#ffb83d','#ffe2a0')]],除夕:[strand,[ingot,mv(cr(0,0,.5),0,0,.95)]],元宵:[rabbit,[lan('#ff9a3d','#ffd2a0'),rice('#e9eefc',W),lan(RED,'#ffa08c'),rice('#e9eefc',W)]],
  端午:[mv(boat,-1.5),[zz,sach]],中秋:[mv(moon,.8),[cake,osm]],儿童节:[balloons,[wheel,candy('#ff9dba'),wheel,candy('#ffd24d')]],国庆:[ribbon,[st(G,1.08),st2]],元旦:[sun,[gl(G),puff]],
- '12月31日':[works,[pop(G,W),pop('#ffb3bf',W),pop('#a6deff',W),pop('#ffb3bf',W)]],父亲节:[mv(hat,-1),[tieB,tieL]],母亲节:[bouquet,[heart,flo('#ffb1c8','#ff86a8')]],感恩节:[turkey,[leaf('#ff8a3d'),acorn,leaf('#ff7a4d'),acorn]],冬至:[mv(bowl,-.9),[dump,rice('#ffb7c9','#ffd2de'),dump,rice('#e9eefc',W)]],复活节:[ears,[egg('#a8e6b0',0),egg('#ffe58a',1),egg('#ffb3d1',2),egg('#a9d4ff',0)]]}};
+ '12月31日':[works,[gl(G),gl(W),gl('#a6deff'),gl(W)]],父亲节:[mv(hat,-1),[tieB,tieL]],母亲节:[bouquet,[heart,flo('#ffb1c8','#ff86a8')]],感恩节:[turkey,[leaf('#ff8a3d'),acorn,leaf('#ff7a4d'),acorn]],冬至:[mv(bowl,-.9),[dump,rice('#ffb7c9','#ffd2de'),dump,rice('#e9eefc',W)]],复活节:[ears,[egg('#a8e6b0',0),egg('#ffe58a',1),egg('#ffb3d1',2),egg('#a9d4ff',0)]]}};
