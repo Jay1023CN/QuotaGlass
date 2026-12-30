@@ -112,7 +112,7 @@ pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, dr
         }
         Layout::Hero => {
             let scale = if dress.is_hung { 1.03 } else { 1.13 };
-            new(76.0, 86.0, scale, 0.0, -16.5, 16.5, 4.2, 24.8, 1.0, 144.0, 86.0 - ROW * rows as f64 / 2.0)
+            new(76.0, 86.0, scale, 0.0, -16.5, 16.5, 4.2, 24.8, 1.0, 147.0, 86.0 - ROW * rows as f64 / 2.0)
         }
         Layout::Gauge => {
             let scale = if dress.is_hung { 1.04 } else { 1.15 };

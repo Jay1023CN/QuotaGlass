@@ -169,6 +169,8 @@ function MenuClick($m, $x, $y) {
     [void][Look.User]::SetCursorPos(($m.Left + [Math]::Round($x * $dpi)), ($m.Top + [Math]::Round($y * $dpi)))
     Start-Sleep -Milliseconds 80; Press; Release; Start-Sleep -Milliseconds 400
 }
+# Unlike "Show desktop", which would put the card away with the rest until another program starts.
+function ClearDesktop { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2 }
 function ShowDesktop { [Look.User]::keybd_event(0x5B, 0, 0, [IntPtr]::Zero); Key 0x44; [Look.User]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); Start-Sleep 2 }
 function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
 function Settings($json) { Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') $json }
@@ -303,7 +305,7 @@ Stop $other; Stop $p
 }
 if (Runs 'hand') {
 # Everything from here is in points from the card's corner, at the standard size.
-Wallpaper $bright; CloseMessage; ShowDesktop
+Wallpaper $bright; CloseMessage; ClearDesktop
 $corner = 300, 60
 Settings '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true,"zoom":1}'
 $p = Start-Process $Program -PassThru
@@ -594,7 +596,7 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
 }
 if (Runs 'pictures') {
 # The machine's own console would lie on the card.
-Wallpaper $bright; CloseMessage; ShowDesktop
+Wallpaper $bright; CloseMessage; ClearDesktop
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
 foreach ($name in '展开明细', '快用完了') {
     $p = Start-Process $Program -ArgumentList '--state', (Scenario $name) -PassThru

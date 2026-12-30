@@ -60,7 +60,7 @@ struct Spot {
             switch arrangement {
             case .spotlight:
                 (x, y, scale) = (75, 82, isDressed ? 1.03 : 1.13)
-                words = NSPoint(x: 68, y: -Self.row * Double(rows) / 2)
+                words = NSPoint(x: 71, y: -Self.row * Double(rows) / 2)
                 (logoY, logoSize, figureY, figureSize) = (-16, 16.5, 6, 25.5)
             case .gauges:
                 (y, scale) = (79, isDressed ? 1.04 : 1.15)
