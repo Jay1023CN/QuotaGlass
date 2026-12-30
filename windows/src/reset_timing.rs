@@ -149,7 +149,7 @@ pub(crate) fn schedule_timing(id:&str,next:&Value,last:&Value,latest_at:Option<f
         latest_url!=[&next["source"]["url"],&next["tweet_url"],&next["url"]].into_iter().find_map(Value::as_str)&&
         (next["reset_type"]=="regular"||next["reset_type"].is_null()&&next["type"]=="regular")&&
         next["status"].as_str().is_some_and(|s|["scheduled","announced","confirmed"].contains(&s))&&clocks(&words).is_empty(){
-        let candidates:Vec<_>=texts(last).into_iter().filter(|t|!has_by(t)&&!approximate(t)).flat_map(clocks)
+        let candidates:Vec<_>=texts(last).into_iter().filter(|t|!has_by(t)&&!approximate(t)&&!denies_reset(t)).flat_map(clocks)
             .filter(|c|["pst","pdt","pt"].contains(&c.zone)).collect();
         if let [c]=candidates.as_slice(){
             let actual=latest_at.and_then(|t|local_day(t,"pt"));
