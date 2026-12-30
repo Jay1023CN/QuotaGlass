@@ -98,7 +98,7 @@ if (@($saved.announcements.PSObject.Properties).Count -ne 3) { throw 'An announc
 $saved.announcedAt -= 240000; $saved | ConvertTo-Json -Depth 20 | Set-Content $state -Encoding utf8NoBOM
 Start-Process $Program -ArgumentList '--refresh' -Wait
 if ((Announced) -le $news) { throw 'The announcement pages are not asked again' }
-$env:QUOTAGLASS_DISABLE_RESET_FEED = '1'; Start-Process $Program -ArgumentList '--refresh' -Wait; $env:QUOTAGLASS_DISABLE_RESET_FEED = $null
+$env:QUOTAGLASS_DISABLE_RESET_FEED = '1'; Start-Process $Program -ArgumentList '--refresh' -Wait
 if (@((Get-Content $state -Raw | ConvertFrom-Json).announcements.PSObject.Properties).Count) { throw 'The announcement pages cannot be switched off' }
 Start-Sleep 6
 "Antigravity on the card: $before, a little later $after, asked $times times"
