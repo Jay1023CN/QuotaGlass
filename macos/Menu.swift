@@ -303,7 +303,7 @@ func drawSmallCard(_ backdrop: Backdrop, in rect: NSRect, radius: Double, opacit
     let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
     NSGraphicsContext.saveGraphicsState()
     shape.addClip()
-    let depth = backdrop == .deep ? (0x263A8D, 0x111E4D) : (0x3B4390, 0x24246A)
+    let depth = backdrop == .deep ? (0x263CA8, 0x131C5E) : (0x3B4390, 0x24246A)
     NSGradient(starting: NSColor(hex: depth.0).withAlphaComponent(opacity), ending: NSColor(hex: depth.1).withAlphaComponent(opacity))!
         .draw(in: rect, angle: 70)
     let ids = ["codex", "claude", "antigravity"]

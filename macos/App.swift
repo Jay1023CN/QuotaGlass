@@ -142,9 +142,11 @@ final class GlassPanel: NSPanel {
 
     func applyGlass(_ style: GlassStyle) {
         if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
-            glass.style = style == .clear ? .clear : .regular
-            // The system's own dark glass is right as it is; only the ends of the range need help.
-            glass.tintColor = style == .regular ? nil : .black.withAlphaComponent(style == .shaded ? 0.3 : 0.2)
+            // The frosted style darkens and greys what is behind it. Clear glass keeps its colors, and the light lays
+            // enough blue in it for the text.
+            glass.style = style == .shaded ? .regular : .clear
+            glass.tintColor = style == .shaded ? .black.withAlphaComponent(0.3) : nil
+            view.light?.water = style == .clear ? .shallow : style == .regular ? .full : .none
         } else if let blur = pane.subviews.first as? NSVisualEffectView {
             switch style {
             case .clear: blur.alphaValue = 0.45

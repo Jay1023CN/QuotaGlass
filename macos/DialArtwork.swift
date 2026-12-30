@@ -406,6 +406,11 @@ final class LightView: NSView {
     var backdrop = Backdrop.purple {
         didSet { if backdrop != oldValue { dress() } }
     }
+    /// How much blue lies in the glass. Frosted glass brings its own dark and needs none; clear glass does.
+    enum Water { case none, shallow, full }
+    var water = Water.none {
+        didSet { if water != oldValue { dress() } }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -434,16 +439,24 @@ final class LightView: NSView {
         }
         fill(sheen, [(.paper, 0.1), (.paper, 0.03), (.paper, 0)], at: [0, 0.3, 0.55])
         if backdrop != .deep {
-            fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
+            switch water {
+            case .none: fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
+            case .shallow: fill(depth, [(NSColor(hex: 0x2A2FA8), 0.38), (NSColor(hex: 0x1A1A78), 0.54)], at: [0, 1])
+            case .full: fill(depth, [(NSColor(hex: 0x2A2FA8), 0.58), (NSColor(hex: 0x1A1A78), 0.74)], at: [0, 1])
+            }
             fill(rim, [(.paper, 0.6), (.paper, 0.16), (.paper, 0.1), (.paper, 0.3)], at: [0, 0.35, 0.7, 1])
         } else {
-            fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
+            switch water {
+            case .none: fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
+            case .shallow: fill(depth, [(NSColor(hex: 0x2440C0), 0.5), (NSColor(hex: 0x121A60), 0.64)], at: [0, 1])
+            case .full: fill(depth, [(NSColor(hex: 0x2440C0), 0.68), (NSColor(hex: 0x121A60), 0.8)], at: [0, 1])
+            }
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
         for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }
     }
 
-    private var strength: Double { backdrop == .deep ? 0.52 : 0.46 }
+    private var strength: Double { backdrop != .deep ? 0.46 : water == .none ? 0.52 : 0.68 }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -475,7 +488,7 @@ final class LightView: NSView {
             light.opacity = Float(dial.strength * (lit == nil || lit == dial.provider ? 1 : Self.partners[lit!] == dial.provider ? 0.9 : 0.7))
         }
         pool.opacity = lit == nil ? 0 : 0.73
-        depth.opacity = lit == nil ? 1 : 0.3
+        depth.opacity = lit == nil || water != .none ? 1 : 0.3
         if let lit {
             if poolColor != lit {
                 // From one provider to the next, the light goes over instead of jumping.
