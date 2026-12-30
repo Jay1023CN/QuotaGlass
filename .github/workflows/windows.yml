@@ -37,6 +37,8 @@ jobs:
           cargo run --release --example gallery -- tests/situations ../out/gallery 2
           cargo run --release --example gallery -- tests/situations ../out/gallery-white 2 white
           cargo run --release --example gallery -- tests/situations ../out/gallery-dark 2 dark
+          # Large ones for the README.
+          cargo run --release --example gallery -- tests/situations ../out/gallery-large 4 --only-first
       - name: Run it on a desktop
         shell: pwsh
         run: ./tests/look.ps1 -Program (Resolve-Path target/release/QuotaGlass.exe) -Scenarios (Resolve-Path tests/situations) -Out ../out/desktop

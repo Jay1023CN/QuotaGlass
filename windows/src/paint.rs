@@ -743,6 +743,28 @@ impl Canvas {
         }
     }
 
+    /// Lines through these points, with round ends and corners. Where they meet, nothing is painted twice. In pixels.
+    pub fn trace(&mut self, paths: &[Vec<(f64, f64)>], width: f64, color: [f64; 3], alpha: f64) {
+        let reach = width / 2.0 + 1.0;
+        let ends = |of: fn(&(f64, f64)) -> f64, limit: usize| {
+            let (low, high) = paths.iter().flatten().map(of).fold((f64::MAX, f64::MIN), |(low, high), v| (low.min(v), high.max(v)));
+            ((low - reach).max(0.0) as usize)..((high + reach).ceil().max(0.0) as usize).min(limit)
+        };
+        for y in ends(|p| p.1, self.height) {
+            for x in ends(|p| p.0, self.width) {
+                let distance = paths.iter().flat_map(|path| path.windows(2)).fold(f64::MAX, |least, pair| {
+                    let ((dx, dy), (px, py)) = ((pair[1].0 - pair[0].0, pair[1].1 - pair[0].1), (x as f64 + 0.5 - pair[0].0, y as f64 + 0.5 - pair[0].1));
+                    let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+                    least.min((px - t * dx).hypot(py - t * dy))
+                });
+                let cover = (width / 2.0 - distance + 0.5).clamp(0.0, 1.0) * width.min(1.0);
+                if cover > 0.0 {
+                    self.blend(x, y, color, cover * alpha);
+                }
+            }
+        }
+    }
+
     /// Part of a circle, clockwise between two angles, with round ends. In pixels.
     fn arc(&mut self, (x, y): (f64, f64), radius: f64, (from, to): (f64, f64), width: f64, color: [f64; 3], alpha: f64) {
         let reach = radius + width / 2.0 + 1.0;

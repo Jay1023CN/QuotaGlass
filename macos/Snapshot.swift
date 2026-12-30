@@ -756,8 +756,12 @@ enum Metrics {
 /// around the ring or bends its marks.
 struct Festival {
     /// What hangs around the ring, and flies about when the card is shaken.
-    enum Charm { case bulb, lantern, glint, heart, coin, snow, flower, tie, leaf, dumpling, egg, mark, glyphs(String) }
-    enum Crown { case star, ears, rabbit, bloom, hat, leaves, bowl, moon }
+    enum Charm {
+        case bulb, glint, heart, coin, snow, mark, glyphs(String)
+        /// The drawings of this day, each in its turn.
+        case drawn(String)
+    }
+    enum Crown { case star, ears, moon, drawn(String) }
     enum Shape {
         case ring, heart, crescent, wave
         /// Every nth mark is longer.
@@ -790,35 +794,30 @@ struct Festival {
         if moon.isLeapMonth != true {
             switch (moon.month, moon.day) {
             case (1, 1): return springFestival
-            case (1, 15): return Festival(name: "元宵", palette: [0xFFB347, 0xFF6B4A], hangs: .lantern, shaken: .lantern)
-            case (5, 5): return Festival(
-                name: "端午", palette: [0x4FD08A, 0xFF6B5E, 0xFFFFFF, 0x5AA9FF, 0xFFD24D], hangs: .bulb, shape: .wave
-            )
+            case (1, 15): return drawn("元宵")
+            case (5, 5): return drawn("端午", shape: .wave)
             case (7, 7): return Festival(name: "七夕", palette: [0xFF7AB8, 0xC89BFF], shape: .heart, shaken: .heart)
-            case (8, 15): return Festival(name: "中秋", palette: [0xFFE08A, 0xFFF1C2], crown: .moon, shape: .crescent, shaken: .glint)
+            case (8, 15): return drawn("中秋", shape: .crescent)
             case (9, 9): return Festival(name: "重阳", palette: [0xFFB52E, 0xFFDD66], shape: .rays(2), shaken: .coin)
             default: break
             }
         }
         if let moving = moving(day) { return moving }
         switch (day.month, day.day) {
-        case (1, 1): return Festival(name: "元旦", palette: [0xFFD96B, 0xFFFFFF], hangs: .glint, shaken: .glint)
+        case (1, 1): return drawn("元旦")
         case (2, 14): return Festival(name: "情人节", palette: [0xFF4D7D, 0xFF9DB8], shape: .heart, shaken: .heart)
         case (3, 14): return Festival(name: "π 日", palette: [0xFFFFFF, 0x9FD8FF], shape: .digits(pi), shaken: .glyphs(pi))
         case (4, 1): return Festival(name: "愚人节", palette: [0xFFFFFF, 0xFFD24D], reversed: true, shaken: .glyphs("??!"))
         case (5, 1): return Festival(name: "劳动节", palette: [0xFFC02E, 0xFFE27A], shape: .rays(6), shaken: .coin)
-        case (6, 1):
-            return Festival(
-                name: "儿童节", palette: [0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], hangs: .bulb, shape: .wave, shaken: .bulb
-            )
-        case (10, 1): return Festival(name: "国庆", palette: [0xFFD84A, 0xFF5548], hangs: .glint, shaken: .glint)
+        case (6, 1): return drawn("儿童节", shape: .wave)
+        case (10, 1): return drawn("国庆")
         case (10, 24): return Festival(name: "10 月 24 日", palette: [0x3BE37E], shape: .digits(bits), shaken: .glyphs("01"))
         case (10, 31): return Festival(name: "万圣节", palette: [0xFF8A1F, 0xA45BFF], crown: .ears, shaken: .bulb)
         case (12, 24), (12, 25):
             return Festival(
                 name: "圣诞", palette: [0xFFD24D, 0xFF5A52, 0x3DDC7C, 0x5AA9FF], hangs: .bulb, crown: .star, hasSnow: true, shaken: .snow
             )
-        case (12, 31): return Festival(name: "12 月 31 日", palette: [0xFFE3A0, 0xFFFFFF], hangs: .glint, shaken: .glint)
+        case (12, 31): return drawn("12 月 31 日")
         default: break
         }
         if allFull {
@@ -830,19 +829,23 @@ struct Festival {
         return nil
     }
 
+    /// A day with drawings of its own. See `docs/art`.
+    private static func drawn(_ name: String, shape: Shape = .ring) -> Festival {
+        Festival(name: name, hangs: .drawn(name), crown: .drawn(name), shape: shape, shaken: .drawn(name))
+    }
+
     /// Days that fall on another date each year.
     private static func moving(_ today: DateComponents) -> Festival? {
         guard let year = today.year, let month = today.month, let day = today.day, let weekday = today.weekday else { return nil }
         // Sunday is 1. In Beijing, whatever the time zone here; holds for this century.
         let y = year - 2000, solstice = (y * 2422 + 219_400) / 10_000 - y / 4
         switch (month, weekday, (day - 1) / 7) {
-        case (5, 1, 1): return Festival(name: "母亲节", palette: [0xFF7F9C, 0xFFB3C7], hangs: .flower, crown: .bloom, shaken: .flower)
-        case (6, 1, 2): return Festival(name: "父亲节", palette: [0x5AA9FF, 0xFFC95A], hangs: .tie, crown: .hat, shaken: .tie)
-        case (11, 5, 3): return Festival(name: "感恩节", palette: [0xFF8A3D, 0xE8A24A, 0xF0643C, 0xE8A24A], hangs: .leaf, crown: .leaves, shaken: .leaf)
-        case (12, _, _) where (2026..<2100).contains(year) && day == solstice:
-            return Festival(name: "冬至", palette: [0xFFF4E0, 0xFFB9C9, 0xFFE6BD, 0xFFFFFF], hangs: .dumpling, crown: .bowl, shaken: .dumpling)
+        case (5, 1, 1): return drawn("母亲节")
+        case (6, 1, 2): return drawn("父亲节")
+        case (11, 5, 3): return drawn("感恩节")
+        case (12, _, _) where (2026..<2100).contains(year) && day == solstice: return drawn("冬至")
         case (3...4, 1, _) where month * 100 + day == easter(year):
-            return Festival(name: "复活节", palette: [0xFFB3D1, 0xFFE58A, 0xA8E6B0, 0xA9D4FF], hangs: .egg, crown: .rabbit, shaken: .egg)
+            return drawn("复活节")
         default: return nil
         }
     }
@@ -858,8 +861,8 @@ struct Festival {
 
     /// An ordinary day.
     static let none = Festival(name: "")
-    static let newYearsEve = Festival(name: "除夕", palette: [0xFF4B3E, 0xFFC23D], hangs: .lantern, shaken: .coin)
-    static let springFestival = Festival(name: "春节", palette: [0xFF4B3E, 0xFFC23D], hangs: .lantern, shaken: .coin)
+    static let newYearsEve = drawn("除夕")
+    static let springFestival = drawn("春节")
     private static let pi = "314159265358979323846264338327950288419716939937510582097494459230781640"
     /// "1024" in ASCII, where a one is a long mark.
     private static let bits = "00110001001100000011001000110100".map { $0 == "1" ? "8" : "1" }.joined()
