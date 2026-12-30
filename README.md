@@ -1,32 +1,19 @@
-<h1 align="center">QuotaGlass</h1>
-
-<p align="center"><strong>AI 编程额度监控桌面小组件 · macOS / Windows</strong></p>
-
-<p align="center">Codex · Claude Code · Antigravity · Gemini（仅 Windows）</p>
-
-<p align="center">剩余 5 小时 / 周额度、重置倒计时、每日建议用量</p>
+<p align="center"><img src="docs/readme/hero.png" width="100%" alt="QuotaGlass，macOS / Windows。剩余额度、今日可用、重置时间，常驻桌面。Codex、Claude Code、Antigravity"></p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
-  &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="270" alt="下载 Windows 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="270" alt="下载 macOS 版"></a>
 </p>
 
-<p align="center">Windows v2026.1230.3 · macOS v2026.1230.3</p>
+<p align="center"><sub>v2026.1230.3 · 图为 Windows 原生渲染，示例额度</sub></p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
-<p align="center"><img src="docs/readme/desktop-dual-sample.png" alt="左：历史 macOS 深蓝表盘；右：Windows 深蓝玻璃验证样本"></p>
+读取 Codex、Claude Code 和 Antigravity 的 5 小时与 7 天额度，Windows 版还支持 Gemini。点开表盘看明细，用完收起，不必切换各家客户端。只显示实际读到的额度，预测用量与供应商给出的额度分开。
 
-<p align="center"><sub>左：历史 macOS 界面（版本未注明） · 右：Windows 深蓝玻璃原生渲染验证（非当前版本实拍） · 演示额度</sub></p>
+<a name="install"></a>
 
-QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切换各家客户端。只显示实际读到的额度，预测用量与供应商给出的额度分开。
-
-[下载安装](#下载安装) · [实际效果](#实际效果) · [额度来源](#额度从哪里来) · [隐私](#隐私) · [开发和测试](#自己编译)
-
-## 下载安装
-
-两端独立发布，下载对应平台的版本即可。
+<p><img src="docs/readme/section-1.png" width="100%" alt="1 下载安装"></p>
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
@@ -46,7 +33,9 @@ QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切
 
 </details>
 
-### 首次接入额度
+<a name="connect"></a>
+
+<p><img src="docs/readme/section-2.png" width="100%" alt="2 首次接入"></p>
 
 | 服务 | 接入方式 |
 |---|---|
@@ -55,17 +44,13 @@ QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切
 | Antigravity | 保持本机桌面版运行即可，也支持 CLI 或已有兼容快照 |
 | Gemini | 仅 Windows，打开中文版桌面客户端的“设置 → 用量限额”，再在卡片中刷新（F5） |
 
-表盘没有可靠额度时不会编造数值。[查看详细来源与限制](#额度从哪里来)。
+表盘没有可靠额度时不会编造数值。[查看详细来源与限制](#sources)。
 
-## 实际效果
+<a name="use"></a>
 
-<p align="center"><img src="docs/readme/macos-v0620-sample.png" width="680" alt="macOS v0.6.20 明细渲染"><br><sub>macOS v0.6.20 · 界面渲染，演示额度</sub></p>
+<p><img src="docs/readme/section-3.png" width="100%" alt="3 日常使用"></p>
 
-![真实 macOS 录制：点开明细、切换三种排版、摇一摇卡片](docs/card.webp)
-
-（示例额度，真实界面录制。）
-
-### 怎么看
+<p align="center"><img src="docs/readme/macos-detail.png" width="680" alt="macOS 版点开表盘后的额度明细"><br><sub>macOS 真实截图，示例额度</sub></p>
 
 每家一个表盘。亮着的刻度是剩余额度，外圈是 7 天，内圈是 5 小时；只有一个周期时只显示一圈。中间的大数字取最紧的额度，下面是重置倒计时。剩余不超过 10% 会变红。
 
@@ -98,31 +83,39 @@ Windows 右键菜单将三种排版收在“布局”，背景、配色、字体
 
 </details>
 
-### Windows 外观
+额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
+
+<details>
+<summary>动态演示</summary>
+
+![真实 macOS 录制：点开明细、切换三种排版、摇一摇卡片](docs/card.webp)
+
+（示例额度，真实界面录制。）
+
+</details>
+
+<details>
+<summary>Windows 外观、个人主题与透明表盘</summary>
 
 ![较早 Windows 版本的展开卡片（示例额度）](docs/windows.webp)
 
 <p align="center"><img src="docs/readme/windows-v0619-menu.png" width="236" alt="Windows v0.6.19 圆角右键菜单"><br><sub>Windows v0.6.19 原生发布版菜单 · 演示状态</sub></p>
 
-<details>
-<summary>个人主题与透明表盘（仅 Windows）</summary>
-
 **个人主题（仅 Windows）**：右键打开“外观 → 配色方案”，可选 7 套预设。也可以单独调整各家表盘的颜色、更改数字字号和颜色，或在“显示”中勾选“桌面只显示圆环和数字”让背景透明。在“外观 → 配色方案 → 保存当前外观到”里最多保存 3 套个人主题。点选已保存的主题即可恢复，卡片位置、大小和排列不变。
 
 </details>
 
-额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
+<a name="festivals"></a>
 
-<details>
-<summary>节日表盘与动效</summary>
+<p><img src="docs/readme/section-4.png" width="100%" alt="4 节日表盘"></p>
 
-23 个节日会换上不同圆环，包括春节、中秋、冬至、母亲节、复活节、感恩节和圣诞；平时可左右快速摇晃卡片。
+到了这一天，表盘自己换装，一共 23 个。快速左右摇晃卡片，挂着的小东西会飞起来。
 
-![圣诞、春节、万圣节和情人节的圆环](docs/festivals.webp)
+<p align="center"><img src="docs/readme/festivals.png" width="100%" alt="春节、除夕、元宵、端午、中秋、国庆、冬至、元旦、儿童节、母亲节、父亲节、感恩节的表盘"><br><sub>Windows 原生渲染，示例额度</sub></p>
 
-</details>
+<a name="sources"></a>
 
-## 额度从哪里来
+<p><img src="docs/readme/section-5.png" width="100%" alt="5 来源与隐私"></p>
 
 | | 来源 |
 |---|---|
@@ -146,7 +139,7 @@ Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里
 
 最稳妥的做法是先在 Gemini 打开“设置 → 用量限额”，再在 QuotaGlass 点“刷新额度”（F5）。启动或手动刷新时，QuotaGlass 也可能从空闲的聊天页打开用量页，再尝试返回。检测到草稿、附件、正在生成回复或找不到返回链接时，会跳过自动跳转。定时刷新和唤醒只沿用未过期的读数，保留原读取时间。
 
-## 隐私
+### 隐私
 
 - 不发送提示词，不收集使用数据。Codex 账户额度查询只临时启动已运行的官方桌面版所带的 app-server，不发起聊天或模型任务；如不希望使用，可设置 `QUOTAGLASS_DISABLE_CODEX_RPC=1`。
 - Antigravity 额度查询发送到正在运行的桌面版（`127.0.0.1`）；Codex 额度查询通过官方 app-server 的本地标准输入/输出接口。两者本身可能向供应商更新账户数据。
