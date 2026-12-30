@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/readme/hero.en.png" width="100%" alt="QuotaGlass, macOS / Windows. What is left, today's share and the next reset, on your desktop. Codex, Claude Code, Antigravity"></p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.1/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.1/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><sub>v2026.1230.11 · Native Windows render, sample quotas</sub></p>
+<p align="center"><sub>v2026.1231.1 · Native Windows render, sample quotas</sub></p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
 
@@ -17,8 +17,8 @@ QuotaGlass reads the 5-hour and 7-day limits of Codex, Claude Code and Antigravi
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [v2026.1230.11 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2026.1230.11 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
+| macOS | [v2026.1231.1 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.1/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2026.1231.1 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.1/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
 
 **macOS:** Unzip, move `QuotaGlass.app` to Applications and open it. The app is not notarized. Verify where you downloaded it; if blocked on first launch, use Open Anyway under System Settings → Privacy & Security.
 

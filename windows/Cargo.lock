@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "quotaglass"
-version = "2026.1230.11"
+version = "2026.1231.1"
 dependencies = [
  "memchr",
  "quotaglass-glass",
