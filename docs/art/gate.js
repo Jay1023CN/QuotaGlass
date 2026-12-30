@@ -1,0 +1,13 @@
+// Measured at the real size (2 pixels a point) on the three card colours.
+const L=require('./lib');const{chromium}=require('playwright');const{PNG}=(()=>{try{return require('pngjs')}catch{return{}}})();
+const all=Object.entries(require(process.argv[2]).all),bg=['#3f6fd0','#8d4d63','#5b3fb0'];
+const lum=c=>{const f=v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4};return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])};
+(async()=>{const b=await chromium.launch(),p=await b.newPage({viewport:{width:60,height:40},deviceScaleFactor:2});
+const px=async(ls,c)=>{await p.setContent(`<body style="margin:0;background:${c}"><svg width="60" height="40" viewBox="-30 -26 60 40">${L.svg(ls)}</svg>`);const u=(await p.screenshot()).toString('base64');return p.evaluate(async u=>{const i=new Image();i.src='data:image/png;base64,'+u;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const x=c.getContext('2d');x.drawImage(i,0,0);return[...x.getImageData(0,0,i.width,i.height).data]},u)};
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));const one=async ls=>{let worst=9,box,cx,sil;for(const c of bg){const d=await px(ls,c),B=hex(c),l0=lum(B);let n=0,good=0,x0=1e9,x1=-1e9,y0=1e9,y1=-1e9,sx=0;const s=[];for(let i=0;i<d.length;i+=4){const q=i/4,x=q%120/2-30,y=(q/120|0)/2-26,df=Math.abs(d[i]-B[0])+Math.abs(d[i+1]-B[1])+Math.abs(d[i+2]-B[2]);s.push(df>40?[d[i],d[i+1],d[i+2]]:null);if(df>40){n++;sx+=x;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);const l=lum([d[i],d[i+1],d[i+2]]),r=(Math.max(l,l0)+.05)/(Math.min(l,l0)+.05);if(r>=1.8||df>210)good++}}
+ worst=Math.min(worst,good/n);box=[x0,y0,x1,y1];cx=sx/n;sil=s}return{worst,box,cx,sil}};
+const thin=ls=>Math.min(...ls.filter(l=>l[1]).map(l=>l[1]),9);const sims=[];const res=[];
+for(const[n,[c,h]]of all){const r=await one(c);res.push([n,r.sil]);const u=[...new Map(h.map(q=>[JSON.stringify(q),q])).values()];const hs=[];for(const q of u){const k=await one(q);hs.push(`${(k.box[2]-k.box[0]).toFixed(1)}x${(k.box[3]-k.box[1]).toFixed(1)} 清${(k.worst*100|0)} 细${thin(q)}`)}
+ console.log(n.padEnd(7),`清${(r.worst*100|0)} 框${r.box.map(v=>v.toFixed(1))} 心${r.cx.toFixed(1)} 细${thin(c)} | ${hs.join(' ; ')}`)}
+for(let i=0;i<res.length;i++)for(let j=i+1;j<res.length;j++){let a=0,o=0;const A=res[i][1],B=res[j][1];for(let k=0;k<A.length;k++){if(A[k]||B[k])o++;if(A[k]&&B[k]&&Math.abs(A[k][0]-B[k][0])+Math.abs(A[k][1]-B[k][1])+Math.abs(A[k][2]-B[k][2])<120)a++}sims.push([a/o,res[i][0],res[j][0]])}
+console.log('最像：',sims.sort((a,b)=>b[0]-a[0]).slice(0,4).map(s=>`${s[1]}/${s[2]} ${(s[0]*100|0)}%`).join('  '));await b.close()})()
