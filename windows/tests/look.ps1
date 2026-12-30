@@ -256,6 +256,9 @@ foreach ($paper in $white, $dark, $grey) {
     Wallpaper $paper; Start-Sleep 1; Picture $name; Click 262 82; Picture "$name, detail"; Click 262 82
 }
 Wallpaper $bright
+# The runner itself sometimes shows a message about its paging file, right where the card is taken hold of below.
+$message = [Look.User]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'System Properties')
+if ($message -ne [IntPtr]::Zero) { 'Closing the message about the paging file'; [void][Look.User]::SendMessageW($message, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 1 }
 $other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'
 
 # Carried, it is above every program and follows the hand exactly. Only matching edge guides show; once there it is below again.
