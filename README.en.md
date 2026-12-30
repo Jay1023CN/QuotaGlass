@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/readme/hero.en.png" width="100%" alt="QuotaGlass, macOS / Windows. What is left, today's share and the next reset, on your desktop. Codex, Claude Code, Antigravity"></p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><sub>v2026.1230.10 · Native Windows render, sample quotas</sub></p>
+<p align="center"><sub>v2026.1230.11 · Native Windows render, sample quotas</sub></p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
 
@@ -17,8 +17,8 @@ QuotaGlass reads the 5-hour and 7-day limits of Codex, Claude Code and Antigravi
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [v2026.1230.10 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2026.1230.10 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
+| macOS | [v2026.1230.11 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2026.1230.11 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
 
 **macOS:** Unzip, move `QuotaGlass.app` to Applications and open it. The app is not notarized. Verify where you downloaded it; if blocked on first launch, use Open Anyway under System Settings → Privacy & Security.
 
@@ -75,7 +75,7 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 
 Mac aligns with system widgets and screen edges; Windows only snaps near work-area edges. Hold Command (Ctrl on Windows) to bypass alignment. If the active provider is constrained, details may suggest another provider with sufficient fresh readings; nothing switches automatically.
 
-Windows groups the three layouts under Layout (布局), background, color, typography and size under Appearance (外观), with separate Display and Preferences groups.
+Pick a layout on the first page of the right-click menu; background, size and glass are under Appearance (外观), all drawn as pictures. The menu stays open and the card changes at once. On Windows, Appearance also has color schemes and typography.
 
 ![Half-circle and large/small layouts](docs/layouts.webp)
 
@@ -143,7 +143,7 @@ For the most reliable reading, open 设置 → 用量限额 in Gemini, then choo
 | Platform | Package | Memory | Idle CPU |
 | --- | --- | --- | --- |
 | macOS | Around 0.30 MB | Around 19 MB | Near 0% |
-| Windows | Around 1.97 MB | 3–6 MB | 0% |
+| Windows | Around 1.42 MB | 3–6 MB | 0% |
 
 Package sizes are from the current releases (decimal MB). Runtime figures are historical measurements on a Mac mini and an older build on GitHub Windows Server 2025; they are not guarantees for every machine. Animation may use more resources. Intel Mac has no package. Pre-macOS 26 falls back to ordinary blur; its appearance on real hardware has not been verified. Windows Server 2025 was tested with sample quotas, and the signed-in Codex account read has been verified on real Windows and Mac desktops. More Windows 10/11 configurations, multi-monitor setups and signed-in Antigravity still need broader validation.
 

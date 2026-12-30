@@ -107,22 +107,6 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
     let pale = tint.inner.color(0).paler(0.35)
     unlit.lineWidth = 1.5
     unlit.lineCapStyle = .round
-    // Lit marks throw a little of their light on the glass, in one band behind all of them.
-    let band = NSBezierPath()
-    for index in 0..<min(count, Int(lit.rounded(.up))) {
-        let mark = look.mark(index, on: ring, opening: opening, lead: 0, phase: glow.partyPhase, strength: glow.party)
-        guard mark.opacity > 0.01 else { continue }
-        let middle = NSPoint(x: center.x + (mark.inner.x + mark.outer.x) / 2, y: center.y + (mark.inner.y + mark.outer.y) / 2)
-        if band.isEmpty { band.move(to: middle) }
-        band.line(to: middle)
-    }
-    band.lineCapStyle = .round
-    band.lineJoinStyle = .round
-    for width in band.isEmpty ? [] : [21.0, 17.0, 13.5] {
-        band.lineWidth = width
-        tint.color(isLow ? 0 : 0.4).withAlphaComponent((isLow ? 0.04 : 0.07) * min(1, lit)).setStroke()
-        band.stroke()
-    }
     for index in 0..<count {
         let share = min(1, max(0, lit - Double(index)))
         let lead = lit > 0 ? max(0, 1 - abs(Double(index) - (lit - 1))) : 0
@@ -453,7 +437,7 @@ final class LightView: NSView {
             fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
             fill(rim, [(.paper, 0.6), (.paper, 0.16), (.paper, 0.1), (.paper, 0.3)], at: [0, 0.35, 0.7, 1])
         } else {
-            fill(depth, [(NSColor(hex: 0x263A8D), 0.79), (NSColor(hex: 0x111E4D), 0.85)], at: [0, 1])
+            fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
         for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }
@@ -488,7 +472,7 @@ final class LightView: NSView {
             let light = lights[dial.provider] ?? add(dial.provider), reach = (lit != nil ? 80 + 75 * dial.spot.scale : 64 + 66 * dial.spot.scale) * zoom
             light.bounds = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
-            light.opacity = Float(dial.strength * (lit == nil || lit == dial.provider ? 1 : Self.partners[lit!] == dial.provider ? 0.9 : 0.45))
+            light.opacity = Float(dial.strength * (lit == nil || lit == dial.provider ? 1 : Self.partners[lit!] == dial.provider ? 0.9 : 0.7))
         }
         pool.opacity = lit == nil ? 0 : 0.73
         depth.opacity = lit == nil ? 1 : 0.3

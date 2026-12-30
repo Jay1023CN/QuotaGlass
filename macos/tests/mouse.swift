@@ -36,6 +36,13 @@ if arguments[1] == "glide" {
     post(.mouseMoved, from)
     exit(0)
 }
+if arguments[1] == "key" {
+    for isDown in [true, false] {
+        CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(numbers[0]), keyDown: isDown)!.post(tap: .cghidEventTap)
+        usleep(30000)
+    }
+    exit(0)
+}
 post(.mouseMoved, from)
 usleep(80000)
 switch arguments[1] {
