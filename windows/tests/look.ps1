@@ -574,6 +574,8 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
 
     # Asked for in the menu, with nothing done by itself: it says so at once, fetches the new version and puts it in place.
     function Ask($process) {
+        # A window of the runner's own can lie over the card.
+        ClearDesktop
         $c = Card; $script:corner = $c.Left, $c.Top; Point 177 20
         [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu, update now'
         1..2 | ForEach-Object { Key 0x28 }; Key 0x0D
