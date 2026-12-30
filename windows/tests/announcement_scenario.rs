@@ -170,8 +170,8 @@ fn details_follow_display_scenario_not_conservative_budget_until_expiry() {
     };
     let active=titles(now);
     assert!(active.contains(&"预计重置".into()));assert!(!active.contains(&"常规重置".into()));assert!(!active.contains(&"周额可用".into()));
-    assert!(!active.contains(&"今天建议最多再用".into()));
-    assert!(titles(now+900_001.).contains(&"今天建议最多再用".into()));
+    assert!(!active.contains(&"今日还可用".into()));
+    assert!(titles(now+900_001.).contains(&"今日还可用".into()));
 }
 
 

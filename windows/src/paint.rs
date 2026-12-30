@@ -1498,8 +1498,8 @@ impl Scene<'_> {
                 zoom,
                 number,
                 low: low[dial.tightest()],
-                // Three digits need smaller ones, and an inner ring leaves less room.
-                fit: if outer == 0 { 1.0 } else if dial.hands[dial.tightest()].remaining.is_some_and(|r| r >= 99.5) { 0.75 } else { 0.91 },
+                // One size for every dial, whether or not it has a second ring. Three digits need more room.
+                fit: if dial.hands[dial.tightest()].remaining.is_some_and(|r| r >= 99.5) { 0.82 } else { 1.0 },
                 alpha,
                 empty: dial.hands[0].remaining.is_none(),
             };
@@ -1721,7 +1721,7 @@ impl Scene<'_> {
                     ring(piece, *palette, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha, *dark_on_light);
                 }
                 // Of two small dials, the upper one leaves its lowest place to the lower one's star.
-                let room = ((place.scale - 0.6) * 8.0).clamp(0.0, 1.0);
+                let room = ((place.scale - 0.56) * 8.0).clamp(0.0, 1.0);
                 dress(piece, festival, at(place.x, place.y), zoom * scale, (place.gauge.clamp(0.0, 1.0), room), *age, *alpha);
                 let (x, y) = (MARGIN + place.x, MARGIN + place.y);
                 let fig_low = pen.ink.style.low_text(*dark_on_light);
@@ -1857,7 +1857,16 @@ impl Scene<'_> {
         }
         let first = stage + HEADER + LINE / 2.0;
         let is_wide = is_wide(self.open_width);
-        // Side by side, a value stands right behind its name. In one narrow column it stands at the end.
+        // Side by side, the values stand in a column behind the longest name. In one narrow column they stand at the end.
+        let mut behind: f64 = 0.0;
+        for note in &reading.notes {
+            match note {
+                Line::Pair(title, value) if !value.is_empty() => {
+                    behind = behind.max(pen.ink.text(title, Font::Text, plain).ink.width as f64 / scale + 10.0);
+                }
+                _ => {}
+            }
+        }
         let mut write = |lines: &mut dyn Iterator<Item = &Line>, left: f64, right: f64, first: f64| {
             let mut y = first;
             for line in lines {
@@ -1888,9 +1897,10 @@ impl Scene<'_> {
                     }
                     Line::Pair(title, value) if is_wide => {
                         // The value is the news, so a long name gives way.
-                        let used = pen.ink.fitted(value, Font::Strong, value_size(value, plain), (right - left) * 0.7).ink.width as f64 / scale + 10.0;
-                        let name = pen.text(title, Font::Text, plain, left, y, 0.0, 0.9 * alpha(y), right - left - used);
-                        pen.value(value, plain, left + name + 10.0, y, 0.0, alpha(y), (right - left) * 0.7);
+                        let wide = pen.ink.fitted(value, Font::Strong, value_size(value, plain), (right - left) * 0.7).ink.width as f64 / scale;
+                        let name = pen.text(title, Font::Text, plain, left, y, 0.0, 0.9 * alpha(y), right - left - wide - 10.0);
+                        let from = if behind + wide <= right - left { behind } else { name + 10.0 };
+                        pen.value(value, plain, left + from, y, 0.0, alpha(y), (right - left) * 0.7);
                     }
                     Line::Pair(title, value) => {
                         let used = pen.value(value, plain, right, y, 1.0, alpha(y), (right - left) * 0.7) + 8.0;

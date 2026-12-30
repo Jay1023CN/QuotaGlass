@@ -83,9 +83,9 @@ import Foundation
             return nil
         }
         precondition(activeTitles.contains("预计重置") && !activeTitles.contains("常规重置") && !activeTitles.contains("周额可用"))
-        precondition(!activeTitles.contains("今天建议最多再用"))
+        precondition(!activeTitles.contains("今日还可用"))
         let expiredReading=Reading(provider,event:nil,now:now+600001)
-        precondition(expiredReading.notes.contains { if case .note("今天建议最多再用", _) = $0 { return true }; return false })
+        precondition(expiredReading.notes.contains { if case .note("今日还可用", _) = $0 { return true }; return false })
         let short = try decoder.decode(Quota.self, from: JSONSerialization.data(withJSONObject:[
             "id":"5h","label":"5h","remaining":1,"resetAt":now+3600000,"observedAt":now,"durationMinutes":300]))
         precondition(!planningCaption(provider,window:short,now:now).contains("86%"))

@@ -14,7 +14,7 @@ pub const PLAY_TIME: f64 = 2.4;
 /// Where a ring lies: its outer radius, and how long its marks are compared with a ring of their own.
 pub type Band = (f64, f64);
 pub const OUTER: Band = (52.0, 0.95);
-pub const INNER: Band = (37.0, 0.75);
+pub const INNER: Band = (38.5, 0.75);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Shape {

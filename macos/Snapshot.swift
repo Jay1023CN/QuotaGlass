@@ -386,7 +386,7 @@ struct Ring {
     let gaugeRadius: Double
     let merging: Int
     static let outer = Ring(radius: 52, scale: 0.95, gaugeRadius: 52, merging: 3)
-    static let inner = Ring(radius: 37, scale: 0.75, gaugeRadius: 40.5, merging: 2)
+    static let inner = Ring(radius: 38.5, scale: 0.75, gaugeRadius: 40.5, merging: 2)
 }
 
 /// What one provider's dial shows, and the lines under them once opened.
@@ -549,7 +549,7 @@ struct Reading: Identifiable {
                 // For a day after a reset or a new credit, the plan also says where it came from.
                 let before = event?.budgetFrom.map(percent)
                 lines.append(.note(
-                    "今天建议最多再用", before == nil || before == percent(budget) ? percent(budget) : "\(before!) → \(percent(budget))"
+                    "今日还可用", before == nil || before == percent(budget) ? percent(budget) : "\(before!) → \(percent(budget))"
                 ))
             }
         }

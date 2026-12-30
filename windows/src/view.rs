@@ -225,7 +225,7 @@ impl Reading {
                     Some(before) => format!("{before} → {}", percent(budget)),
                     None => percent(budget),
                 };
-                lines.push(note("今天建议最多再用", value));
+                lines.push(note("今日还可用", value));
             }
         }
         if let Some(at) = p.scheduled_reset.filter(|at| *at > now && p.scheduled_reset_estimate_through.is_none_or(|end|end>now) &&

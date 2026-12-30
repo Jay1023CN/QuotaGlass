@@ -927,8 +927,8 @@ final class PanelView: NSView {
             )
             if spot.figureAlpha > 0.01 {
                 let value = value(dial.tightest)
-                // Inside a second ring there is less room, and least for three digits.
-                let fitting = value.count > 3 ? 0.82 : dial.hands.count < 2 ? 1.03 : 0.99
+                // One size for every dial, whether or not it has a second ring. Three digits need more room.
+                let fitting = value.count > 3 ? 0.82 : 1.0
                 figure(
                     value, center: NSPoint(x: center.x, y: center.y + spot.figureY * scale),
                     size: spot.figureSize * scale * fitting, color: !isClock && isLow(dial.tightest) ? .lowText : .paper,

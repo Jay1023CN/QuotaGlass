@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --release --lib
-      - run: cargo build --release --bins --examples
+      - run: cargo build --release --bins
       - name: Look for folder names in the program
         shell: pwsh
         run: |
@@ -32,6 +32,14 @@ jobs:
           name: QuotaGlass
           path: windows/target/release/QuotaGlass.exe
           retention-days: 14
+  situations:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
       - name: Draw every situation
         run: |
           cargo run --release --example gallery -- tests/situations ../out/gallery 2
@@ -39,12 +47,32 @@ jobs:
           cargo run --release --example gallery -- tests/situations ../out/gallery-dark 2 dark
           # Large ones for the README.
           cargo run --release --example gallery -- tests/situations ../out/gallery-large 4 --only-first
+      - uses: actions/upload-artifact@v4
+        with:
+          name: look
+          path: out
+          retention-days: 3
+  desktop:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [start, hand, screens, updates, pictures]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: QuotaGlass
+          path: program
       - name: Run it on a desktop
         shell: pwsh
-        run: ./tests/look.ps1 -Program (Resolve-Path target/release/QuotaGlass.exe) -Scenarios (Resolve-Path tests/situations) -Out ../out/desktop
+        working-directory: windows
+        run: ./tests/look.ps1 -Program (Resolve-Path ../program/QuotaGlass.exe) -Scenarios (Resolve-Path tests/situations) -Out ../out/desktop -Part ${{ matrix.part }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: look
+          name: look-${{ matrix.part }}
           path: out
           retention-days: 3
