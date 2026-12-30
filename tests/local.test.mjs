@@ -238,3 +238,39 @@ test('malformed optional usage group does not prevent the refresh from publishin
  assert.deepEqual(state.providers.map(p=>[p.id,p.status,p.windows.map(w=>w.remaining)]),
   [['codex','live',[60]],['claude','live',[80]],['antigravity','live',[75]]]);
 });
+
+test('malformed Antigravity labels cannot break refresh or borrow the other quota pool', t=>{
+ const now=Date.now(),reset=Math.floor(now/1000)+3600;
+ const five_hour={used_percent:25,resets_at:reset,updated_at:new Date(now-1000).toISOString()};
+ const bad={toString:null,valueOf:null};
+ const cases=[
+  [[null,{name:bad,label:'Gemini Models',five_hour},
+    {name:'Claude and GPT Models',label:'Gemini Models',five_hour:{...five_hour,used_percent:99}}],75],
+  [[{name:['Gemini Models'],label:42,id:'Gemini Models',five_hour}],75],
+  [[{name:'',label:'  ',id:'Gemini Models',five_hour}],75],
+  [[{name:bad,label:[],id:42,five_hour},{name:['Gemini Models'],five_hour},
+    {name:'Claude and GPT Models',label:'Gemini Models',five_hour}],null],
+  [[{name:'Gemini Models',five_hour:{...five_hour,updated_at:bad}},
+    {name:'Gemini Models',five_hour:{...five_hour,used_percent:bad}},
+    {name:'Gemini Models',five_hour:{...five_hour,resets_at:bad}}],null]
+ ];
+ for(const [groups,remaining] of cases){
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-bad-label-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const file=path.join(home,'.usage','quota_snapshot.json');
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  fs.writeFileSync(file,JSON.stringify({schema_version:1,generated_at:new Date(now).toISOString(),agents:{
+   codex:{available:true,updated_at:new Date(now).toISOString(),seven_day:{used_percent:40,resets_at:reset}},
+   'claude-code':{available:true,updated_at:new Date(now).toISOString(),five_hour:{used_percent:20,resets_at:reset}},
+   antigravity:{available:true,updated_at:new Date(now).toISOString(),groups}
+  }}));
+  const run=spawnSync(process.execPath,[fileURLToPath(new URL('../src/refresh.mjs',import.meta.url))],{
+   env:{HOME:home,USERPROFILE:home,CODEX_HOME:path.join(home,'.codex'),QUOTAGLASS_DATA_DIR:home,
+    QUOTAGLASS_DISABLE_CODEX_RPC:'1',QUOTAGLASS_DISABLE_RESET_FEED:'1',PATH:''},encoding:'utf8'
+  });
+  assert.equal(run.status,0,run.stderr);
+  const state=JSON.parse(fs.readFileSync(path.join(home,'state.json'),'utf8'));
+  assert.deepEqual(state.providers.map(p=>[p.id,p.status,p.windows.map(w=>w.remaining)]),
+   [['codex','live',[60]],['claude','live',[80]],['antigravity',remaining===null?'unavailable':'live',remaining===null?[]:[remaining]]]);
+ }
+});

@@ -43,14 +43,15 @@ export function parseUsageStatus(raw,now=Date.now()){
   if(grouped&&(!Number.isFinite(at)||at<=0||at>now))continue;
   // A malformed optional snapshot row must not abort the entire refresh.
   const groups=grouped?a.groups.filter(g=>g&&typeof g==='object'&&!Array.isArray(g))
-   .map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
+   .map(g=>({...g,group:[g.name,g.label,g.id].find(x=>typeof x==='string'&&x.trim())??'group'})):[a];
   for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){
    const w=g[k];if(!w||typeof w!=='object')continue;
    const observed=grouped&&Object.hasOwn(w,'updated_at')?epochMs(w.updated_at):at;
    if(grouped&&(!Number.isFinite(observed)||observed<=0||observed>now))continue;
    const reset=grouped?usageAntigravityReset(w,generated,at,observed,minutes,now):w.resets_at;
-   const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;
-   const q=windowOf({id:wid,label,used:w.used_percent,reset,duration:minutes,at:observed});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});
+   const group=typeof g.group==='string'?g.group:undefined;
+   const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${group}:${label}`;
+   const q=windowOf({id:wid,label,used:w.used_percent,reset,duration:minutes,at:observed});if(q&&q.resetAt>now)windows.push({...q,...(group?{group}:{})});
   }
   if(windows.length||grouped)out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:!windows.length?'unavailable':(grouped?windows.some(w=>now-w.observedAt>=15*60000):now-at>15*60000)?'stale':'live',windows,source:'local snapshot',...(id==='antigravity'?{observedAt:at}:{})};
  }return out;

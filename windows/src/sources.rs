@@ -190,7 +190,7 @@ pub fn parse_usage_status(raw: &Value, now: f64) -> HashMap<&'static str, Provid
         };
         let mut windows = Vec::new();
         for g in groups {
-            let group = (!std::ptr::eq(g, agent)).then(|| pick(g, &["name", "label", "id"]).as_str().unwrap_or("group"));
+            let group = (!std::ptr::eq(g, agent)).then(|| ["name", "label", "id"].iter().filter_map(|k|g[*k].as_str()).find(|s|!s.trim().is_empty()).unwrap_or("group"));
             for (key, minutes, label) in [("five_hour", 300, "5h"), ("seven_day", 10080, "7d")] {
                 let window_id = match id {
                     "claude" => format!("claude:{key}"),

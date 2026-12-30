@@ -110,3 +110,13 @@ test('malformed grouped Antigravity snapshots preserve valid readings and other 
  assert.deepEqual(missing.codex,expected.codex);
  assert.deepEqual(missing.claude,expected.claude);
 });
+
+test('malformed optional legacy group metadata does not throw during quota ID construction',()=>{
+ const updated=new Date(now-1000).toISOString();
+ const raw={schema_version:1,agents:{antigravity:{available:true,updated_at:updated,group:{toString:null,valueOf:null},
+  five_hour:{used_percent:25,resets_at:now+HOUR}}}};
+ const out=parseUsageStatus(raw,now);
+ assert.equal(out.antigravity.windows[0].remaining,75);
+ assert.equal(out.antigravity.windows[0].group,undefined);
+ assert.equal(out.antigravity.windows[0].id,'antigravity:undefined:5h');
+});
