@@ -20,15 +20,16 @@ pub const LAYOUTS: [(Layout, &str); 3] = [(Layout::Ring, "三家等宽"), (Layou
 
 /// Room around the card, as between two widgets on the Mac.
 pub const GAP: f64 = 16.0;
-/// The part of the glass that holds the dials is as high as a small widget on the Mac in every layout.
-/// Everything grows with the size you choose for the card.
-pub const HEIGHT: f64 = 164.0;
+/// Columns are as wide as a small widget on the Mac. Everything grows with the size you choose for the card.
+const CELL: f64 = 164.0;
+/// The part of the glass that holds the dials, the same in every layout: as much air above the rings as beside them.
+pub const HEIGHT: f64 = 172.0;
 /// With all three.
 pub const WIDTH: f64 = cells(3);
 
 /// As wide as this many small widgets with the gaps between them.
 const fn cells(count: usize) -> f64 {
-    count as f64 * (HEIGHT + GAP) - GAP
+    count as f64 * (CELL + GAP) - GAP
 }
 
 impl Layout {
@@ -106,20 +107,20 @@ pub fn place(layout: Layout, i: usize, count: usize, rows: usize, width: f64, dr
     };
     let mut p = match layout {
         Layout::Hero if i > 0 => {
-            let y = if count < 3 { 82.0 } else if i == 1 { 47.0 } else { 117.0 };
+            let y = if count < 3 { 86.0 } else if i == 1 { 49.0 } else { 123.0 };
             new(326.0, y, 0.6, 0.0, 0.0, 28.0, 0.0, 20.0, 0.0, 366.0, y - ROW * rows as f64 / 2.0)
         }
         Layout::Hero => {
             let scale = if dress.is_hung { 1.1 } else { 1.21 };
-            new(79.0, 82.0, scale, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, 151.0, 82.0 - ROW * rows as f64 / 2.0)
+            new(81.0, 86.0, scale, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, 153.0, 86.0 - ROW * rows as f64 / 2.0)
         }
         Layout::Gauge => {
             let scale = if dress.is_hung { 1.04 } else { 1.15 };
-            new(across, 76.0, scale, 1.0, -19.5, 17.0, 5.0, 28.0, 1.0, across - width / 2.0, 110.0)
+            new(across, 82.0, scale, 1.0, -19.5, 17.0, 5.0, 28.0, 1.0, across - width / 2.0, 119.0)
         }
         Layout::Ring => {
-            let (y, scale) = if dress.is_hung { (63.0, 0.84) } else { (61.0, 0.96) };
-            new(across, y, scale, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, across - width / 2.0, 115.0)
+            let (y, scale) = if dress.is_hung { (69.0, 0.84) } else { (67.0, 0.96) };
+            new(across, y, scale, 0.0, -16.5, 17.0, 8.0, 28.0, 1.0, across - width / 2.0, 123.0)
         }
     };
     // A heart narrows downward, so the number moves up and the mark goes under it.

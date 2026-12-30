@@ -102,11 +102,27 @@ func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .pa
 
 /// `lit` may end between two marks: the leading one then fades in, which keeps a moving ring smooth.
 func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint: Tint, isLow: Bool, look: Festival, glow: Glow) {
-    let count = 72, unlit = NSBezierPath(), clear = 0.3
+    let count = 72, unlit = NSBezierPath(), clear = 0.25
     // What is used up stays in the provider's light color, or the ring turns gray on a gray background.
     let pale = tint.inner.color(0).paler(0.35)
     unlit.lineWidth = 1.5
     unlit.lineCapStyle = .round
+    // Lit marks throw a little of their light on the glass, in one band behind all of them.
+    let band = NSBezierPath()
+    for index in 0..<min(count, Int(lit.rounded(.up))) {
+        let mark = look.mark(index, on: ring, opening: opening, lead: 0, phase: glow.partyPhase, strength: glow.party)
+        guard mark.opacity > 0.01 else { continue }
+        let middle = NSPoint(x: center.x + (mark.inner.x + mark.outer.x) / 2, y: center.y + (mark.inner.y + mark.outer.y) / 2)
+        if band.isEmpty { band.move(to: middle) }
+        band.line(to: middle)
+    }
+    band.lineCapStyle = .round
+    band.lineJoinStyle = .round
+    for width in band.isEmpty ? [] : [21.0, 17.0, 13.5] {
+        band.lineWidth = width
+        tint.color(isLow ? 0 : 0.4).withAlphaComponent((isLow ? 0.04 : 0.07) * min(1, lit)).setStroke()
+        band.stroke()
+    }
     for index in 0..<count {
         let share = min(1, max(0, lit - Double(index)))
         let lead = lit > 0 ? max(0, 1 - abs(Double(index) - (lit - 1))) : 0
@@ -154,12 +170,12 @@ func drawPlanMarker(_ ring: Ring, reserve: Double, pressure: Bool, opening: Doub
         let length=hypot(dx,dy)
         guard length>0 else { continue }
         let path=NSBezierPath()
-        // Extend inward over the outer-ring tick; keep the original outer reach.
-        path.move(to: NSPoint(x:mark.outer.x-dx/length*8.0,y:mark.outer.y-dy/length*8.0))
-        path.line(to: NSPoint(x:mark.outer.x+dx/length*5.0,y:mark.outer.y+dy/length*5.0))
+        // Clearly longer than the marks, set apart by a soft shade instead of an outline.
+        path.move(to: NSPoint(x:mark.outer.x-dx/length*8.5,y:mark.outer.y-dy/length*8.5))
+        path.line(to: NSPoint(x:mark.outer.x+dx/length*3.5,y:mark.outer.y+dy/length*3.5))
         path.lineCapStyle = .round
-        path.lineWidth=3.2; NSColor.ink.withAlphaComponent(0.85).setStroke();path.stroke()
-        path.lineWidth=1.7;(pressure ? NSColor(hex:0xFF514A) : .paper).setStroke();path.stroke()
+        for (width, shade) in [(4.4, 0.30), (3.2, 0.35)] { path.lineWidth=width; NSColor.ink.withAlphaComponent(shade).setStroke(); path.stroke() }
+        path.lineWidth=1.9;(pressure ? NSColor(hex:0xFF514A) : .paper).setStroke();path.stroke()
         return
       }
     }
