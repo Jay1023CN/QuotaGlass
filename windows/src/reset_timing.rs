@@ -73,6 +73,36 @@ fn clocks(text:&str)->Vec<Clock>{
     }
     out
 }
+// A post can take a reset back while the feed still lists it, with its old time, as announced.
+const DENY: &[&str] = &["not","no","never","won","isn","aren","cannot","wont","cancel","cancelling","canceling","cancels","scrap","scrapping"];
+const BETWEEN: &[&str] = &["t","be","been","going","to","a","an","any","the","do","doing","does","planning","plan","have","having","longer","another","further","more","issue","issuing","perform","performing","run","running","get","getting","able","s","this","that","tomorrow","today","tonight","planned","scheduled","upcoming","next","codex","usage","rate","limit","limits","quota","weekly","your","our","global","regular","extra","additional","again"];
+const RESET: &[&str] = &["reset","resets","resetting"];
+const HAPPEN: &[&str] = &["happen","happening","occur","occurring","proceed","proceeding","ahead","place","coming","planned","scheduled"];
+const GONE: &[&str] = &["cancelled","canceled","scrapped"];
+const OFF: &[&str] = &["is","called","call","calling","hold","holding","held"];
+const DENIED_ZH: &[&str] = &["取消重置","重置取消","重置已取消","重置已经取消","不重置","不会重置","不再重置"];
+fn denies_reset(text:&str)->bool {
+    if DENIED_ZH.iter().any(|x|text.contains(x)){return true;}
+    let lower=text.to_ascii_lowercase();
+    if !words(&lower).iter().any(|t|RESET.contains(t)){return false;}
+    lower.split(['.','!','?',';',',','\n']).any(|clause|{
+        let t=words(clause);
+        let near=|i:usize,list:&[&str]|t.get(i).is_some_and(|x|list.contains(x));
+        // "Not resetting until tomorrow at 4pm" still promises one.
+        if t.windows(2).any(|w|(w[0]=="until"||w[0]=="till")&&(["tomorrow","today","tonight","at"].contains(&w[1])||w[1].as_bytes()[0].is_ascii_digit())){return false;}
+        t.iter().enumerate().any(|(i,x)|{
+            let after=|list:&[&str]|i>0&&near(i-1,list);
+            if GONE.contains(x){return !after(&["not","never","t"]);}
+            if *x=="postponed"{return !near(i+1,&["to","until","till"]);}
+            if OFF.contains(x)&&near(i+1,&["off"]){return true;}
+            // "Did not reset" is about the past.
+            if !DENY.contains(x)||after(&["did"]){return false;}
+            t[i+1..].iter().find(|w|RESET.contains(w)||HAPPEN.contains(w)||!BETWEEN.contains(w))
+                .is_some_and(|w|RESET.contains(w)||HAPPEN.contains(w))
+        })
+    })
+}
+pub(crate) fn withdrawn(raw:&Value)->bool {texts(raw).into_iter().any(denies_reset)}
 /// Reject date/time strings with no offset: JS and Rust previously
 /// interpreted them differently. Numeric instants still require clock proof.
 pub(crate) fn announcement_epoch(value:&Value)->Option<f64>{
