@@ -3,7 +3,7 @@
 use crate::advice::{fresh, planning_risk, depleting};
 use crate::plan::{epoch_ms, BankPlan, Banked, Quota, Schedule};
 use crate::when::{DAY, HOUR, MINUTE};
-use crate::reset_timing::{announcement_epoch,schedule_timing};
+use crate::reset_timing::{announcement_epoch,schedule_timing,withdrawn};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -262,7 +262,7 @@ pub fn parse_announcement(id: &str, body: &Value, previous: Option<&Feed>, now: 
             }
         }
         let inactive = next["status"].as_str().is_some_and(|s|
-            ["possible","cancelled","canceled","withdrawn","revoked","aborted"].contains(&s.trim().to_ascii_lowercase().as_str()));
+            ["possible","cancelled","canceled","withdrawn","revoked","aborted"].contains(&s.trim().to_ascii_lowercase().as_str())) || withdrawn(next);
         let is_plain = !is_banked(next) && !inactive;
         let in_time = at > now && at < now + 7.0 * DAY && said <= now && said > now - 7.0 * DAY;
         let broad = |v: &Value| v.is_null() || v.as_str().is_some_and(|x|
@@ -303,6 +303,11 @@ pub(crate) fn recent_feed(id:&str, data:&Value, old:Option<&Feed>, now:f64)->Opt
             continue;
         }
         if banked || event["status"]!="announced" || info["expired"]==true || info["formUnclear"]==true {continue;}
+        // A later post in the same story can take the promise back.
+        let posted=|p:&Value|announcement_epoch(&p["publishedAt"]);
+        if event["posts"].as_array().is_some_and(|posts|posts.iter().any(|p|p["url"].as_str().is_some_and(|url|is_official(id,url)) &&
+            withdrawn(&json!({"text":p["originalText"]})) &&
+            !posted(p).zip(posted(post)).is_some_and(|(denied,said)|denied<said))) {continue;}
         let schedule=&event["schedule"];
         let exact=schedule["precision"]=="exact";
         let end=if exact {&schedule["from"]} else if schedule["through"].is_null() {&event["estimate"]["through"]} else {&schedule["through"]};

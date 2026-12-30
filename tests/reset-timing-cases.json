@@ -897,7 +897,7 @@
     "precision": "by",
     "estimate": null,
     "scenario": false,
-    "absent": false
+    "absent": true
   },
   {
     "name": "latest unzoned observation",
@@ -1082,5 +1082,438 @@
     "estimate": "2026-12-30T00:00:00Z",
     "scenario": false,
     "absent": true
+  },
+  {
+    "name": "negated clock",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We will not reset tomorrow at 4pm PST.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "contracted denial",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We won’t be resetting tomorrow at 4pm PST.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "not going to",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We are not going to reset limits tomorrow at 4pm PST.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "cancelled clock",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "The reset tomorrow at 4pm PST is cancelled.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "called off",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "The reset tomorrow at 4pm PST has been called off.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "no longer happening",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "The reset tomorrow at 4pm PST is no longer happening.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "Chinese denial",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "取消重置，原定 tomorrow at 4pm PST。",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "denial beside old text",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We will reset tomorrow at 4pm PST.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054",
+            "text": "Reset canceled."
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": true
+  },
+  {
+    "name": "unrelated not",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We will reset tomorrow at 4pm PST. Not a new feature.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": false
+  },
+  {
+    "name": "reassurance",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "Don't worry, we will reset tomorrow at 4pm PST.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": false
+  },
+  {
+    "name": "not cancelled",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "The reset is not cancelled: tomorrow at 4pm PST.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": false
+  },
+  {
+    "name": "not until",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We will not reset until tomorrow at 4pm PST.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": false
   }
 ]

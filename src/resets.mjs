@@ -1,7 +1,7 @@
 import {geminiWindowId} from './antigravity-pool.mjs';
 import { HOUR, epochMs } from './core.mjs';
 import { freshQuota, planningRisk, depleting } from './advice.mjs';
-import {announcementEpoch, scheduleTiming} from './reset-timing.mjs';
+import {announcementEpoch, scheduleTiming, withdrawn} from './reset-timing.mjs';
 
 const DAY = 24 * HOUR;
 
@@ -39,7 +39,7 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   if(rawSaid == null) timing.estimateAt=null;
   const link = next?.source?.url ?? next?.tweet_url ?? next?.url;
   // Only a dated, official and recent promise of a real reset is worth planning around.
-  const inactive = ['possible','cancelled','canceled','withdrawn','revoked','aborted'].includes(String(next?.status??'').trim().toLowerCase());
+  const inactive = ['possible','cancelled','canceled','withdrawn','revoked','aborted'].includes(String(next?.status??'').trim().toLowerCase()) || withdrawn(next);
   const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && !inactive
     && when > now && when < now + 7 * DAY && said <= now && said > now - 7 * DAY
     ? { at: when, url: link, checkedAt: now, ...timing, scenarioEligible: rawSaid != null && (timing.precision === 'exact' || timing.precision === 'by' && Number.isFinite(timing.estimateAt)) && id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
@@ -124,6 +124,9 @@ function recentFeed(id, data, old, now) {
       continue;
     }
     if (banked || event.status !== 'announced' || info?.expired || info?.formUnclear) continue;
+    // A later post in the same story can take the promise back.
+    if (event.posts.some(p => SOURCES[id].post.test(p.url) && withdrawn({text:p.originalText}) &&
+      !(Date.parse(p.publishedAt) < Date.parse(source.publishedAt)))) continue;
     const exact = schedule?.precision === 'exact';
     const end = exact ? schedule.from : schedule?.through ?? estimate?.through;
     if (!(Date.parse(end) > now) || next && Date.parse(end) >= Date.parse(next.scheduled_for)) continue;

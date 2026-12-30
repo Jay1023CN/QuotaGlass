@@ -41,6 +41,37 @@ function clocks(text){
 function hasBy(text){return /\b(by|before|no later than|end of (the )?day|eod)\b/i.test(text);}
 const approximate=text=>/\b(around|approximately|about|aim|sometime)\b/i.test(text);
 const otherClock=text=>/\b(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})\b/i.test(text)||/\b(morning|afternoon|evening|night|noon|midnight|not|cancelled|canceled)\b|won.t/i.test(text);
+// A post can take a reset back while the feed still lists it, with its old time, as announced.
+const DENY=new Set('not no never won isn aren cannot wont cancel cancelling canceling cancels scrap scrapping'.split(' '));
+const BETWEEN=new Set('t be been going to a an any the do doing does planning plan have having longer another further more issue issuing perform performing run running get getting able s this that tomorrow today tonight planned scheduled upcoming next codex usage rate limit limits quota weekly your our global regular extra additional again'.split(' '));
+const RESET=new Set('reset resets resetting'.split(' '));
+const HAPPEN=new Set('happen happening occur occurring proceed proceeding ahead place coming planned scheduled'.split(' '));
+const GONE=new Set('cancelled canceled scrapped'.split(' '));
+const OFF=new Set('is called call calling hold holding held'.split(' '));
+const DENIED_ZH='取消重置 重置取消 重置已取消 重置已经取消 不重置 不会重置 不再重置'.split(' ');
+function deniesReset(text){
+ if(DENIED_ZH.some(x=>text.includes(x)))return true;
+ const split=x=>x.toLowerCase().match(/[a-z0-9]+/g)??[];
+ if(!split(text).some(t=>RESET.has(t)))return false;
+ return text.split(/[.!?;,\n]/).some(clause=>{
+  const t=split(clause);
+  // "Not resetting until tomorrow at 4pm" still promises one.
+  if(t.some((x,i)=>(x==='until'||x==='till')&&/^(tomorrow|today|tonight|at|\d.*)$/.test(t[i+1]??'')))return false;
+  return t.some((x,i)=>{
+   if(GONE.has(x))return !['not','never','t'].includes(t[i-1]);
+   if(x==='postponed')return !['to','until','till'].includes(t[i+1]);
+   if(OFF.has(x)&&t[i+1]==='off')return true;
+   // "Did not reset" is about the past.
+   if(!DENY.has(x)||t[i-1]==='did')return false;
+   for(let j=i+1;j<t.length;j++){
+    if(RESET.has(t[j])||HAPPEN.has(t[j]))return true;
+    if(!BETWEEN.has(t[j]))return false;
+   }
+   return false;
+  });
+ });
+}
+export const withdrawn=raw=>texts(raw).some(deniesReset);
 export function announcementEpoch(value,epochMs){
  if(typeof value==='string'&&!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value))return null;
  const v=epochMs(value);return Number.isFinite(v)?v:null;
