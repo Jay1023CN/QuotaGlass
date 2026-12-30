@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/readme/hero.en.png" width="100%" alt="QuotaGlass, macOS / Windows. What is left, today's share and the next reset, on your desktop. Codex, Claude Code, Antigravity"></p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.png" width="270" alt="Download for Windows"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.png" width="270" alt="Download for macOS"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
 </p>
 
 <p align="center"><sub>v2026.1230.3 · Native Windows render, sample quotas</sub></p>
@@ -13,7 +13,7 @@ QuotaGlass reads the 5-hour and 7-day limits of Codex, Claude Code and Antigravi
 
 <a name="install"></a>
 
-<p><img src="docs/readme/section-1.en.png" width="100%" alt="1 Install"></p>
+<p><img src="docs/readme/section-1.en.webp" width="100%" alt="1 Install"></p>
 
 | Platform | Download | Requirements |
 |---|---|---|
@@ -35,7 +35,7 @@ Disable startup under Preferences (偏好设置) in the right-click menu, exit Q
 
 <a name="connect"></a>
 
-<p><img src="docs/readme/section-2.en.png" width="100%" alt="2 Connect"></p>
+<p><img src="docs/readme/section-2.en.webp" width="100%" alt="2 Connect"></p>
 
 | Service | First-time setup |
 |---|---|
@@ -48,9 +48,9 @@ Unavailable readings are never filled in with invented values. [Source details a
 
 <a name="use"></a>
 
-<p><img src="docs/readme/section-3.en.png" width="100%" alt="3 Everyday use"></p>
+<p><img src="docs/readme/section-3.en.webp" width="100%" alt="3 Everyday use"></p>
 
-<p align="center"><img src="docs/readme/macos-detail.png" width="680" alt="An open dial on macOS"><br><sub>Real macOS screenshot, sample quotas</sub></p>
+<p align="center"><img src="docs/readme/macos-detail.webp" width="680" alt="An open dial on macOS"><br><sub>Real macOS screenshot, sample quotas</sub></p>
 
 Each provider has one dial. Lit ticks show what remains: the outer ring covers seven days and the inner ring covers five hours. A single-window plan has one ring. The center shows the tighter limit, with the reset countdown below. At 10% or below, the remaining allowance turns red.
 
@@ -59,6 +59,8 @@ Each provider has one dial. Lit ticks show what remains: the outer ring covers s
 - **Estimated balance at reset:** the weekly estimate uses cycle-average daily consumption, while the five-hour window uses a short-term forecast. Neither is a provider guarantee.
 
 On Windows, the card shows up to three providers. If all four have valid readings, choose which one to hide under 显示 → 四家同时连接时隐藏 (Claude is hidden by default). With three or fewer, every provider with readings is shown.
+
+When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti.
 
 <details>
 <summary>Controls and layouts</summary>
@@ -80,8 +82,6 @@ Windows groups the three layouts under Layout (布局), background, color, typog
 ![Purple and deep-blue themes](docs/backgrounds.webp)
 
 </details>
-
-When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti.
 
 <details>
 <summary>See it move</summary>
@@ -105,15 +105,15 @@ Recorded with sample quotas.
 
 <a name="festivals"></a>
 
-<p><img src="docs/readme/section-4.en.png" width="100%" alt="4 Festival dials"></p>
+<p><img src="docs/readme/section-4.en.webp" width="100%" alt="4 Festival dials"></p>
 
-The dials dress up by themselves on 23 days a year. Shake the card and what hangs on them flies about.
+The dials dress up by themselves for 23 occasions a year. Shake the card and what hangs on them flies about.
 
-<p align="center"><img src="docs/readme/festivals.png" width="100%" alt="Dials for Spring Festival, New Year's Eve, Lantern Festival, Dragon Boat Festival, Mid-Autumn, National Day, Winter Solstice, New Year, Children's Day, Mother's Day, Father's Day and Thanksgiving"><br><sub>Native Windows render, sample quotas</sub></p>
+<p align="center"><img src="docs/readme/festivals.en.webp" width="100%" alt="Dials for Spring Festival, New Year's Eve, Lantern Festival, Dragon Boat Festival, Mid-Autumn, National Day, Winter Solstice, New Year, Children's Day, Mother's Day, Father's Day and Thanksgiving"><br><sub>Native Windows render, sample quotas</sub></p>
 
 <a name="sources"></a>
 
-<p><img src="docs/readme/section-5.en.png" width="100%" alt="5 Sources & privacy"></p>
+<p><img src="docs/readme/section-5.en.webp" width="100%" alt="5 Sources & privacy"></p>
 
 - **Codex** reads up to 12 session logs from the last six hours, up to 512 KiB per file. On Mac and Windows, when a current local reading is missing, the running official ChatGPT/Codex desktop app (Microsoft Store Codex on Windows) can supply the account’s existing quota via its read-only interface, at most once per minute, without making a model request. Failures keep the original reading and age. A local `codex-status.json` can supply `observedAt`, `rateLimits` and optional `rateLimitResetCredits`. Credits are never redeemed.
 - **Claude Code** uses its desktop cache and status line. Run `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs` on Mac or use the Windows tray menu’s Preferences (偏好设置) to connect an unused status line.

@@ -1,28 +1,24 @@
-const fs=require('fs');const{chromium}=require('playwright');const{css,card,glow,marks}=require('./hero');const L=require('./lib'),{all}=require('./festivals');
-const cols=['#62bcff','#ff9f66','#bd95ff'],edge='<div style="position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 2px #ffffff17;z-index:3"></div>';
+const fs=require('fs');const{chromium}=require('playwright');const{css,card,glow,marks}=require('./hero');
+// Pictures of the two READMEs. The card and the dials are the app's own drawing (gallery-large in the Windows workflow).
+const out='../readme/',edge='<div style="position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 2px #ffffff17;z-index:3"></div>';
 const line=(t,x)=>`<div style="position:absolute;white-space:nowrap;${x}">${t}</div>`;
-const A={};
-A.hero=[1200,820,`${glow([[170,560,640,'#1f63d68c'],[640,650,420,'#4a57d850'],[1070,500,640,'#6a38e09c']])}
+const words={
+ '':{say:'剩余额度、今日可用、重置时间，常驻桌面',gap:'.025em',sections:['下载安装','首次接入','日常使用','节日表盘','来源与隐私'],win:['下载 Windows 版','Windows 10 / 11'],mac:['下载 macOS 版','Apple 芯片'],days:['春节','除夕','元宵','端午','中秋','国庆','冬至','元旦','儿童节','母亲节','父亲节','感恩节']},
+ '.en':{say:'What’s left, today’s share, next reset',gap:'-.005em',sections:['Install','Connect','Everyday use','Festival dials','Sources & privacy'],win:['For Windows','Windows 10 / 11'],mac:['For macOS','Apple silicon'],days:['Spring Festival','Lunar Eve','Lantern','Dragon Boat','Mid-Autumn','National Day','Solstice','New Year','Children’s Day','Mother’s Day','Father’s Day','Thanksgiving']}};
+const A={},N=5;
+for(const[l,w]of Object.entries(words)){
+A['hero'+l]=[1200,820,`${glow([[170,560,640,'#1f63d68c'],[640,650,420,'#4a57d850'],[1070,500,640,'#6a38e09c']])}
 ${line('QuotaGlass','left:70px;top:64px;font-size:128px;line-height:128px;font-weight:750;letter-spacing:-.04em')}
 ${line('macOS / Windows','right:78px;top:127px;font-size:40px;line-height:48px;font-weight:560;color:#aebce8;letter-spacing:-.005em')}
-${line('剩余额度、今日可用、重置时间，常驻桌面','left:76px;top:213px;font-size:43px;line-height:60px;font-weight:600;letter-spacing:.025em')}
+${line(w.say,`left:76px;top:213px;font-size:43px;line-height:60px;font-weight:600;letter-spacing:${w.gap}`)}
 ${line('<span style="color:#82c8ff">Codex</span><b></b><span style="color:#ffb891">Claude Code</span><b></b><span style="color:#cbadff">Antigravity</span>','left:77px;top:286px;font-size:40px;line-height:54px;font-weight:650;letter-spacing:-.008em')}${card(76,384,1048)}`,48];
-const N=5,sec=(n,cn)=>[1200,136,`${glow([[70,68,420,'#2465d880'],[1120,90,520,'#6a38e070']])}<svg style="position:absolute;left:40px;top:18px" width="100" height="100" viewBox="-54 -54 108 108">${marks(50,10,48,Math.round(48*n/N),'#6cc0ff','#ffffff3a',3.3)}</svg>
-${line(n,'left:40px;top:18px;width:100px;line-height:100px;text-align:center;font-size:44px;font-weight:750')}${line(cn,'left:174px;top:32px;font-size:50px;line-height:72px;font-weight:680;letter-spacing:.04em')}`,40];
-['下载安装','首次接入','日常使用','节日表盘','数据与隐私'].forEach((c,i)=>A['s'+(i+1)]=sec(i+1,c));
-const dl=(os,sub)=>[532,152,`<svg style="position:absolute;left:40px;top:44px" width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M32 8v32M18 28l14 14 14-14M10 54h44"/></svg>${line(os,'left:136px;top:24px;font-size:43px;line-height:56px;font-weight:700;letter-spacing:.005em')}${line(sub,'left:137px;top:82px;font-size:36px;line-height:46px;font-weight:520;color:#e3e9ff')}`,46,'linear-gradient(160deg,#3f86ff,#5a4df0)'];
-A.win=dl('下载 Windows 版','Windows 10 / 11');A.mac=dl('下载 macOS 版','Apple 芯片');
-const order=['春节','除夕','元宵','端午','中秋','国庆','冬至','元旦','儿童节','母亲节','父亲节','感恩节'];
-A.fest=[1200,1010,`${glow([[190,300,680,'#1f63d68c'],[1060,700,680,'#6a38e09c']])}<svg style="position:absolute;inset:0" width="1200" height="1010">${order.map((n,i)=>`<g transform="translate(${168+i%4*288},${184+Math.floor(i/4)*326}) scale(1.9)">${L.dial(...all[n],cols[(i+Math.floor(i/4))%3]).replace(/<text.*?<\/text>/,'')}<text y="7.6" text-anchor="middle" fill="#fff" font-family="Noto Sans SC Variable" font-weight="650" letter-spacing="${n.length==2?1.2:.4}" ${n.length==2?'dx=".6"':''} font-size="21.5">${n}</text></g>`).join('')}</svg>`,48];
+w.sections.forEach((t,i)=>{const n=i+1;A[`section-${n}${l}`]=[1200,136,`${glow([[70,68,420,'#2465d880'],[1120,90,520,'#6a38e070']])}<svg style="position:absolute;left:40px;top:18px" width="100" height="100" viewBox="-54 -54 108 108">${marks(50,10,60,Math.round(60*n/N),'#6cc0ff','#ffffff3a',2.9)}</svg>
+${line(n,'left:40px;top:18px;width:100px;line-height:100px;text-align:center;font-size:44px;font-weight:750')}${line(t,`left:174px;top:32px;font-size:50px;line-height:72px;font-weight:680;letter-spacing:${l?'-.01em':'.04em'}`)}`,40]});
+const dl=([os,sub])=>[532,152,`<svg style="position:absolute;left:40px;top:44px" width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M32 8v32M18 28l14 14 14-14M10 54h44"/></svg>${line(os,'left:136px;top:24px;font-size:43px;line-height:56px;font-weight:700;letter-spacing:.005em')}${line(sub,'left:137px;top:82px;font-size:36px;line-height:46px;font-weight:520;color:#e3e9ff')}`,46,'linear-gradient(160deg,#3f86ff,#5a4df0)'];
+A['festivals'+l]=[1200,1098,`${glow([[190,300,680,'#1f63d68c'],[1060,760,680,'#6a38e09c']])}${w.days.map((n,i)=>{const x=44+i%4*282,y=44+Math.floor(i/4)*348;return`<img src="renders/${i}.webp" style="position:absolute;left:${x}px;top:${y}px;width:266px;height:266px;border-radius:48px;box-shadow:0 10px 26px #02061e66">${line(n,`left:${x}px;top:${y+270}px;width:266px;text-align:center;font-size:${l?36:40}px;line-height:56px;font-weight:620;letter-spacing:${l?'-.015em':'.04em'};text-indent:${l?0:'.04em'}`)}`}).join('')}`,48];
+A['download-windows'+l]=dl(w.win);A['download-macos'+l]=dl(w.mac);
+}
 const el=k=>{const[w,h,x,r,bg]=A[k];return`<div class="h" id="${k}" style="width:${w}px;height:${h}px;border-radius:${r}px;background:${bg||'#0d1533'}">${x}${edge}</div>`};
-const im=(k,w='100%')=>`<img src="o_${k}.png" style="width:${w};vertical-align:top">`;
-const md=(dark)=>`<style>*{box-sizing:border-box}body{margin:0;background:${dark?'#0d1117':'#fff'};color:${dark?'#f0f6fc':'#1f2328'};font:16px/1.5 Inter,'Noto Sans SC Variable',sans-serif}main{max-width:830px;margin:auto;padding:16px}p{margin:0 0 16px}.c{text-align:center}a{color:${dark?'#4493f8':'#0969da'};text-decoration:none}sub{font-size:12px;color:#7d8590}.s{margin:32px 0 16px}li{margin:4px 0}ul,ol{padding-left:2em;margin:0 0 16px}</style><main>
-<p>${im('hero')}</p><p class="c">${im('win','min(270px,46%)')} ${im('mac','min(270px,46%)')}</p><p class="c"><sub>v2026.1230.3 · 图为 Windows 原生渲染，示例额度</sub></p><p class="c">简体中文 · <a>English</a> · <a>所有版本</a> · <a>MIT</a></p>
-<div class="s">${im('s1')}</div><ul><li><b>macOS</b>：解压，把 QuotaGlass 拖进“应用程序”，打开。需要 macOS 14+ 和 Node.js 20+。</li><li><b>Windows</b>：直接运行，不用安装。</li><li>默认自动更新，启动失败会退回上一版。</li></ul>
-<div class="s">${im('s2')}</div><ul><li><b>Codex</b>：自动读取本机会话。</li><li><b>Claude Code</b>：连接一次状态栏。</li><li><b>Antigravity</b>：保持桌面版运行。</li><li><b>Gemini</b>：仅 Windows，打开“用量限额”后刷新。</li></ul>
-<div class="s">${im('s4')}</div><p>到了这一天，表盘自己换装，一共 23 个。</p><p>${im('fest')}</p></main>`;
-(async()=>{fs.writeFileSync('p2.html',`<style>${css}.h{font-feature-settings:'kern';color:#fff}b{display:inline-block;width:8px;height:8px;border-radius:8px;background:#6f81bd;margin:0 24px;vertical-align:9px}body{padding:0;background:transparent}</style>${Object.keys(A).map(el).join('')}`);
-const b=await chromium.launch(),p=await b.newPage({viewport:{width:1200,height:900},deviceScaleFactor:2});await p.goto('file://'+__dirname+'/p2.html');await p.evaluate(()=>document.fonts.ready);await p.waitForTimeout(400);
-console.log(await p.evaluate(()=>[...document.querySelectorAll('.h>div')].filter(d=>d.scrollWidth>d.clientWidth+1||d.getBoundingClientRect().right>d.parentElement.getBoundingClientRect().right-20&&d.innerText).map(d=>d.innerText)));
-for(const k in A)await(await p.$('#'+k)).screenshot({path:`o_${k}.png`,omitBackground:true});
-const fontcss=css.split('\n')[0];await Promise.all([[830,0,1.5],[390,1,2]].map(async([w,d,s])=>{fs.writeFileSync(`m${w}.html`,`<meta charset=utf8><style>${fontcss}</style>`+md(d));const q=await b.newPage({viewport:{width:w,height:900},deviceScaleFactor:s});await q.goto(`file://${__dirname}/m${w}.html`);await q.evaluate(()=>document.fonts.ready);await q.waitForTimeout(300);await q.screenshot({path:`m${w}.png`,fullPage:true})}));await b.close()})()
+(async()=>{fs.writeFileSync('page.html',`<style>${css}.h{font-feature-settings:'kern';color:#fff}b{display:inline-block;width:8px;height:8px;border-radius:8px;background:#6f81bd;margin:0 24px;vertical-align:9px}body{padding:0;background:transparent}</style>${Object.keys(A).map(el).join('')}`);
+const b=await chromium.launch(),p=await b.newPage({viewport:{width:1200,height:900},deviceScaleFactor:1.5});await p.goto('file://'+__dirname+'/page.html');await p.evaluate(()=>document.fonts.ready);await p.waitForTimeout(400);
+for(const k in A)await p.locator(`[id="${k}"]`).screenshot({path:out+k+'.png',omitBackground:true});await b.close()})()

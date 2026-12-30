@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/readme/hero.png" width="100%" alt="QuotaGlass，macOS / Windows。剩余额度、今日可用、重置时间，常驻桌面。Codex、Claude Code、Antigravity"></p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="270" alt="下载 Windows 版"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="270" alt="下载 macOS 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
 </p>
 
 <p align="center"><sub>v2026.1230.3 · 图为 Windows 原生渲染，示例额度</sub></p>
@@ -13,7 +13,7 @@
 
 <a name="install"></a>
 
-<p><img src="docs/readme/section-1.png" width="100%" alt="1 下载安装"></p>
+<p><img src="docs/readme/section-1.webp" width="100%" alt="1 下载安装"></p>
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
@@ -35,7 +35,7 @@
 
 <a name="connect"></a>
 
-<p><img src="docs/readme/section-2.png" width="100%" alt="2 首次接入"></p>
+<p><img src="docs/readme/section-2.webp" width="100%" alt="2 首次接入"></p>
 
 | 服务 | 接入方式 |
 |---|---|
@@ -48,9 +48,9 @@
 
 <a name="use"></a>
 
-<p><img src="docs/readme/section-3.png" width="100%" alt="3 日常使用"></p>
+<p><img src="docs/readme/section-3.webp" width="100%" alt="3 日常使用"></p>
 
-<p align="center"><img src="docs/readme/macos-detail.png" width="680" alt="macOS 版点开表盘后的额度明细"><br><sub>macOS 真实截图，示例额度</sub></p>
+<p align="center"><img src="docs/readme/macos-detail.webp" width="680" alt="macOS 版点开表盘后的额度明细"><br><sub>macOS 真实截图，示例额度</sub></p>
 
 每家一个表盘。亮着的刻度是剩余额度，外圈是 7 天，内圈是 5 小时；只有一个周期时只显示一圈。中间的大数字取最紧的额度，下面是重置倒计时。剩余不超过 10% 会变红。
 
@@ -59,6 +59,8 @@
 - **重置时预计剩余：** 周额度按实际周期日均消耗估算，5 小时额度使用短期预测。预测不是供应商承诺。
 
 Windows 卡片最多显示三家。四家都有有效读数时，右键选择“显示 → 四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
+
+额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
 
 <details>
 <summary>操作速查与布局</summary>
@@ -83,8 +85,6 @@ Windows 右键菜单将三种排版收在“布局”，背景、配色、字体
 
 </details>
 
-额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
-
 <details>
 <summary>动态演示</summary>
 
@@ -107,15 +107,15 @@ Windows 右键菜单将三种排版收在“布局”，背景、配色、字体
 
 <a name="festivals"></a>
 
-<p><img src="docs/readme/section-4.png" width="100%" alt="4 节日表盘"></p>
+<p><img src="docs/readme/section-4.webp" width="100%" alt="4 节日表盘"></p>
 
 到了这一天，表盘自己换装，一共 23 个。快速左右摇晃卡片，挂着的小东西会飞起来。
 
-<p align="center"><img src="docs/readme/festivals.png" width="100%" alt="春节、除夕、元宵、端午、中秋、国庆、冬至、元旦、儿童节、母亲节、父亲节、感恩节的表盘"><br><sub>Windows 原生渲染，示例额度</sub></p>
+<p align="center"><img src="docs/readme/festivals.webp" width="100%" alt="春节、除夕、元宵、端午、中秋、国庆、冬至、元旦、儿童节、母亲节、父亲节、感恩节的表盘"><br><sub>Windows 原生渲染，示例额度</sub></p>
 
 <a name="sources"></a>
 
-<p><img src="docs/readme/section-5.png" width="100%" alt="5 来源与隐私"></p>
+<p><img src="docs/readme/section-5.webp" width="100%" alt="5 来源与隐私"></p>
 
 | | 来源 |
 |---|---|

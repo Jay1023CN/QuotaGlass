@@ -1,9 +1,20 @@
-# 节日图案与 README 图的画稿
+# 节日图案与 README 图
 
-图案每层写成 `[颜色, 线宽, 路径]`，路径只用 `M L C Z` 和椭圆 `O`。改完 `festivals.js` 运行 `node build.js`，两端的 `windows/src/drawings.txt` 和 `macos/Drawings.swift` 会一起更新；`npm test` 会检查有没有漏跑。
+## 节日图案
 
-- `festivals.js` 选中的 14 个节日；`candidates.js` 第一轮的全部方案。
-- `node full.js ./festivals out.png` 看整圈，`node zoom.js ./festivals out.png` 放大看曲线，`node gate.js ./festivals` 量实际大小下的清晰度、细线和重心，`node page.js` 出 README 各图和 830、390 宽的整页预览。
-- 出图要全彩，压到 256 色会有色带。
-- 需要 Playwright；README 图另需 `npm i @fontsource-variable/noto-sans-sc @fontsource-variable/manrope`。
-- `card.png` 是 v2026.1230.3 的 Windows 原生渲染，示例额度。
+`festivals.js` 是 14 个节日的画稿。每层写成 `[颜色, 线宽, 路径]`，路径只用 `M L C Z` 和椭圆 `O`。
+
+改完运行 `node build.js`，两端的 `windows/src/drawings.txt` 和 `macos/Drawings.swift` 会一起更新，`npm test` 检查有没有漏跑。
+
+- `node full.js ./festivals out.png` 看整圈，`node zoom.js ./festivals out.png` 放大看曲线。
+- `node gate.js ./festivals` 量实际大小下的清晰度、细线和重心。
+- `candidates.js` 是第一轮的全部方案。
+
+## README 图
+
+`node page.js && python3 encode.py` 重出中英文头图、章节标题、下载按钮和节日图。
+
+- 卡片和表盘是应用自己的渲染，来自 Windows 工作流的 `gallery-large`：`card.webp` 是平时，`renders/` 是 12 个节日。界面改版后要换掉。
+- 出图要全彩，压到 256 色会有色带。要读的字在手机上不小于 12 像素。
+
+需要 Playwright、Pillow，以及 `npm i @fontsource-variable/noto-sans-sc @fontsource-variable/manrope`。
