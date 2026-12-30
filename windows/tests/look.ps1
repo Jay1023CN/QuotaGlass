@@ -484,10 +484,26 @@ function Hash($file) { (Get-FileHash $file).Hash.ToLower() }
 function Running($file) { Get-Process QuotaGlass -ErrorAction SilentlyContinue | Where-Object Path -eq $file }
 $staged = Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\QuotaGlass.exe'; New-Item -ItemType Directory -Force (Split-Path $staged) | Out-Null
 
+# Only a file that matches the release it came from is put in place, so say which one this is.
+if ((Get-Content (Join-Path $PSScriptRoot '..\Cargo.toml') -Raw) -notmatch '(?m)^version = "(\d+)\.(\d+)\.(\d+)"') { throw 'No version in Cargo.toml' }
+$middle = if ([int]$Matches[1] -ge 2026) { '{0:0000}' -f [int]$Matches[2] } else { $Matches[2] }
+$public = "$($Matches[1]).$middle.$($Matches[3])"
+function Released($digest) {
+    @{ Found = @{ version = $public; notes = ''; tag = "v$public"; digest = $digest } } | ConvertTo-Json |
+        Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\answer.json') -Encoding utf8NoBOM
+}
+
 # The new program takes the place of an old one. A byte at the end tells them apart.
 Copy-Item $Program $installed; Add-Content $installed 'x' -NoNewline; Copy-Item $Program $staged
 Settings (@{ opened = $true; showAll = $true; inFront = $true; look = @{ layout = 'gauge'; order = 'claude', 'codex', 'antigravity' }; place = @{ screen = '\\.\DISPLAY99'; x = 70; y = 90; fromRight = $true; growsUp = $false } } | ConvertTo-Json)
 $old = Start-Process $installed -PassThru; Start-Sleep 4; $before = "$(Away $true $false), $((Saved).look.layout), $((Saved).look.order -join ' ')"
+# A file that is not the released one changes nothing, and the old program comes back by itself.
+$was = Hash $installed; Released ('0' * 64)
+$swap = Start-Process $staged -ArgumentList '--apply-update', $old.Id, ('"' + $installed + '"') -PassThru; Start-Sleep 1; Stop $old
+if (!$swap.WaitForExit(30000)) { throw 'The refused update did not end by itself' }
+Start-Sleep 4; Same 'a file that was not released is refused' (Hash $installed) $was
+$old = Running $installed; Same 'the old program is back' @($old).Count 1
+Released (Hash $staged)
 $swap = Start-Process $staged -ArgumentList '--apply-update', $old.Id, ('"' + $installed + '"') -PassThru; Start-Sleep 1; Stop $old
 $swap.WaitForExit(30000) | Out-Null
 Same 'the new version is in place' (Hash $installed) (Hash $Program); Same 'nothing is left over' @(Get-ChildItem $home2).Count 1
@@ -496,6 +512,7 @@ Start-Sleep 1; Picture 'updated'; $new = Running $installed; Same 'the new versi
 
 # It does not start, here because another one is running: the old program comes back.
 $second = Join-Path $home2 'Second.exe'; Copy-Item $Program $second; Add-Content $second 'y' -NoNewline; $before = Hash $second
+Released (Hash $staged)
 $swap = Start-Process $staged -ArgumentList '--apply-update', 999999, ('"' + $second + '"') -PassThru; Start-Sleep 5; Picture 'not updated'
 $windows = @(Get-Process | Where-Object { $_.MainWindowTitle -eq 'QuotaGlass' -and $_.MainWindowHandle -ne 0 -and $_.ProcessName -eq 'QuotaGlass' -and $_.Path -eq $staged })
 Same 'no box to click away' $windows.Count 0
@@ -514,7 +531,9 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
     Settings '{"opened":true,"zoom":1}'
     $old = Start-Process $installed -PassThru; Start-Sleep 4; $c = Card; $corner = $c.Left, $c.Top; Point 177 20
     Start-Sleep 110; Same 'waits while the pointer is on the card' $old.HasExited $false
-    Same 'downloaded and quiet' "$(Test-Path $staged) $(@(Frames).Count) windows" 'True 2 windows'; Picture 'downloaded'
+    $ready = Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'updates\ready.json') -Raw | ConvertFrom-Json
+    $fetched = Join-Path $env:QUOTAGLASS_DATA_DIR "updates\QuotaGlass-$($ready.version)-$($ready.digest)-$($ready.nonce).exe"
+    Same 'downloaded and quiet' "$(Test-Path $fetched) $(@(Frames).Count) windows" 'True 2 windows'; Picture 'downloaded'
     Point 177 400; $clock = [Diagnostics.Stopwatch]::StartNew()
     if (!$old.WaitForExit(120000)) { Picture 'failed'; throw 'The update did not start' }
     Note ('installed {0:N0} s after the pointer left' -f $clock.Elapsed.TotalSeconds)
