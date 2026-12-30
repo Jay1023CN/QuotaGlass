@@ -38,6 +38,14 @@ pub enum Charm {
     Heart,
     Coin,
     Snow,
+    Flower,
+    Tie,
+    Leaf,
+    Dumpling,
+    Clover,
+    Egg,
+    Drop,
+    Flame,
     #[default]
     Mark,
     Glyphs(&'static [u8]),
@@ -47,6 +55,7 @@ pub enum Charm {
 pub enum Crown {
     Star,
     Ears,
+    Rabbit,
     Moon,
 }
 
@@ -105,6 +114,37 @@ fn date(day: i64) -> (i64, u16) {
     (year, (month * 100 + day) as u16)
 }
 
+/// Diwali in India, from 2026 on. It follows a calendar of its own, so there is none after this list.
+const DIWALI: [u16; 10] = [1108, 1029, 1017, 1105, 1026, 1114, 1102, 1022, 1110, 1030];
+
+/// Easter Sunday of the western churches, as month and day.
+fn easter(year: i64) -> u16 {
+    let (a, b, c) = (year % 19, year / 100, year % 100);
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7;
+    let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114;
+    (n / 31 * 100 + n % 31 + 1) as u16
+}
+
+/// Days that fall on another date each year.
+fn moving(day: i64) -> Option<&'static str> {
+    let (year, date) = date(day);
+    // Sunday is 0. Day 0 was a Thursday.
+    let (weekday, week) = ((day + 4).rem_euclid(7), (date % 100 - 1) / 7);
+    // In Beijing, whatever the time zone here. Holds for this century.
+    let y = year - 2000;
+    let solstice = 1200 + ((y * 2422 + 219_400) / 10_000 - y / 4);
+    match (date / 100, weekday, week) {
+        (5, 0, 1) => Some("母亲节"),
+        (6, 0, 2) => Some("父亲节"),
+        (11, 4, 3) => Some("感恩节"),
+        (12, ..) if (2026..2100).contains(&year) && i64::from(date) == solstice => Some("冬至"),
+        (3 | 4, 0, _) if date == easter(year) => Some("复活节"),
+        _ if usize::try_from(year - 2026).ok().and_then(|i| DIWALI.get(i)) == Some(&date) => Some("排灯节"),
+        _ => None,
+    }
+}
+
 fn lunar(day: i64) -> Option<usize> {
     let (year, date) = date(day);
     LUNAR.get(usize::try_from(year - 2026).ok()?)?.iter().position(|d| *d == date)
@@ -130,16 +170,29 @@ pub fn on(now: Local, all_full: bool) -> Option<Festival> {
             _ => dress("重阳", &[0xFFB52E, 0xFFDD66], Rays(2), Coin),
         });
     }
+    if let Some(name) = moving(now.day) {
+        return Some(match name {
+            "母亲节" => hung(name, &[0xFF7F9C, 0xFFC2D1], Flower),
+            "父亲节" => hung(name, &[0x5AA9FF, 0xFFC95A], Tie),
+            "感恩节" => hung(name, &[0xFF8A3D, 0xFFC23D, 0xE8603C], Leaf),
+            "冬至" => hung(name, &[0xFFF4E0, 0xFFD9A0], Dumpling),
+            "复活节" => Festival { crown: Some(Crown::Rabbit), ..hung(name, &[0xFFB3D1, 0xFFE58A, 0xA8E6B0, 0xA9D4FF], Egg) },
+            _ => hung(name, &[0xFFB02E, 0xFF6BA8, 0xB58CFF], Flame),
+        });
+    }
     Some(match date(now.day).1 {
         101 => hung("元旦", &[0xFFD96B, 0xFFFFFF], Glint),
         214 => dress("情人节", &[0xFF4D7D, 0xFF9DB8], Shape::Heart, Charm::Heart),
         314 => dress("π 日", &[0xFFFFFF, 0x9FD8FF], Digits(DIGITS), Glyphs(DIGITS)),
+        317 => hung("圣帕特里克节", &[0x3DDC7C, 0x9BE86B], Clover),
         401 => Festival { reversed: true, ..dress("愚人节", &[0xFFFFFF, 0xFFD24D], Ring, Glyphs(b"??!")) },
+        413 => Festival { shape: Wave, ..hung("泼水节", &[0x5CC8FF, 0xBDEBFF, 0xFFFFFF], Drop) },
         501 => dress("劳动节", &[0xFFC02E, 0xFFE27A], Rays(6), Coin),
         601 => Festival { shape: Wave, ..hung("儿童节", &[0xFF7FA5, 0xFFD95A, 0x6FE3B0, 0x6CC6FF, 0xC39BFF], Bulb) },
         1001 => hung("国庆", &[0xFFD84A, 0xFF5548], Glint),
         1024 => dress("10 月 24 日", &[0x3BE37E], Digits(BITS), Glyphs(b"01")),
         1031 => Festival { crown: Some(Crown::Ears), ..dress("万圣节", &[0xFF8A1F, 0xA45BFF], Ring, Bulb) },
+        1102 => hung("亡灵节", &[0xFF9A2E, 0xFFC83D, 0xD98BFF], Flower),
         1224 | 1225 => Festival {
             crown: Some(Crown::Star), has_snow: true, shaken: Snow, ..hung("圣诞", &[0xFFD24D, 0xFF5A52, 0x3DDC7C, 0x5AA9FF], Bulb)
         },
@@ -272,6 +325,30 @@ mod tests {
         assert_eq!(name(2026, 11, 3, 3), "深夜");
         assert_eq!(name(2026, 11, 3, 12), "");
         assert_eq!(name(2090, 1, 1, 12), "元旦");
+    }
+
+    #[test]
+    fn moving_days() {
+        for (year, dates) in [
+            (2026, [(5, 10), (6, 21), (11, 26), (12, 22), (4, 5), (11, 8)]),
+            (2027, [(5, 9), (6, 20), (11, 25), (12, 22), (3, 28), (10, 29)]),
+            (2028, [(5, 14), (6, 18), (11, 23), (12, 21), (4, 16), (10, 17)]),
+            (2029, [(5, 13), (6, 17), (11, 22), (12, 21), (4, 1), (11, 5)]),
+            (2032, [(5, 9), (6, 20), (11, 25), (12, 21), (3, 28), (11, 2)]),
+        ] {
+            for ((month, day), wanted) in dates.into_iter().zip(["母亲节", "父亲节", "感恩节", "冬至", "复活节", "排灯节"]) {
+                assert_eq!(name(year, month, day, 12), wanted, "{year}-{month}-{day}");
+            }
+            let days = days_from_civil(year, 1, 1)..days_from_civil(year + 1, 1, 1);
+            assert_eq!(days.filter(|d| moving(*d).is_some()).count(), 6, "{year}");
+        }
+        for (month, day, wanted) in [(3, 17, "圣帕特里克节"), (4, 13, "泼水节"), (11, 2, "亡灵节")] {
+            assert_eq!(name(2027, month, day, 12), wanted);
+        }
+        for (year, month, day) in [(2035, 12, 22), (2036, 12, 21), (2042, 12, 22), (2044, 12, 21), (2045, 12, 21)] {
+            assert_eq!(name(year, month, day, 12), "冬至");
+        }
+        assert_eq!(name(2036, 10, 18, 12), "");
     }
 
     #[test]

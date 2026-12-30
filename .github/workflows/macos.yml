@@ -23,6 +23,10 @@ jobs:
         run: |
           swiftc macos/Snapshot.swift macos/tests/reset_schedule.swift -o "$RUNNER_TEMP/reset-schedule"
           "$RUNNER_TEMP/reset-schedule"
+      - name: Festival dates
+        run: |
+          swiftc macos/Snapshot.swift macos/tests/festivals.swift -o "$RUNNER_TEMP/festivals"
+          "$RUNNER_TEMP/festivals"
       - name: Weekly forecast and quota notice regression
         run: |
           swiftc macos/Snapshot.swift macos/tests/notice.swift -o "$RUNNER_TEMP/weekly-forecast"

@@ -108,6 +108,21 @@ pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, (ga
                 canvas.fill(&put(small), rgb(0xFFD3A1), 0.9 * alpha);
             }
         }
+        Crown::Rabbit => {
+            for side in [-1.0, 1.0] {
+                // Long and narrow, leaning a little apart.
+                let foot = (side * 9.0, -radius);
+                let ear = |width: f64, from: f64, to: f64| {
+                    let at = |across: f64, up: f64| (foot.0 + side * up * 0.3 + across, foot.1 - up);
+                    let mut path = vec![at(-width * 0.6, from)];
+                    bend(&mut path, at(-width * 1.5, to * 0.55), at(-width * 0.9, to), at(0.0, to));
+                    bend(&mut path, at(width * 0.9, to), at(width * 1.5, to * 0.55), at(width * 0.6, from));
+                    path
+                };
+                canvas.fill(&put(ear(4.2, 0.0, 16.0 * shown)), WHITE, alpha);
+                canvas.fill(&put(ear(2.1, 2.0 * shown, 13.0 * shown)), color(0), alpha);
+            }
+        }
         Crown::Moon => {
             let size = 5.8 * shown;
             let arc = |from: f64, to: f64, middle: f64, radius: f64| {
@@ -147,6 +162,71 @@ fn draw(canvas: &mut Canvas, charm: Charm, at: Point, size: f64, turn: f64, colo
             bend(&mut path, (x - s * 1.7, y - s * 0.1), (x - s * 0.8, y - s * 1.35), (x, y - s * 0.45));
             bend(&mut path, (x + s * 0.8, y - s * 1.35), (x + s * 1.7, y - s * 0.1), (x, y + s));
             canvas.fill(&path, color, alpha);
+        }
+        Charm::Flower => {
+            for petal in 0..5 {
+                let (px, py) = around(turn + petal as f64 * TAU / 5.0, size * 0.9);
+                canvas.fill(&oval((x + px, y + py), size * 0.72, size * 0.72), color, alpha);
+            }
+            canvas.fill(&oval(at, size * 0.5, size * 0.5), rgb(0xFFF1B8), alpha);
+        }
+        Charm::Tie => {
+            for side in [-1.0, 1.0] {
+                let mut path = vec![(x, y - size * 0.25)];
+                bend(&mut path, (x + side * size * 0.8, y - size * 0.6), (x + side * size * 1.3, y - size * 1.2), (x + side * size * 1.8, y - size));
+                path.push((x + side * size * 1.8, y + size));
+                bend(&mut path, (x + side * size * 1.3, y + size * 1.2), (x + side * size * 0.8, y + size * 0.6), (x, y + size * 0.25));
+                canvas.fill(&path, color, alpha);
+            }
+            canvas.fill(&oval(at, size * 0.45, size * 0.55), WHITE, alpha);
+        }
+        Charm::Leaf => {
+            // Half a maple leaf from its tip to its stem; the other half mirrors it.
+            const HALF: [Point; 9] = [(0.0, -1.7), (0.35, -0.95), (0.8, -1.15), (0.7, -0.35), (1.6, -0.55), (1.3, 0.05), (1.5, 0.35), (0.6, 0.75), (0.12, 0.8)];
+            let left = HALF.iter().rev().map(|p| (-p.0, p.1));
+            let (sin, cos) = turn.sin_cos();
+            let put = |p: Point| (x + (p.0 * cos - p.1 * sin) * size, y + (p.0 * sin + p.1 * cos) * size);
+            canvas.fill(&HALF.iter().copied().chain([(0.12, 1.7), (-0.12, 1.7)]).chain(left).map(put).collect::<Vec<_>>(), color, alpha);
+        }
+        Charm::Dumpling => {
+            let mut path = vec![(x - size * 1.9, y + size * 0.7)];
+            bend(&mut path, (x - size * 1.5, y - size * 1.6), (x + size * 1.5, y - size * 1.6), (x + size * 1.9, y + size * 0.7));
+            bend(&mut path, (x + size, y + size * 1.3), (x - size, y + size * 1.3), (x - size * 1.9, y + size * 0.7));
+            canvas.fill(&path, color, alpha);
+            for fold in [-1.0, 0.0, 1.0] {
+                let top = (x + fold * size * 0.7, y - size * (0.65 - 0.2 * fold * fold));
+                canvas.stroke(top, (x + fold * size * 0.55, y), size * 0.22, rgb(0xB9813F), alpha);
+            }
+        }
+        Charm::Clover => {
+            canvas.stroke(at, (x + size * 0.35, y + size * 1.7), size * 0.35, color, alpha);
+            for leaf in [-1.0, 0.0, 1.0] {
+                let (px, py) = around(leaf * TAU / 3.0, size * 0.85);
+                canvas.fill(&oval((x + px, y + py), size * 0.8, size * 0.8), color, alpha);
+            }
+        }
+        Charm::Egg => {
+            // Narrower at the top.
+            let egg = (0..40).map(|i| (i as f64 / 40.0 * TAU).sin_cos()).map(|(s, c)| (x + size * 1.15 * c * (1.0 + 0.16 * s), y + size * 1.5 * s));
+            canvas.fill(&egg.collect::<Vec<_>>(), color, alpha);
+            canvas.stroke((x - size * 0.75, y), (x + size * 0.75, y), size * 0.35, WHITE, alpha * 0.85);
+        }
+        Charm::Drop => {
+            let mut path = vec![(x, y - size * 1.7)];
+            bend(&mut path, (x + size * 0.4, y - size * 0.7), (x + size * 1.2, y - size * 0.2), (x + size * 1.2, y + size * 0.5));
+            bend(&mut path, (x + size * 1.2, y + size * 2.0), (x - size * 1.2, y + size * 2.0), (x - size * 1.2, y + size * 0.5));
+            bend(&mut path, (x - size * 1.2, y - size * 0.2), (x - size * 0.4, y - size * 0.7), (x, y - size * 1.7));
+            canvas.fill(&path, color, alpha);
+        }
+        // A little oil lamp.
+        Charm::Flame => {
+            let mut dish = vec![(x - size * 1.6, y + size * 0.4)];
+            bend(&mut dish, (x - size, y + size * 2.0), (x + size, y + size * 2.0), (x + size * 1.6, y + size * 0.4));
+            canvas.fill(&dish, color, alpha);
+            let mut fire = vec![(x, y - size * 1.9)];
+            bend(&mut fire, (x + size * 1.1, y - size * 0.6), (x + size * 0.7, y + size * 0.3), (x, y + size * 0.3));
+            bend(&mut fire, (x - size * 0.7, y + size * 0.3), (x - size * 1.1, y - size * 0.6), (x, y - size * 1.9));
+            canvas.fill(&fire, rgb(0xFFE58A), alpha);
         }
         // Turning over, it shows its edge.
         Charm::Coin => canvas.fill(&oval(at, size * 1.3 * turn.cos().abs().max(0.18), size * 1.3), color, alpha),

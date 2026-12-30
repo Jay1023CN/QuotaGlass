@@ -7,12 +7,12 @@
 <p align="center">剩余 5 小时 / 周额度、重置倒计时、每日建议用量</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
 
-<p align="center">Windows v2026.1230.2 · macOS v2026.1230.2</p>
+<p align="center">Windows v2026.1230.3 · macOS v2026.1230.3</p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
@@ -30,8 +30,8 @@ QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v2026.1230.2 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2026.1230.2 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
+| macOS | [v2026.1230.3 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2026.1230.3 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.3/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
 
@@ -116,7 +116,7 @@ Windows 右键菜单将三种排版收在“布局”，背景、配色、字体
 <details>
 <summary>节日表盘与动效</summary>
 
-特定节日会换上不同圆环；平时可左右快速摇晃卡片。
+27 个节日会换上不同圆环，包括春节、中秋、冬至、母亲节、复活节、感恩节和圣诞；平时可左右快速摇晃卡片。
 
 ![圣诞、春节、万圣节和情人节的圆环](docs/festivals.webp)
 
