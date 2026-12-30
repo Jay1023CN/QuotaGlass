@@ -7,12 +7,12 @@
 <p align="center">剩余 5 小时 / 周额度、重置倒计时、每日建议用量</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.1/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.1/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
 
-<p align="center">Windows v2026.1230.1 · macOS v2026.1230.1</p>
+<p align="center">Windows v2026.1230.2 · macOS v2026.1230.2</p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
@@ -30,8 +30,8 @@ QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v2026.1230.1 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.1/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2026.1230.1 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.1/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
+| macOS | [v2026.1230.2 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2026.1230.2 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.2/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
 
@@ -71,7 +71,7 @@ QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切
 
 - **下次重置：** 卡片底部最多显示两条可信的待恢复时间；空间不足时优先保留最近一条。没有有效时间时自动隐藏。
 - **今日计划线：** 每日首次真实周额度按有效重置前剩余的 24 小时份数均分，通常固定当天计划；重置、读数更正或有效公告变化时可能重算。低于保留线会提示超计划。
-- **预计到期余量：** 周额度按实际周期日均消耗估算，5 小时额度使用短期预测。预测不是供应商承诺。
+- **重置时预计剩余：** 周额度按实际周期日均消耗估算，5 小时额度使用短期预测。预测不是供应商承诺。
 
 Windows 卡片最多显示三家。四家都有有效读数时，右键选择“显示 → 四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
 
@@ -80,7 +80,7 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键选择“
 
 | 操作 | 效果 |
 |---|---|
-| 点击表盘 | 原地展开明细：重置倒计时、周期日均消耗、预计到期余量、今日可用量和已持有重置券 |
+| 点击表盘 | 原地展开明细：重置倒计时、周期日均消耗、重置时预计剩余、今日可用量和已持有重置券 |
 | 左右拖表盘 | 调整顺序；最左表盘可成为大表盘 |
 | 拖下边缘或点底部圆点 | 切换整圆、半圆及其他可选布局 |
 | 拖空白处 / 拖角 | 移动 / 缩放；Windows 靠屏幕右边时拖左下角 |

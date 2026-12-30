@@ -521,7 +521,7 @@ struct Reading: Identifiable {
             if let w = budgetWindow, conditionalHorizon(provider,window:w,now:now) == nil, let projection = weeklyProjection(provider, window: w, now: now) {
                 lines.append(projection < 0
                     ? .note("重置前预计缺口", String(format: "约 %.1f 个百分点", -projection))
-                    : .note("预计重置余量", percent(projection)))
+                    : .note("重置时预计剩余", percent(projection)))
                 if let rate = w.plan?.dailyRate {
                     lines.append(.note("周期日均消耗", String(format: "约 %.1f%%/天", rate)))
                 }
@@ -538,8 +538,12 @@ struct Reading: Identifiable {
             }
             if let w = budgetWindow, let pace = activePace(provider, window: w, now: now) {
                 if pace.early { lines.append(.note("若重置，今天可用", percent(max(0,w.remaining-pace.targetReserve)))) }
-                else { lines.append(.note("日末保留（基线后）", percent(pace.targetReserve)))
-                lines.append(.note(w.remaining < pace.targetReserve - 0.5 ? "已超计划线" : "计划内还可用", percent(max(0,w.remaining-pace.targetReserve)))) }
+                else {
+                    lines.append(w.remaining < pace.targetReserve - 0.5
+                        ? .note("今日已超计划", percent(pace.targetReserve-w.remaining))
+                        : .note("今日还可用", percent(max(0,w.remaining-pace.targetReserve))))
+                    lines.append(.note("今日建议留到", percent(pace.targetReserve)))
+                }
             } else if conditionalResetAt == nil,
                let w = budgetWindow, let budget = displayBudget(provider, window: w, now: now) {
                 // For a day after a reset or a new credit, the plan also says where it came from.
@@ -694,11 +698,12 @@ func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String
     let pace=activePace(provider,window:window,now:now)
     let pressure=pace.map {window.remaining < $0.targetReserve-0.5} ?? false
     let available=pace.map {max(0,window.remaining-$0.targetReserve)} ?? budget
-    let safe = pressure ? "超计划" : percent(available)
-    if let projected = weeklyProjection(provider, window: window, now: now) {
-        return safe + (projected < 0 ? "·到期缺" : "·到期余" + percent(projected))
-    }
-    return pressure ? "超计划" : "今日" + safe
+    // One message per row. The projected balance and the reserve stay in the detail.
+    if window.remaining <= 0 { return countdown }
+    if pressure { return "今日超计划" }
+    if let projected = weeklyProjection(provider, window: window, now: now), projected < 0 { return "可能不够用" }
+    // When all of it may be used today, the balance beside this already says so.
+    return percent(available) == percent(window.remaining) ? countdown : "今日可用 " + percent(available)
 }
 func recentRate(_ q: Quota, now: Double) -> Double? {
     guard let at = q.observedAt, at <= now, now-at < 15*60000,

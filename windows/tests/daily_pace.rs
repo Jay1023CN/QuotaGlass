@@ -88,7 +88,7 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  assert!((later.remaining-migrated.target_reserve-(99./7.-4.)).abs()<1e-9);
  later.daily_pace=Some(migrated);
  let pr=provider("codex","live",vec![later]);
- assert!(planning_caption(&pr,&pr.windows[0],at+HOUR).starts_with("10%·到期余"));
+ assert_eq!(planning_caption(&pr,&pr.windows[0],at+HOUR), "今日可用 10%");
 }
 #[test] fn final_24_hours_releases_the_fixed_daily_reserve() {
  let (_,start,_)=sample();
@@ -103,6 +103,10 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  assert_eq!(released.anchor_at,anchor);
  assert_eq!(released.target_reserve,0.);
  assert_eq!(current.budget(),Some(80.));
+ // All of it may go today, so the row gives the reset instead of repeating the balance.
+ let now=current.observed_at;
+ let p=provider("codex","live",vec![Quota{daily_pace:Some(released),..current.clone()}]);
+ assert!(!planning_caption(&p,&p.windows[0],now).contains("今日"));
  assert_eq!(forecast(&w(80.,current.observed_at,current.observed_at),&[],current.observed_at).budget_today,None);
 }
 #[test] fn conditional_horizon_uses_day_slots_then_releases_without_adding_balance() {

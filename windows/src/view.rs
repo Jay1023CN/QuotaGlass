@@ -193,7 +193,7 @@ impl Reading {
                 if projection<0.0 {
                     lines.push(note("重置前预计缺口", format!("约 {:.1} 个百分点",-projection)));
                 } else {
-                    lines.push(note("预计重置余量",percent(projection)));
+                    lines.push(note("重置时预计剩余",percent(projection)));
                 }
                 if let Some(rate)=w.plan.as_ref().and_then(|p|p.daily_rate) {
                     lines.push(note("周期日均消耗",format!("约 {rate:.1}%/天")));
@@ -210,8 +210,14 @@ impl Reading {
             }
             if let Some((w,pace))=main.and_then(|w|active_pace(p,w,now).map(|pace|(*w,pace))) {
                 if pace.early {lines.push(note("若重置，今天可用",percent((w.remaining-pace.target_reserve).max(0.))));}
-                else {lines.push(note("日末保留（基线后）",percent(pace.target_reserve)));
-                lines.push(note(if w.remaining<pace.target_reserve-0.5 {"已超计划线"}else{"计划内还可用"},percent((w.remaining-pace.target_reserve).max(0.))));}
+                else {
+                    lines.push(if w.remaining<pace.target_reserve-0.5 {
+                        note("今日已超计划",percent(pace.target_reserve-w.remaining))
+                    } else {
+                        note("今日还可用",percent((w.remaining-pace.target_reserve).max(0.)))
+                    });
+                    lines.push(note("今日建议留到",percent(pace.target_reserve)));
+                }
             } else if let Some(budget) = main.filter(|w|conditional_horizon(p,w,now).is_none()).and_then(|w| w.budget()) {
                 // After a change of plan, say what it was before.
                 let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);
@@ -371,11 +377,12 @@ pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
     let pace=active_pace(p,w,now);
     let pressure=pace.is_some_and(|p|w.remaining<p.target_reserve-0.5);
     let available=pace.map_or(budget,|p|(w.remaining-p.target_reserve).max(0.));
-    let safe=if pressure{"超计划".into()}else{percent(available)};
-    if let Some(projected)=weekly_projection(p,w,now) {
-        return if projected<0.0 {format!("{safe}·到期缺")} else {format!("{safe}·到期余{}",percent(projected))};
-    }
-    if pressure{"超计划".into()}else{format!("今日{safe}")}
+    // One message per row. The projected balance and the reserve stay in the detail.
+    if w.remaining<=0.0 {return fallback();}
+    if pressure {return "今日超计划".into();}
+    if weekly_projection(p,w,now).is_some_and(|v|v<0.0) {return "可能不够用".into();}
+    // When all of it may be used today, the balance beside this already says so.
+    if percent(available)==percent(w.remaining) {fallback()} else {format!("今日可用 {}",percent(available))}
 }
 fn recent_rate(q: &Quota, now: f64) -> Option<f64> {
     if q.observed_at > now || now-q.observed_at >= 15.0*MINUTE || q.remaining <= 0.0 ||
@@ -450,7 +457,7 @@ pub fn summary(readings: &[Reading]) -> String {
         readings.iter().map(|r| {
             let value=r.headline.map_or("未连接".into(),percent);
             let pace=r.dial.hands.iter().find(|h|h.target_reserve.is_some()).map(|h|
-                format!("，{}，日末保留{}{}",h.caption,percent(h.target_reserve.unwrap()),if h.plan_pressure{"，已超计划"}else{""})).unwrap_or_default();
+                format!("，{}，今日建议留到 {}{}",h.caption,percent(h.target_reserve.unwrap()),if h.plan_pressure{"，已超计划"}else{""})).unwrap_or_default();
             format!("{} {}{}",r.name,value,pace)
         }).collect();
     let mut summary = parts.join("\n");

@@ -167,15 +167,15 @@ import Foundation
                 "id":"codex","name":"Codex","status":status,"windows":[window]]))
         }
         let healthy=try weekly(98.0-2.0*160.0/24.0)
-        precondition(planningCaption(healthy,window:healthy.windows[0],now:now).contains("到期余85%"))
+        precondition(planningCaption(healthy,window:healthy.windows[0],now:now)=="今日可用 14%")
         precondition(Reading(healthy,event:nil,now:now).notes.contains {
-            if case .note("预计重置余量","85%") = $0 { return true }; return false
+            if case .note("重置时预计剩余","85%") = $0 { return true }; return false
         })
         let shortage=try weekly(-50,30)
-        precondition(planningCaption(shortage,window:shortage.windows[0],now:now).contains("到期缺"))
+        precondition(planningCaption(shortage,window:shortage.windows[0],now:now)=="可能不够用")
         let oldWeekly=try weekly(nil)
-        precondition(!planningCaption(oldWeekly,window:oldWeekly.windows[0],now:now).contains("到期余"))
-        precondition(!planningCaption(healthy,window:healthy.windows[0],now:now+900000).contains("到期余"))
+        precondition(planningCaption(oldWeekly,window:oldWeekly.windows[0],now:now)=="今日可用 14%")
+        precondition(!planningCaption(healthy,window:healthy.windows[0],now:now+900000).contains("今日"))
         print("Quota notice identity, local forecast text and daily reserve marker checks passed")
     }
 }

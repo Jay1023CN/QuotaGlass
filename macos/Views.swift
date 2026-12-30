@@ -1382,7 +1382,7 @@ final class PanelView: NSView {
         let dials = readings.map { reading in
             element(reading.name, reading.dial.hands.map {
                 if $0.remaining == nil { return $0.caption }
-                let plan=$0.targetReserve.map { "，计划线建议日末保留 \(percent($0))" } ?? ""
+                let plan=$0.targetReserve.map { "，今日建议留到 \(percent($0))" } ?? ""
                 return "\($0.title)剩余 \($0.value)，\($0.caption)" + plan + ($0.planPressure ? "，已超计划" : "")
             }.joined(separator: "；") + (reading.nextReset.map { "；下次重置 " + $0.label } ?? ""), "展开或收起明细", dialArea(reading.id)) { [weak self] in self?.toggle(reading.id) }
         }

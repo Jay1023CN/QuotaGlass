@@ -12,7 +12,7 @@ fn near(x:f64,y:f64){assert!((x-y).abs()<1e-8,"{x} != {y}")}
  near(p.projected_remaining_at_reset.unwrap(),98.-2.*160./24.);
  assert_eq!(p,forecast(&q,&[],NOW));q.plan=Some(p);assert_eq!(risk(&q,NOW),0);
  let provider=provider("codex","live",vec![q.clone()]);
- assert!(planning_caption(&provider,&q,NOW).ends_with("到期余85%"));
+ assert_eq!(planning_caption(&provider,&q,NOW),"今日可用 14%");
  assert_eq!(weekly_projection(&provider,&q,NOW+15.*60_000.),None);
 }
 #[test]fn shortage_and_correction(){
@@ -20,7 +20,7 @@ fn near(x:f64,y:f64){assert!((x-y).abs()<1e-8,"{x} != {y}")}
  near(p.daily_rate.unwrap(),20.);near(p.projected_remaining_at_reset.unwrap(),-50.);
  assert_eq!(p.state,"depleting");assert_eq!(p.eta,Some(NOW+2.*DAY));q.plan=Some(p);
  assert_eq!(risk(&q,NOW),1);let provider=provider("codex","live",vec![q.clone()]);
- assert!(planning_caption(&provider,&q,NOW).ends_with("到期缺"));
+ assert_eq!(planning_caption(&provider,&q,NOW),"可能不够用");
  let corrected=w(12.,2.5*DAY);let p=forecast(&corrected,&[q],NOW);
  near(p.daily_rate.unwrap(),4.);near(p.projected_remaining_at_reset.unwrap(),70.);assert_eq!(p.eta,None);
 }
