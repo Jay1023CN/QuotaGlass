@@ -41,7 +41,9 @@ export function parseUsageStatus(raw,now=Date.now()){
  for(const [key,id] of Object.entries(map)){const a=raw.agents?.[key];if(!a?.available)continue;const at=epochMs(a.updated_at);if(!at||at>now+60000)continue;const windows=[];
   const grouped=id==='antigravity'&&Array.isArray(a.groups);
   if(grouped&&(!Number.isFinite(at)||at<=0||at>now))continue;
-  const groups=grouped?a.groups.map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
+  // A malformed optional snapshot row must not abort the entire refresh.
+  const groups=grouped?a.groups.filter(g=>g&&typeof g==='object'&&!Array.isArray(g))
+   .map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
   for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){
    const w=g[k];if(!w||typeof w!=='object')continue;
    const observed=grouped&&Object.hasOwn(w,'updated_at')?epochMs(w.updated_at):at;

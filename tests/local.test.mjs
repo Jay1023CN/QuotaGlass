@@ -216,3 +216,25 @@ test('Codex tails ignore partial lines and non-quota text', async t=>{
   assert.deepEqual(recent.map(w=>w.observedAt),[now-2000,now]);
  }
 });
+
+test('malformed optional usage group does not prevent the refresh from publishing other quotas', t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-malformed-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const now=Date.now(),reset=Math.floor(now/1000)+3600;
+ const file=path.join(home,'.usage','quota_snapshot.json');
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ fs.writeFileSync(file,JSON.stringify({schema_version:1,generated_at:new Date(now).toISOString(),agents:{
+  codex:{available:true,updated_at:new Date(now).toISOString(),seven_day:{used_percent:40,resets_at:reset}},
+  'claude-code':{available:true,updated_at:new Date(now).toISOString(),five_hour:{used_percent:20,resets_at:reset}},
+  antigravity:{available:true,updated_at:new Date(now).toISOString(),groups:[null,{name:'Gemini Models',
+   five_hour:{used_percent:25,resets_at:reset}},42,[]]}
+ }}));
+ const run=spawnSync(process.execPath,[fileURLToPath(new URL('../src/refresh.mjs',import.meta.url))],{
+  env:{HOME:home,USERPROFILE:home,CODEX_HOME:path.join(home,'.codex'),QUOTAGLASS_DATA_DIR:home,
+   QUOTAGLASS_DISABLE_CODEX_RPC:'1',QUOTAGLASS_DISABLE_RESET_FEED:'1',PATH:''},encoding:'utf8'
+ });
+ assert.equal(run.status,0,run.stderr);
+ const state=JSON.parse(fs.readFileSync(path.join(home,'state.json'),'utf8'));
+ assert.deepEqual(state.providers.map(p=>[p.id,p.status,p.windows.map(w=>w.remaining)]),
+  [['codex','live',[60]],['claude','live',[80]],['antigravity','live',[75]]]);
+});

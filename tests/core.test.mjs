@@ -87,3 +87,26 @@ test('Antigravity grouped quotas skip missing or non-array buckets and null grou
  }
  assert.deepEqual(parseAntigravity(data([{...good,buckets:[null,...good.buckets]}]),now),expected);
 });
+
+test('malformed grouped Antigravity snapshots preserve valid readings and other providers',()=>{
+ const updated=new Date(now-1000).toISOString();
+ const reset=new Date(now+HOUR).toISOString();
+ const group={name:'Gemini Models',five_hour:{used_percent:25,resets_at:reset}};
+ const snapshot=groups=>({schema_version:1,generated_at:new Date(now).toISOString(),agents:{
+  antigravity:{available:true,updated_at:updated,groups},
+  codex:{available:true,updated_at:updated,seven_day:{used_percent:40,resets_at:reset}},
+  'claude-code':{available:true,updated_at:updated,five_hour:{used_percent:20,resets_at:reset}}
+ }});
+ const expected=parseUsageStatus(snapshot([group]),now);
+ assert.equal(expected.antigravity.windows[0].remaining,75);
+ for(const bad of [null,42,'invalid',[],{}]){
+  assert.deepEqual(parseUsageStatus(snapshot([bad,group]),now),expected);
+  assert.deepEqual(parseUsageStatus(snapshot([group,bad]),now),expected);
+ }
+ const missing=parseUsageStatus(snapshot([null,42,'invalid',[]]),now);
+ assert.equal(missing.antigravity.status,'unavailable');
+ assert.deepEqual(missing.antigravity.windows,[]);
+ assert.equal(missing.antigravity.observedAt,now-1000);
+ assert.deepEqual(missing.codex,expected.codex);
+ assert.deepEqual(missing.claude,expected.claude);
+});
