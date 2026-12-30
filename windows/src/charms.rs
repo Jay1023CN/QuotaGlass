@@ -8,6 +8,7 @@ use std::f64::consts::{PI, TAU};
 
 type Point = (f64, f64);
 const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
+const INK: [f64; 3] = [0.08, 0.1, 0.22];
 /// Half the height of a charm, in points.
 const SIZE: f64 = 2.9;
 
@@ -123,6 +124,59 @@ pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, (ga
                 canvas.fill(&put(ear(2.1, 2.0 * shown, 13.0 * shown)), color(0), alpha);
             }
         }
+        // The largest carnation, on two leaves.
+        Crown::Bloom => {
+            let (cx, cy) = (0.0, -radius - 7.0);
+            for side in [-1.0, 1.0] {
+                let mut leaf = vec![(cx + side * 2.0, cy + 4.5)];
+                bend(&mut leaf, (cx + side * 5.0, cy - 1.0), (cx + side * 10.0, cy - 1.0), (cx + side * 13.0 * shown, cy + 2.5));
+                bend(&mut leaf, (cx + side * 11.0, cy + 6.5), (cx + side * 6.0, cy + 7.5), (cx + side * 2.0, cy + 4.5));
+                canvas.fill(&put(leaf), rgb(0x6FD39A), alpha);
+            }
+            draw(canvas, Charm::Flower, (x + cx * zoom, y + cy * zoom), 4.4 * shown * zoom, 0.0, color(0), alpha, 0, None);
+        }
+        // A top hat, a little askew.
+        Crown::Hat => {
+            let (sin, cos) = 0.16f64.sin_cos();
+            let tip = |px: f64, py: f64| {
+                let (px, py) = (px * shown, py * shown);
+                (px * cos - py * sin + 1.5, px * sin + py * cos - radius - 2.0)
+            };
+            let mut hat = vec![tip(-6.2, 0.0), tip(-7.0, -12.0)];
+            bend(&mut hat, tip(-3.5, -13.4), tip(3.5, -13.4), tip(7.0, -12.0));
+            hat.push(tip(6.2, 0.0));
+            canvas.fill(&put(hat), rgb(0x5670D6), alpha);
+            canvas.fill(&put(vec![tip(-6.4, -1.0), tip(-6.6, -4.2), tip(6.6, -4.2), tip(6.4, -1.0)]), color(1), alpha);
+            let mut brim = vec![tip(-11.0, -1.4)];
+            bend(&mut brim, tip(-6.0, 0.4), tip(6.0, 0.4), tip(11.0, -1.4));
+            bend(&mut brim, tip(9.0, 2.6), tip(-9.0, 2.6), tip(-11.0, -1.4));
+            canvas.fill(&put(brim), rgb(0x8FA6FF), alpha);
+        }
+        // Three leaves that fell together.
+        Crown::Leaves => {
+            for (px, py, size, turn, hue) in [(-7.0, 4.6, 3.3, -0.75, 0xFFC23D), (7.0, 4.6, 3.3, 0.75, 0xE8503A), (0.0, 7.2, 4.4, 0.0, 0xFF8A3D)] {
+                let at = (x + px * zoom, y - (radius + py) * zoom);
+                draw(canvas, Charm::Leaf, at, size * shown * zoom, turn, rgb(hue), alpha, 0, None);
+            }
+        }
+        // A bowl of sweet rice balls, steaming.
+        Crown::Bowl => {
+            let foot = -radius - 0.5;
+            for (px, hue) in [(-4.4, 0xFFFFFF), (4.4, 0xFFF1DC), (0.0, 0xFFB9C9)] {
+                canvas.fill(&put(oval((px, foot - 7.6 * shown), 2.9 * shown, 2.7 * shown)), rgb(hue), alpha);
+            }
+            let mut bowl = vec![(-9.0 * shown, foot - 7.0 * shown)];
+            bend(&mut bowl, (-8.0 * shown, foot + 0.6), (8.0 * shown, foot + 0.6), (9.0 * shown, foot - 7.0 * shown));
+            canvas.fill(&put(bowl), rgb(0xE4574C), alpha);
+            canvas.fill(&put(rect(-9.4 * shown, foot - 7.6 * shown, 18.8 * shown, 1.5 * shown)), rgb(0xFFD98A), alpha);
+            for px in [-3.6, 0.0, 3.6] {
+                let mut wisp = vec![(px, foot - 11.2)];
+                bend(&mut wisp, (px + 1.8, foot - 12.6), (px - 1.8, foot - 14.0), (px, foot - 15.6));
+                for pair in put(wisp).windows(2) {
+                    canvas.stroke(pair[0], pair[1], 0.8 * zoom, WHITE, 0.6 * shown * alpha);
+                }
+            }
+        }
         Crown::Moon => {
             let size = 5.8 * shown;
             let arc = |from: f64, to: f64, middle: f64, radius: f64| {
@@ -140,22 +194,26 @@ pub fn dress(canvas: &mut Canvas, look: &Festival, (x, y): Point, zoom: f64, (ga
 #[allow(clippy::too_many_arguments)]
 fn draw(canvas: &mut Canvas, charm: Charm, at: Point, size: f64, turn: f64, color: [f64; 3], alpha: f64, seed: usize, ink: Option<&mut Ink>) {
     let (x, y) = at;
+    let center = at;
+    // A place as far from the center as so many sizes, and the same one after a turn.
+    let at = |across: f64, down: f64| (x + across * size, y + down * size);
+    let turned = |across: f64, down: f64| at(across * turn.cos() - down * turn.sin(), across * turn.sin() + down * turn.cos());
     match charm {
-        Charm::Snow => canvas.fill(&oval(at, size, size), color, alpha),
+        Charm::Snow => canvas.fill(&oval(center, size, size), color, alpha),
         Charm::Bulb => {
-            canvas.fill(&oval(at, size * 1.75, size * 1.75), color, alpha * 0.28);
-            canvas.fill(&oval(at, size, size), color, alpha);
+            canvas.fill(&oval(center, size * 1.75, size * 1.75), color, alpha * 0.28);
+            canvas.fill(&oval(center, size, size), color, alpha);
             canvas.fill(&oval((x - size * 0.225, y - size * 0.275), size * 0.325, size * 0.325), WHITE, alpha * 0.75);
         }
         Charm::Lantern => {
             let gold = rgb(0xFFE08A);
-            canvas.fill(&oval(at, size * 1.5, size * 1.25), color, alpha);
+            canvas.fill(&oval(center, size * 1.5, size * 1.25), color, alpha);
             for top in [-1.5, 1.1] {
                 canvas.fill(&rect(x - size * 0.6, y + size * top, size * 1.2, size * 0.4), gold, alpha);
             }
             canvas.fill(&rect(x - size * 0.12, y + size * 1.5, size * 0.24, size * 0.9), gold, alpha);
         }
-        Charm::Glint => canvas.fill(&star(at, 4, size * 1.8, size * 0.5, turn), color, alpha),
+        Charm::Glint => canvas.fill(&star(center, 4, size * 1.8, size * 0.5, turn), color, alpha),
         Charm::Heart => {
             let s = size * 1.25;
             let mut path = vec![(x, y + s)];
@@ -163,73 +221,91 @@ fn draw(canvas: &mut Canvas, charm: Charm, at: Point, size: f64, turn: f64, colo
             bend(&mut path, (x + s * 0.8, y - s * 1.35), (x + s * 1.7, y - s * 0.1), (x, y + s));
             canvas.fill(&path, color, alpha);
         }
+        // A carnation: three ruffled layers, the inner ones paler.
         Charm::Flower => {
-            for petal in 0..5 {
-                let (px, py) = around(turn + petal as f64 * TAU / 5.0, size * 0.9);
-                canvas.fill(&oval((x + px, y + py), size * 0.72, size * 0.72), color, alpha);
+            for (reach, ruffles, paint, share) in [(1.6, 9.0, color, 1.0), (1.05, 7.0, WHITE, 0.32), (0.55, 5.0, WHITE, 0.45)] {
+                let ruffle = (0..126).map(|i| i as f64 / 126.0 * TAU).map(|t| {
+                    let (px, py) = around(t + turn, size * reach * (0.86 + 0.2 * (t * ruffles / 2.0).cos().abs()));
+                    (x + px, y + py)
+                });
+                canvas.fill(&ruffle.collect::<Vec<_>>(), paint, alpha * share);
             }
-            canvas.fill(&oval(at, size * 0.5, size * 0.5), rgb(0xFFF1B8), alpha);
+        }
+        // Bow ties, and long ones between them.
+        Charm::Tie if seed % 2 == 0 => {
+            for side in [-1.0, 1.0] {
+                let mut path = vec![at(0.0, -0.25)];
+                bend(&mut path, at(side * 0.8, -0.6), at(side * 1.3, -1.2), at(side * 1.8, -1.0));
+                path.push(at(side * 1.8, 1.0));
+                bend(&mut path, at(side * 1.3, 1.2), at(side * 0.8, 0.6), at(0.0, 0.25));
+                canvas.fill(&path, color, alpha);
+                canvas.stroke(at(side * 0.6, 0.0), at(side * 1.3, 0.0), size * 0.16, INK, alpha * 0.35);
+            }
+            canvas.fill(&oval((x, y), size * 0.45, size * 0.55), WHITE, alpha);
         }
         Charm::Tie => {
-            for side in [-1.0, 1.0] {
-                let mut path = vec![(x, y - size * 0.25)];
-                bend(&mut path, (x + side * size * 0.8, y - size * 0.6), (x + side * size * 1.3, y - size * 1.2), (x + side * size * 1.8, y - size));
-                path.push((x + side * size * 1.8, y + size));
-                bend(&mut path, (x + side * size * 1.3, y + size * 1.2), (x + side * size * 0.8, y + size * 0.6), (x, y + size * 0.25));
-                canvas.fill(&path, color, alpha);
+            canvas.fill(&[at(-0.6, -1.7), at(0.6, -1.7), at(0.4, -0.95), at(-0.4, -0.95)], color, alpha);
+            canvas.fill(&[at(-0.38, -0.8), at(0.38, -0.8), at(0.85, 1.15), at(0.0, 1.9), at(-0.85, 1.15)], color, alpha);
+            for down in [-0.05, 0.65] {
+                canvas.stroke(at(-0.4, down + 0.3), at(0.4, down), size * 0.24, WHITE, alpha * 0.8);
             }
-            canvas.fill(&oval(at, size * 0.45, size * 0.55), WHITE, alpha);
         }
-        Charm::Leaf => {
-            // Half a maple leaf from its tip to its stem; the other half mirrors it.
+        // Maple leaves, and acorns between them.
+        Charm::Leaf if seed % 2 == 0 => {
+            // Half of one from its tip to its stem; the other half mirrors it.
             const HALF: [Point; 9] = [(0.0, -1.7), (0.35, -0.95), (0.8, -1.15), (0.7, -0.35), (1.6, -0.55), (1.3, 0.05), (1.5, 0.35), (0.6, 0.75), (0.12, 0.8)];
             let left = HALF.iter().rev().map(|p| (-p.0, p.1));
-            let (sin, cos) = turn.sin_cos();
-            let put = |p: Point| (x + (p.0 * cos - p.1 * sin) * size, y + (p.0 * sin + p.1 * cos) * size);
-            canvas.fill(&HALF.iter().copied().chain([(0.12, 1.7), (-0.12, 1.7)]).chain(left).map(put).collect::<Vec<_>>(), color, alpha);
+            let whole = HALF.iter().copied().chain([(0.12, 1.7), (-0.12, 1.7)]).chain(left);
+            canvas.fill(&whole.map(|p| turned(p.0, p.1)).collect::<Vec<_>>(), color, alpha);
+            for vein in [(0.0, -1.1), (0.95, -0.3), (-0.95, -0.3)] {
+                canvas.stroke(turned(0.0, 0.7), turned(vein.0, vein.1), size * 0.13, WHITE, alpha * 0.5);
+            }
+        }
+        Charm::Leaf => {
+            let mut nut = vec![turned(-0.85, -0.2)];
+            bend(&mut nut, turned(-0.85, 0.9), turned(-0.3, 1.2), turned(0.0, 1.6));
+            bend(&mut nut, turned(0.3, 1.2), turned(0.85, 0.9), turned(0.85, -0.2));
+            canvas.fill(&nut, color, alpha);
+            let mut cap = vec![turned(-1.1, -0.1)];
+            bend(&mut cap, turned(-1.0, -1.3), turned(1.0, -1.3), turned(1.1, -0.1));
+            canvas.stroke(turned(0.0, -0.9), turned(0.15, -1.6), size * 0.3, rgb(0xA8653A), alpha);
+            canvas.fill(&cap, rgb(0xA8653A), alpha);
+        }
+        // Dumplings from the north, and sweet rice balls from the south between them.
+        Charm::Dumpling if seed % 2 == 0 => {
+            let mut path = vec![at(-1.9, 0.7)];
+            bend(&mut path, at(-1.5, -1.6), at(1.5, -1.6), at(1.9, 0.7));
+            bend(&mut path, at(1.0, 1.3), at(-1.0, 1.3), at(-1.9, 0.7));
+            canvas.fill(&path, rgb(0xFFF0D6), alpha);
+            for fold in [-1.0, 0.0, 1.0] {
+                canvas.stroke(at(fold * 0.7, -0.65 + 0.2 * fold * fold), at(fold * 0.55, 0.0), size * 0.22, rgb(0xB9813F), alpha);
+            }
         }
         Charm::Dumpling => {
-            let mut path = vec![(x - size * 1.9, y + size * 0.7)];
-            bend(&mut path, (x - size * 1.5, y - size * 1.6), (x + size * 1.5, y - size * 1.6), (x + size * 1.9, y + size * 0.7));
-            bend(&mut path, (x + size, y + size * 1.3), (x - size, y + size * 1.3), (x - size * 1.9, y + size * 0.7));
-            canvas.fill(&path, color, alpha);
-            for fold in [-1.0, 0.0, 1.0] {
-                let top = (x + fold * size * 0.7, y - size * (0.65 - 0.2 * fold * fold));
-                canvas.stroke(top, (x + fold * size * 0.55, y), size * 0.22, rgb(0xB9813F), alpha);
-            }
-        }
-        Charm::Clover => {
-            canvas.stroke(at, (x + size * 0.35, y + size * 1.7), size * 0.35, color, alpha);
-            for leaf in [-1.0, 0.0, 1.0] {
-                let (px, py) = around(leaf * TAU / 3.0, size * 0.85);
-                canvas.fill(&oval((x + px, y + py), size * 0.8, size * 0.8), color, alpha);
-            }
+            canvas.fill(&oval((x, y), size * 1.2, size * 1.15), color, alpha);
+            canvas.fill(&oval(at(0.2, 0.3), size * 0.85, size * 0.75), rgb(0xE88FA6), alpha * 0.18);
+            canvas.fill(&oval(at(-0.4, -0.45), size * 0.32, size * 0.24), WHITE, alpha * 0.9);
         }
         Charm::Egg => {
             // Narrower at the top.
-            let egg = (0..40).map(|i| (i as f64 / 40.0 * TAU).sin_cos()).map(|(s, c)| (x + size * 1.15 * c * (1.0 + 0.16 * s), y + size * 1.5 * s));
+            let egg = (0..40).map(|i| (i as f64 / 40.0 * TAU).sin_cos()).map(|(s, c)| at(1.2 * c * (1.0 + 0.16 * s), 1.6 * s));
             canvas.fill(&egg.collect::<Vec<_>>(), color, alpha);
-            canvas.stroke((x - size * 0.75, y), (x + size * 0.75, y), size * 0.35, WHITE, alpha * 0.85);
-        }
-        Charm::Drop => {
-            let mut path = vec![(x, y - size * 1.7)];
-            bend(&mut path, (x + size * 0.4, y - size * 0.7), (x + size * 1.2, y - size * 0.2), (x + size * 1.2, y + size * 0.5));
-            bend(&mut path, (x + size * 1.2, y + size * 2.0), (x - size * 1.2, y + size * 2.0), (x - size * 1.2, y + size * 0.5));
-            bend(&mut path, (x - size * 1.2, y - size * 0.2), (x - size * 0.4, y - size * 0.7), (x, y - size * 1.7));
-            canvas.fill(&path, color, alpha);
-        }
-        // A little oil lamp.
-        Charm::Flame => {
-            let mut dish = vec![(x - size * 1.6, y + size * 0.4)];
-            bend(&mut dish, (x - size, y + size * 2.0), (x + size, y + size * 2.0), (x + size * 1.6, y + size * 0.4));
-            canvas.fill(&dish, color, alpha);
-            let mut fire = vec![(x, y - size * 1.9)];
-            bend(&mut fire, (x + size * 1.1, y - size * 0.6), (x + size * 0.7, y + size * 0.3), (x, y + size * 0.3));
-            bend(&mut fire, (x - size * 0.7, y + size * 0.3), (x - size * 1.1, y - size * 0.6), (x, y - size * 1.9));
-            canvas.fill(&fire, rgb(0xFFE58A), alpha);
+            // Each painted its own way: bands, dots, or a zigzag.
+            match seed % 3 {
+                0 => for (up, wide) in [(-0.45, 0.72), (0.45, 0.95)] {
+                    canvas.stroke(at(-wide, up), at(wide, up), size * 0.26, WHITE, alpha * 0.9);
+                },
+                1 => for (px, py) in [(0.0, -0.85), (-0.5, -0.1), (0.5, -0.1), (0.0, 0.65)] {
+                    canvas.fill(&oval(at(px, py), size * 0.24, size * 0.24), WHITE, alpha * 0.9);
+                },
+                _ => for i in 0..4 {
+                    let zig = |i: i32| at(-0.9 + 0.45 * i as f64, if i % 2 == 0 { 0.3 } else { -0.3 });
+                    canvas.stroke(zig(i), zig(i + 1), size * 0.24, WHITE, alpha * 0.9);
+                },
+            }
         }
         // Turning over, it shows its edge.
-        Charm::Coin => canvas.fill(&oval(at, size * 1.3 * turn.cos().abs().max(0.18), size * 1.3), color, alpha),
+        Charm::Coin => canvas.fill(&oval(center, size * 1.3 * turn.cos().abs().max(0.18), size * 1.3), color, alpha),
         Charm::Mark => {
             let (dx, dy) = (turn.sin() * size * 1.6, -turn.cos() * size * 1.6);
             canvas.stroke((x - dx, y - dy), (x + dx, y + dy), size * 0.9, color, alpha);
@@ -239,7 +315,7 @@ fn draw(canvas: &mut Canvas, charm: Charm, at: Point, size: f64, turn: f64, colo
             // A few sizes are enough, and each letter is drawn only once in each.
             let height = (size * 4.2 / 3.0).round().max(2.0) * 3.0;
             let letter = (text[seed % text.len()] as char).to_string();
-            ink.stamp(canvas, &letter, Font::Strong, height, at, color, alpha);
+            ink.stamp(canvas, &letter, Font::Strong, height, center, color, alpha);
         }
     }
 }

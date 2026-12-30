@@ -259,6 +259,68 @@ func drawFestival(_ look: Festival, opening: Double, age: Double) {
             NSColor(hex: first).setFill()
             ear(2.1, 2 * shown, 13 * shown).fill()
         }
+    case .bloom:
+        // The largest carnation, on two leaves.
+        let y = -radius - 7
+        NSColor(hex: 0x6FD39A).setFill()
+        for side in [-1.0, 1] {
+            let leaf = NSBezierPath()
+            leaf.move(to: NSPoint(x: side * 2, y: y + 4.5))
+            leaf.curve(to: NSPoint(x: side * 13 * shown, y: y + 2.5), controlPoint1: NSPoint(x: side * 5, y: y - 1), controlPoint2: NSPoint(x: side * 10, y: y - 1))
+            leaf.curve(to: NSPoint(x: side * 2, y: y + 4.5), controlPoint1: NSPoint(x: side * 11, y: y + 6.5), controlPoint2: NSPoint(x: side * 6, y: y + 7.5))
+            leaf.fill()
+        }
+        drawCharm(.flower, at: NSPoint(x: 0, y: y), size: 4.4 * shown, turn: 0, color: NSColor(hex: first), opacity: 1, seed: 0)
+    case .hat:
+        // A top hat, a little askew.
+        func tip(_ x: Double, _ y: Double) -> NSPoint {
+            let x = x * shown, y = y * shown, lean = 0.16
+            return NSPoint(x: x * cos(lean) - y * sin(lean) + 1.5, y: x * sin(lean) + y * cos(lean) - radius - 2)
+        }
+        let hat = NSBezierPath(), band = NSBezierPath(), brim = NSBezierPath()
+        hat.move(to: tip(-6.2, 0))
+        hat.line(to: tip(-7, -12))
+        hat.curve(to: tip(7, -12), controlPoint1: tip(-3.5, -13.4), controlPoint2: tip(3.5, -13.4))
+        hat.line(to: tip(6.2, 0))
+        NSColor(hex: 0x5670D6).setFill()
+        hat.fill()
+        band.move(to: tip(-6.4, -1))
+        for corner in [tip(-6.6, -4.2), tip(6.6, -4.2), tip(6.4, -1)] { band.line(to: corner) }
+        NSColor(hex: look.palette[1 % look.palette.count]).setFill()
+        band.fill()
+        brim.move(to: tip(-11, -1.4))
+        brim.curve(to: tip(11, -1.4), controlPoint1: tip(-6, 0.4), controlPoint2: tip(6, 0.4))
+        brim.curve(to: tip(-11, -1.4), controlPoint1: tip(9, 2.6), controlPoint2: tip(-9, 2.6))
+        NSColor(hex: 0x8FA6FF).setFill()
+        brim.fill()
+    case .leaves:
+        // Three leaves that fell together.
+        for (x, y, size, turn, hue) in [(-7.0, 4.6, 3.3, -0.75, 0xFFC23D), (7, 4.6, 3.3, 0.75, 0xE8503A), (0, 7.2, 4.4, 0, 0xFF8A3D)] {
+            drawCharm(.leaf, at: NSPoint(x: x, y: -radius - y), size: size * shown, turn: turn, color: NSColor(hex: hue), opacity: 1, seed: 0)
+        }
+    case .bowl:
+        // A bowl of sweet rice balls, steaming.
+        let foot = -radius - 0.5
+        for (x, hue) in [(-4.4, 0xFFFFFF), (4.4, 0xFFF1DC), (0, 0xFFB9C9)] {
+            NSColor(hex: hue).setFill()
+            NSBezierPath(ovalIn: NSRect(x: x - 2.9 * shown, y: foot - 10.3 * shown, width: 5.8 * shown, height: 5.4 * shown)).fill()
+        }
+        let bowl = NSBezierPath()
+        bowl.move(to: NSPoint(x: -9 * shown, y: foot - 7 * shown))
+        bowl.curve(to: NSPoint(x: 9 * shown, y: foot - 7 * shown), controlPoint1: NSPoint(x: -8 * shown, y: foot + 0.6), controlPoint2: NSPoint(x: 8 * shown, y: foot + 0.6))
+        NSColor(hex: 0xE4574C).setFill()
+        bowl.fill()
+        NSColor(hex: 0xFFD98A).setFill()
+        NSBezierPath(rect: NSRect(x: -9.4 * shown, y: foot - 7.6 * shown, width: 18.8 * shown, height: 1.5 * shown)).fill()
+        NSColor.paper.withAlphaComponent(0.6 * shown).setStroke()
+        for x in [-3.6, 0, 3.6] {
+            let wisp = NSBezierPath()
+            wisp.move(to: NSPoint(x: x, y: foot - 11.2))
+            wisp.curve(to: NSPoint(x: x, y: foot - 15.6), controlPoint1: NSPoint(x: x + 1.8, y: foot - 12.6), controlPoint2: NSPoint(x: x - 1.8, y: foot - 14))
+            wisp.lineWidth = 0.8
+            wisp.lineCapStyle = .round
+            wisp.stroke()
+        }
     case .moon:
         let radius = 5.8 * shown, moon = NSBezierPath(), center = place(.pi / 4, Ring.outer.radius + 6.5)
         moon.appendArc(withCenter: .zero, radius: radius, startAngle: 50, endAngle: 310, clockwise: false)
@@ -293,8 +355,18 @@ func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: 
     }
     /// A point as far from the center as so many sizes.
     func at(_ x: Double, _ y: Double) -> NSPoint { NSPoint(x: center.x + x * size, y: center.y + y * size) }
-    func dot(_ x: Double, _ y: Double, _ radius: Double) -> NSBezierPath {
-        NSBezierPath(ovalIn: NSRect(x: center.x + x - radius, y: center.y + y - radius, width: radius * 2, height: radius * 2))
+    func turned(_ x: Double, _ y: Double) -> NSPoint { at(x * cos(turn) - y * sin(turn), x * sin(turn) + y * cos(turn)) }
+    func spot(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> NSBezierPath {
+        let middle = at(x, y)
+        return NSBezierPath(ovalIn: NSRect(x: middle.x - width * size, y: middle.y - height * size, width: width * size * 2, height: height * size * 2))
+    }
+    func shape(_ corners: [NSPoint]) -> NSBezierPath {
+        let path = NSBezierPath()
+        for (index, corner) in corners.enumerated() {
+            if index == 0 { path.move(to: corner) } else { path.line(to: corner) }
+        }
+        path.close()
+        return path
     }
     func line(from: NSPoint, to: NSPoint, width: Double, _ color: NSColor) {
         let path = NSBezierPath()
@@ -331,13 +403,16 @@ func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: 
         path.curve(to: NSPoint(x: x, y: y + s), controlPoint1: NSPoint(x: x + s * 0.8, y: y - s * 1.35), controlPoint2: NSPoint(x: x + s * 1.7, y: y - s * 0.1))
         path.fill()
     case .flower:
-        for petal in 0..<5 {
-            let angle = turn + Double(petal) * 2 * .pi / 5
-            dot(size * 0.9 * sin(angle), -size * 0.9 * cos(angle), size * 0.72).fill()
+        // A carnation: three ruffled layers, the inner ones paler.
+        for (reach, ruffles, paint, share) in [(1.6, 9.0, color, 1.0), (1.05, 7, NSColor.paper, 0.32), (0.55, 5, NSColor.paper, 0.45)] {
+            paint.withAlphaComponent(opacity * share).setFill()
+            shape((0..<126).map { step in
+                let angle = Double(step) / 126 * 2 * .pi, far = reach * (0.86 + 0.2 * abs(cos(angle * ruffles / 2)))
+                return at(far * sin(angle + turn), -far * cos(angle + turn))
+            }).fill()
         }
-        NSColor(hex: 0xFFF1B8).withAlphaComponent(opacity).setFill()
-        dot(0, 0, size * 0.5).fill()
-    case .tie:
+    case .tie where seed % 2 == 0:
+        // Bow ties, and long ones between them.
         for side in [-1.0, 1] {
             let path = NSBezierPath()
             path.move(to: at(0, -0.25))
@@ -345,66 +420,77 @@ func drawCharm(_ charm: Festival.Charm, at center: NSPoint, size: Double, turn: 
             path.line(to: at(side * 1.8, 1))
             path.curve(to: at(0, 0.25), controlPoint1: at(side * 1.3, 1.2), controlPoint2: at(side * 0.8, 0.6))
             path.close()
+            color.withAlphaComponent(opacity).setFill()
             path.fill()
+            line(from: at(side * 0.6, 0), to: at(side * 1.3, 0), width: 0.16, NSColor(hex: 0x141A38).withAlphaComponent(opacity * 0.35))
         }
         NSColor.paper.withAlphaComponent(opacity).setFill()
         oval(size * 0.45, size * 0.55).fill()
-    case .leaf:
-        // Half a maple leaf from its tip to its stem; the other half mirrors it.
-        let half = [(0, -1.7), (0.35, -0.95), (0.8, -1.15), (0.7, -0.35), (1.6, -0.55), (1.3, 0.05), (1.5, 0.35), (0.6, 0.75), (0.12, 0.8), (0.12, 1.7)]
-        let path = NSBezierPath()
-        for (x, y) in half + half.reversed().map({ (-$0.0, $0.1) }) {
-            let point = at(x * cos(turn) - y * sin(turn), x * sin(turn) + y * cos(turn))
-            if path.isEmpty { path.move(to: point) } else { path.line(to: point) }
+    case .tie:
+        shape([at(-0.6, -1.7), at(0.6, -1.7), at(0.4, -0.95), at(-0.4, -0.95)]).fill()
+        shape([at(-0.38, -0.8), at(0.38, -0.8), at(0.85, 1.15), at(0, 1.9), at(-0.85, 1.15)]).fill()
+        for down in [-0.05, 0.65] {
+            line(from: at(-0.4, down + 0.3), to: at(0.4, down), width: 0.24, NSColor.paper.withAlphaComponent(opacity * 0.8))
         }
-        path.close()
-        path.fill()
-    case .dumpling:
+    case .leaf where seed % 2 == 0:
+        // Maple leaves, and acorns between them. Half of one from its tip to its stem; the other half mirrors it.
+        let half: [(Double, Double)] = [
+            (0, -1.7), (0.35, -0.95), (0.8, -1.15), (0.7, -0.35), (1.6, -0.55), (1.3, 0.05), (1.5, 0.35), (0.6, 0.75), (0.12, 0.8), (0.12, 1.7),
+        ]
+        let whole: [(Double, Double)] = half + half.reversed().map { (-$0.0, $0.1) }
+        shape(whole.map { turned($0.0, $0.1) }).fill()
+        for (x, y) in [(0.0, -1.1), (0.95, -0.3), (-0.95, -0.3)] {
+            line(from: turned(0, 0.7), to: turned(x, y), width: 0.13, NSColor.paper.withAlphaComponent(opacity * 0.5))
+        }
+    case .leaf:
+        let nut = NSBezierPath(), cap = NSBezierPath(), brown = NSColor(hex: 0xA8653A).withAlphaComponent(opacity)
+        nut.move(to: turned(-0.85, -0.2))
+        nut.curve(to: turned(0, 1.6), controlPoint1: turned(-0.85, 0.9), controlPoint2: turned(-0.3, 1.2))
+        nut.curve(to: turned(0.85, -0.2), controlPoint1: turned(0.3, 1.2), controlPoint2: turned(0.85, 0.9))
+        nut.close()
+        nut.fill()
+        line(from: turned(0, -0.9), to: turned(0.15, -1.6), width: 0.3, brown)
+        cap.move(to: turned(-1.1, -0.1))
+        cap.curve(to: turned(1.1, -0.1), controlPoint1: turned(-1, -1.3), controlPoint2: turned(1, -1.3))
+        cap.close()
+        brown.setFill()
+        cap.fill()
+    case .dumpling where seed % 2 == 0:
+        // Dumplings from the north, and sweet rice balls from the south between them.
         let path = NSBezierPath()
         path.move(to: at(-1.9, 0.7))
         path.curve(to: at(1.9, 0.7), controlPoint1: at(-1.5, -1.6), controlPoint2: at(1.5, -1.6))
         path.curve(to: at(-1.9, 0.7), controlPoint1: at(1, 1.3), controlPoint2: at(-1, 1.3))
         path.close()
+        NSColor(hex: 0xFFF0D6).withAlphaComponent(opacity).setFill()
         path.fill()
         for fold in [-1.0, 0, 1] {
             line(from: at(fold * 0.7, -0.65 + 0.2 * fold * fold), to: at(fold * 0.55, 0), width: 0.22, NSColor(hex: 0xB9813F).withAlphaComponent(opacity))
         }
-    case .clover:
-        line(from: at(0, 0), to: at(0.35, 1.7), width: 0.35, color.withAlphaComponent(opacity))
-        for leaf in [-1.0, 0, 1] {
-            let angle = leaf * 2 * .pi / 3
-            dot(size * 0.85 * sin(angle), -size * 0.85 * cos(angle), size * 0.8).fill()
-        }
+    case .dumpling:
+        oval(size * 1.2, size * 1.15).fill()
+        NSColor(hex: 0xE88FA6).withAlphaComponent(opacity * 0.18).setFill()
+        spot(0.2, 0.3, 0.85, 0.75).fill()
+        NSColor.paper.withAlphaComponent(opacity * 0.9).setFill()
+        spot(-0.4, -0.45, 0.32, 0.24).fill()
     case .egg:
         // Narrower at the top.
-        let path = NSBezierPath()
-        for step in 0..<40 {
+        shape((0..<40).map { step in
             let angle = Double(step) / 40 * 2 * .pi
-            let point = at(1.15 * cos(angle) * (1 + 0.16 * sin(angle)), 1.5 * sin(angle))
-            if step == 0 { path.move(to: point) } else { path.line(to: point) }
+            return at(1.2 * cos(angle) * (1 + 0.16 * sin(angle)), 1.6 * sin(angle))
+        }).fill()
+        // Each painted its own way: bands, dots, or a zigzag.
+        let white = NSColor.paper.withAlphaComponent(opacity * 0.9)
+        white.setFill()
+        switch seed % 3 {
+        case 0:
+            for (up, wide) in [(-0.45, 0.72), (0.45, 0.95)] { line(from: at(-wide, up), to: at(wide, up), width: 0.26, white) }
+        case 1:
+            for (x, y) in [(0.0, -0.85), (-0.5, -0.1), (0.5, -0.1), (0.0, 0.65)] { spot(x, y, 0.24, 0.24).fill() }
+        default:
+            func zig(_ i: Int) -> NSPoint { at(-0.9 + 0.45 * Double(i), i % 2 == 0 ? 0.3 : -0.3) }
+            for i in 0..<4 { line(from: zig(i), to: zig(i + 1), width: 0.24, white) }
         }
-        path.close()
-        path.fill()
-        line(from: at(-0.75, 0), to: at(0.75, 0), width: 0.35, NSColor.paper.withAlphaComponent(opacity * 0.85))
-    case .drop:
-        let path = NSBezierPath()
-        path.move(to: at(0, -1.7))
-        path.curve(to: at(1.2, 0.5), controlPoint1: at(0.4, -0.7), controlPoint2: at(1.2, -0.2))
-        path.curve(to: at(-1.2, 0.5), controlPoint1: at(1.2, 2), controlPoint2: at(-1.2, 2))
-        path.curve(to: at(0, -1.7), controlPoint1: at(-1.2, -0.2), controlPoint2: at(-0.4, -0.7))
-        path.fill()
-    case .flame:
-        // A little oil lamp.
-        let dish = NSBezierPath(), fire = NSBezierPath()
-        dish.move(to: at(-1.6, 0.4))
-        dish.curve(to: at(1.6, 0.4), controlPoint1: at(-1, 2), controlPoint2: at(1, 2))
-        dish.close()
-        dish.fill()
-        fire.move(to: at(0, -1.9))
-        fire.curve(to: at(0, 0.3), controlPoint1: at(1.1, -0.6), controlPoint2: at(0.7, 0.3))
-        fire.curve(to: at(0, -1.9), controlPoint1: at(-0.7, 0.3), controlPoint2: at(-1.1, -0.6))
-        NSColor(hex: 0xFFE58A).withAlphaComponent(opacity).setFill()
-        fire.fill()
     case .coin:
         // Turning over, it shows its edge.
         oval(size * 1.3 * max(0.18, abs(cos(turn))), size * 1.3).fill()

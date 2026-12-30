@@ -756,8 +756,8 @@ enum Metrics {
 /// around the ring or bends its marks.
 struct Festival {
     /// What hangs around the ring, and flies about when the card is shaken.
-    enum Charm { case bulb, lantern, glint, heart, coin, snow, flower, tie, leaf, dumpling, clover, egg, drop, flame, mark, glyphs(String) }
-    enum Crown { case star, ears, rabbit, moon }
+    enum Charm { case bulb, lantern, glint, heart, coin, snow, flower, tie, leaf, dumpling, egg, mark, glyphs(String) }
+    enum Crown { case star, ears, rabbit, bloom, hat, leaves, bowl, moon }
     enum Shape {
         case ring, heart, crescent, wave
         /// Every nth mark is longer.
@@ -805,9 +805,7 @@ struct Festival {
         case (1, 1): return Festival(name: "元旦", palette: [0xFFD96B, 0xFFFFFF], hangs: .glint, shaken: .glint)
         case (2, 14): return Festival(name: "情人节", palette: [0xFF4D7D, 0xFF9DB8], shape: .heart, shaken: .heart)
         case (3, 14): return Festival(name: "π 日", palette: [0xFFFFFF, 0x9FD8FF], shape: .digits(pi), shaken: .glyphs(pi))
-        case (3, 17): return Festival(name: "圣帕特里克节", palette: [0x3DDC7C, 0x9BE86B], hangs: .clover, shaken: .clover)
         case (4, 1): return Festival(name: "愚人节", palette: [0xFFFFFF, 0xFFD24D], reversed: true, shaken: .glyphs("??!"))
-        case (4, 13): return Festival(name: "泼水节", palette: [0x5CC8FF, 0xBDEBFF, 0xFFFFFF], hangs: .drop, shape: .wave, shaken: .drop)
         case (5, 1): return Festival(name: "劳动节", palette: [0xFFC02E, 0xFFE27A], shape: .rays(6), shaken: .coin)
         case (6, 1):
             return Festival(
@@ -816,7 +814,6 @@ struct Festival {
         case (10, 1): return Festival(name: "国庆", palette: [0xFFD84A, 0xFF5548], hangs: .glint, shaken: .glint)
         case (10, 24): return Festival(name: "10 月 24 日", palette: [0x3BE37E], shape: .digits(bits), shaken: .glyphs("01"))
         case (10, 31): return Festival(name: "万圣节", palette: [0xFF8A1F, 0xA45BFF], crown: .ears, shaken: .bulb)
-        case (11, 2): return Festival(name: "亡灵节", palette: [0xFF9A2E, 0xFFC83D, 0xD98BFF], hangs: .flower, shaken: .flower)
         case (12, 24), (12, 25):
             return Festival(
                 name: "圣诞", palette: [0xFFD24D, 0xFF5A52, 0x3DDC7C, 0x5AA9FF], hangs: .bulb, crown: .star, hasSnow: true, shaken: .snow
@@ -839,21 +836,16 @@ struct Festival {
         // Sunday is 1. In Beijing, whatever the time zone here; holds for this century.
         let y = year - 2000, solstice = (y * 2422 + 219_400) / 10_000 - y / 4
         switch (month, weekday, (day - 1) / 7) {
-        case (5, 1, 1): return Festival(name: "母亲节", palette: [0xFF7F9C, 0xFFC2D1], hangs: .flower, shaken: .flower)
-        case (6, 1, 2): return Festival(name: "父亲节", palette: [0x5AA9FF, 0xFFC95A], hangs: .tie, shaken: .tie)
-        case (11, 5, 3): return Festival(name: "感恩节", palette: [0xFF8A3D, 0xFFC23D, 0xE8603C], hangs: .leaf, shaken: .leaf)
+        case (5, 1, 1): return Festival(name: "母亲节", palette: [0xFF7F9C, 0xFFB3C7], hangs: .flower, crown: .bloom, shaken: .flower)
+        case (6, 1, 2): return Festival(name: "父亲节", palette: [0x5AA9FF, 0xFFC95A], hangs: .tie, crown: .hat, shaken: .tie)
+        case (11, 5, 3): return Festival(name: "感恩节", palette: [0xFF8A3D, 0xE8A24A, 0xF0643C, 0xE8A24A], hangs: .leaf, crown: .leaves, shaken: .leaf)
         case (12, _, _) where (2026..<2100).contains(year) && day == solstice:
-            return Festival(name: "冬至", palette: [0xFFF4E0, 0xFFD9A0], hangs: .dumpling, shaken: .dumpling)
+            return Festival(name: "冬至", palette: [0xFFF4E0, 0xFFB9C9, 0xFFE6BD, 0xFFFFFF], hangs: .dumpling, crown: .bowl, shaken: .dumpling)
         case (3...4, 1, _) where month * 100 + day == easter(year):
             return Festival(name: "复活节", palette: [0xFFB3D1, 0xFFE58A, 0xA8E6B0, 0xA9D4FF], hangs: .egg, crown: .rabbit, shaken: .egg)
-        case _ where diwali.indices.contains(year - 2026) && diwali[year - 2026] == month * 100 + day:
-            return Festival(name: "排灯节", palette: [0xFFB02E, 0xFF6BA8, 0xB58CFF], hangs: .flame, shaken: .flame)
         default: return nil
         }
     }
-
-    /// Diwali in India, from 2026 on. It follows a calendar of its own, so there is none after this list.
-    private static let diwali = [1108, 1029, 1017, 1105, 1026, 1114, 1102, 1022, 1110, 1030]
 
     /// Easter Sunday of the western churches, as month and day.
     private static func easter(_ year: Int) -> Int {
