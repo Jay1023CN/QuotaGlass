@@ -1515,5 +1515,152 @@
     "estimate": null,
     "scenario": true,
     "absent": false
+  },
+  {
+    "name": "negated explicit clock",
+    "body": {
+      "data": {
+        "scheduled_reset": {
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We will not reset tomorrow at 4pm PST.",
+          "source": {
+            "url": "https://x.com/thsottiaux/status/100"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "unknown",
+    "estimate": null,
+    "scenario": false,
+    "absent": true
+  },
+  {
+    "name": "cancelled explicit clock",
+    "body": {
+      "data": {
+        "scheduled_reset": {
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "The reset tomorrow at 4pm PST is cancelled.",
+          "source": {
+            "url": "https://x.com/thsottiaux/status/101"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "unknown",
+    "estimate": null,
+    "scenario": false,
+    "absent": true
+  },
+  {
+    "name": "contraction with explicit clock",
+    "body": {
+      "data": {
+        "scheduled_reset": {
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We won’t reset tomorrow at 4pm PST.",
+          "source": {
+            "url": "https://x.com/thsottiaux/status/102"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "unknown",
+    "estimate": null,
+    "scenario": false,
+    "absent": true
+  },
+  {
+    "name": "cancellation in source overrides stale schedule text",
+    "body": {
+      "data": {
+        "scheduled_reset": {
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We will reset tomorrow at 4pm PST.",
+          "source": {
+            "url": "https://x.com/thsottiaux/status/103",
+            "text": "Reset canceled."
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "unknown",
+    "estimate": null,
+    "scenario": false,
+    "absent": true
+  },
+  {
+    "name": "unrelated qualifier with explicit clock",
+    "body": {
+      "data": {
+        "scheduled_reset": {
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T00:00:00Z",
+          "text": "We will reset tomorrow at 4pm PST. Not a new feature.",
+          "source": {
+            "url": "https://x.com/thsottiaux/status/104"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "exact",
+    "estimate": null,
+    "scenario": true,
+    "absent": false
+  },
+  {
+    "name": "cancelled clock in the previous post",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "The 4pm PST reset today is cancelled.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T08:00:00.000Z",
+          "text": "@mgeorgi We will reset again tomorrow",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "by",
+    "estimate": null,
+    "scenario": false,
+    "absent": false
   }
 ]

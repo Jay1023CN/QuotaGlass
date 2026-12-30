@@ -107,7 +107,7 @@ export function scheduleTiming(id,next,last,latest,at,said,now){
    latest.url!==(next?.source?.url??next?.tweet_url??next?.url)&&
    (next?.reset_type??next?.type)==='regular'&&['scheduled','announced','confirmed'].includes(next?.status)&&
    clocks(words).length===0){
-  const candidates=texts(last).filter(t=>!hasBy(t)&&!approximate(t)).flatMap(clocks).filter(c=>['pst','pdt','pt'].includes(c.zone));
+  const candidates=texts(last).filter(t=>!hasBy(t)&&!approximate(t)&&!deniesReset(t)).flatMap(clocks).filter(c=>['pst','pdt','pt'].includes(c.zone));
   if(candidates.length===1){
    const c=candidates[0], actual=localDay(latest.at);
    const old=pacificAt(actual,c.minute), guess=pacificAt(targetDay,c.minute);
