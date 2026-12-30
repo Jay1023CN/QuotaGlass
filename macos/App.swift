@@ -223,6 +223,14 @@ private func * (size: NSSize, factor: Double) -> NSSize {
     NSSize(width: size.width * factor, height: size.height * factor)
 }
 
+private extension NSMenu {
+    func addItem(withView view: NSView) {
+        let entry = NSMenuItem()
+        entry.view = view
+        addItem(entry)
+    }
+}
+
 private extension NSScreen {
     var number: Int { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? Int ?? 0 }
 }
@@ -682,95 +690,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showMenu() {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        // Dark like the card it belongs to.
+        menu.appearance = NSAppearance(named: .darkAqua)
         @discardableResult
-        func add(_ title: String, _ action: Selector, on: Bool = false, enabled: Bool = true) -> NSMenuItem {
+        func add(
+            _ title: String, _ symbol: String, _ action: Selector?, on: Bool = false, enabled: Bool = true, to menu: NSMenu
+        ) -> NSMenuItem {
             let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             entry.target = self
             entry.state = on ? .on : .off
             entry.isEnabled = enabled
+            entry.image = symbol.isEmpty ? nil : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             return entry
         }
-        add(model.refreshing ? "正在刷新…" : "刷新额度", #selector(refresh), enabled: !model.refreshing)
+        func open(_ title: String, _ symbol: String) -> NSMenu {
+            let inner = NSMenu()
+            inner.autoenablesItems = false
+            add(title, symbol, nil, to: menu).submenu = inner
+            return inner
+        }
+        add(model.refreshing ? "正在刷新…" : "刷新额度", "arrow.clockwise", #selector(refresh), enabled: !model.refreshing, to: menu)
         let updateTitle = updates.waiting.map { "立即更新到 \($0)" } ??
             (updates.hasRefusedNewerVersion ? "检查更新（上次已回退）" : "立即更新")
-        add(updateTitle, #selector(checkUpdates), enabled: !model.demo)
+        add(updateTitle, "arrow.down.circle", #selector(checkUpdates), enabled: !model.demo, to: menu)
         menu.addItem(.separator())
-        let readings = model.readings(now: Date().timeIntervalSince1970 * 1000), count = model.visible(readings).count
-        for arrangement in Arrangement.allCases where arrangement != .spotlight || count > 1 {
-            add(arrangement.title, #selector(arrange), on: model.look.arrangement(for: count) == arrangement)
-                .representedObject = arrangement.rawValue
-        }
-        let connected = readings.filter(\.isConnected).count
+        menu.addItem(withView: arrangements())
+        menu.addItem(.separator())
+        fill(open("外观", "paintpalette"))
+
+        let preferences = open("偏好设置", "slider.horizontal.3")
+        add("放在桌面上", "", #selector(toggleDesktop), on: model.onDesktop, to: preferences)
+        add("保持在其他窗口前面", "", #selector(toggleFloating), on: floating, enabled: model.onDesktop, to: preferences)
+        let readings = model.readings(now: Date().timeIntervalSince1970 * 1000), connected = readings.filter(\.isConnected).count
         if connected > 0, connected < readings.count {
-            add("显示还没连接的", #selector(toggleUnconnected), on: model.showsAll)
+            add("显示还没连接的", "", #selector(toggleUnconnected), on: model.showsAll, to: preferences)
         }
-        let sizeMenu = NSMenu()
-        for (title, zoom) in [("小", 0.8), ("标准", 1.0), ("大", 1.25), ("特大", 1.5)] {
-            let entry = sizeMenu.addItem(withTitle: title, action: #selector(changeSize), keyEquivalent: "")
-            entry.target = self
-            entry.representedObject = zoom
-            entry.state = abs(model.zoom - zoom) < 0.01 ? .on : .off
-        }
-        menu.addItem(withTitle: "大小", action: nil, keyEquivalent: "").submenu = sizeMenu
-        let glassMenu = NSMenu()
-        for style in GlassStyle.allCases {
-            let entry = glassMenu.addItem(withTitle: style.title, action: #selector(changeGlass), keyEquivalent: "")
-            entry.target = self
-            entry.representedObject = style.rawValue
-            entry.state = glassStyle == style ? .on : .off
-        }
-        let glassItem = menu.addItem(withTitle: "玻璃", action: nil, keyEquivalent: "")
-        glassItem.submenu = glassMenu
-        let backdropMenu = NSMenu()
-        for choice in Backdrop.allCases {
-            let entry = backdropMenu.addItem(withTitle: choice.title, action: #selector(changeBackdrop), keyEquivalent: "")
-            entry.target = self
-            entry.representedObject = choice.rawValue
-            entry.state = backdrop == choice ? .on : .off
-        }
-        backdropMenu.autoenablesItems = false
-        backdropMenu.addItem(.separator())
-        let follow = backdropMenu.addItem(withTitle: "点开时换颜色", action: #selector(toggleBackdropFollows), keyEquivalent: "")
-        follow.target = self
-        follow.state = backdropFollows ? .on : .off
-        follow.isEnabled = backdrop != .deep
-        menu.addItem(withTitle: "背景", action: nil, keyEquivalent: "").submenu = backdropMenu
+        preferences.addItem(.separator())
+        add("静音额度提醒（23–8 点自动静音）", "", #selector(toggleQuotaReminders), on: defaults.bool(forKey: "muteQuotaReminders"), to: preferences)
+        add("登录时打开", "", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled, enabled: !model.demo, to: preferences)
+        add("自动安装更新", "", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo, to: preferences)
+
         menu.addItem(.separator())
-        add("放在桌面上", #selector(toggleDesktop), on: model.onDesktop)
-        add("保持在其他窗口前面", #selector(toggleFloating), on: floating, enabled: model.onDesktop)
-        add("静音额度提醒（23–8 点自动静音）", #selector(toggleQuotaReminders), on: defaults.bool(forKey: "muteQuotaReminders"))
-        add("登录时打开", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled, enabled: !model.demo)
-        menu.addItem(.separator())
-        let newsMenu = NSMenu()
+        let news = open("重置公告", "megaphone")
         for (title, page) in [
             ("Codex", "https://codex-reset.com/zh/"), ("Claude", "https://aihot.news/claude-reset"),
             ("Antigravity", "https://aihot.news/antigravity-reset"),
         ] {
-            let entry = newsMenu.addItem(withTitle: title, action: #selector(openPage), keyEquivalent: "")
-            entry.target = self
-            entry.representedObject = page
+            add(title, "", #selector(openPage), to: news).representedObject = page
         }
-        menu.addItem(withTitle: "重置公告", action: nil, keyEquivalent: "").submenu = newsMenu
-        add("自动安装更新", #selector(toggleAutomaticUpdates), on: updates.automaticallyInstalls, enabled: !model.demo)
-        add("更新日志", #selector(openUpdateNotes))
+        add("更新日志", "doc.text", #selector(openUpdateNotes), to: menu)
         menu.addItem(.separator())
-        add("退出 QuotaGlass", #selector(quit))
+        add("退出 QuotaGlass", "power", #selector(quit), to: menu)
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    @objc private func arrange(_ entry: NSMenuItem) {
-        guard let arrangement = (entry.representedObject as? String).flatMap(Arrangement.init) else { return }
-        model.look.choose(arrangement)
-        model.keepLook()
+    /// The layouts, each with what the providers have left right now.
+    private func arrangements() -> PictureRow {
+        let readings = model.visible(model.readings(now: Date().timeIntervalSince1970 * 1000)), count = readings.count, model = self.model
+        return PictureRow("排版", picture: 34, Arrangement.allCases.filter { $0 != .spotlight || count > 1 }.map { arrangement in
+            var look = model.look
+            look.choose(arrangement)
+            let left = Dictionary(uniqueKeysWithValues: readings.map { ($0.id, $0.headline?.remaining ?? 0) })
+            let dials = look.sorted(readings.map(\.id)) { id in readings.first { $0.id == id }?.dial.tightest.remaining ?? 101 }
+                .map { (id: $0, left: left[$0] ?? 0) }
+            return PictureRow.Choice(title: arrangement.title, isOn: { model.look.arrangement(for: count) == arrangement }, choose: {
+                model.look.choose(arrangement)
+                model.keepLook()
+            }, draw: { drawArrangement(arrangement, dials, in: $0) })
+        })
     }
 
-    @objc private func changeBackdrop(_ entry: NSMenuItem) {
-        guard let choice = (entry.representedObject as? String).flatMap(Backdrop.init) else { return }
-        defaults.set(choice.rawValue, forKey: "backdrop")
-        recolor()
+    private func fill(_ menu: NSMenu) {
+        let model = self.model
+        menu.addItem(.sectionHeader(title: "背景"))
+        menu.addItem(withView: PictureRow("背景", picture: 38, Backdrop.allCases.map { choice in
+            PictureRow.Choice(title: choice.title, isOn: { [weak self] in self?.backdrop == choice }, choose: { [weak self] in
+                self?.defaults.set(choice.rawValue, forKey: "backdrop")
+                self?.recolor()
+            }, draw: { area in
+                drawSmallCard(choice, in: NSRect(x: area.midX - 24, y: area.midY - 14.5, width: 48, height: 29), radius: 8)
+            })
+        }))
+        menu.addItem(withView: SwitchRow(
+            "点开时换颜色", isOn: { [weak self] in self?.backdropFollows == true }, isEnabled: { [weak self] in self?.backdrop != .deep },
+            toggle: { [weak self] in self?.toggleBackdropFollows() }
+        ))
+        menu.addItem(.sectionHeader(title: "大小"))
+        menu.addItem(withView: PictureRow("大小", picture: 34, [("小", 0.8), ("标准", 1.0), ("大", 1.25), ("特大", 1.5)].map { title, zoom in
+            PictureRow.Choice(title: title, isOn: { abs(model.zoom - zoom) < 0.01 }, choose: {
+                model.zoom = zoom
+                model.keepZoom()
+            }, draw: { [weak self] area in
+                let size = NSSize(width: 28 * zoom, height: 16 * zoom)
+                drawSmallCard(self?.backdrop ?? .purple, in: NSRect(
+                    x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height
+                ), radius: 4.5 * zoom)
+            })
+        }))
+        menu.addItem(.sectionHeader(title: "玻璃"))
+        menu.addItem(withView: PictureRow("玻璃", picture: 36, GlassStyle.allCases.map { style in
+            PictureRow.Choice(title: style.title, isOn: { [weak self] in self?.glassStyle == style }, choose: { [weak self] in
+                self?.defaults.set(style.rawValue, forKey: "glassStyle")
+                for panel in [self?.popup, self?.desktop] { panel?.applyGlass(style) }
+            }, draw: { [weak self] in drawGlass(style, self?.backdrop ?? .purple, in: $0) })
+        }))
     }
 
-    @objc private func toggleBackdropFollows() {
+    private func toggleBackdropFollows() {
         defaults.set(!backdropFollows, forKey: "backdropFollows")
         recolor()
     }
@@ -787,21 +813,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func changeSize(_ entry: NSMenuItem) {
-        guard let zoom = entry.representedObject as? Double else { return }
-        model.zoom = zoom
-        model.keepZoom()
-    }
-
     @objc private func toggleUnconnected() {
         model.showsAll.toggle()
         for panel in [popup, desktop] { panel?.view.reload() }
-    }
-
-    @objc private func changeGlass(_ entry: NSMenuItem) {
-        guard let style = (entry.representedObject as? String).flatMap(GlassStyle.init) else { return }
-        defaults.set(style.rawValue, forKey: "glassStyle")
-        for panel in [popup, desktop] { panel?.applyGlass(style) }
     }
 
     @objc private func toggleLogin() {

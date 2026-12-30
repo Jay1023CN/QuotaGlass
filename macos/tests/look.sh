@@ -114,7 +114,15 @@ for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   start 平时; at click 262 80; sleep 1; shot "w-$name" 684 460; stop
   start 平时 -backdrop deep; shot "bc-$name" 684 374; at click 262 80; sleep 1; shot "b-$name" 684 460; stop
 done
-start 平时; at right 180 100; sleep 1.5; screencapture -x "$out/menu.png"; stop
+start 平时; at right 180 100; sleep 1.5; screencapture -x "$out/menu.png"
+# Pictures in the menu: a click takes effect and the menu stays. Its places are measured from the pointer that opened it.
+menu() { mouse "$1" $((left + 180 + $2)) $((top + 100 + $3)); sleep 1; }
+menu click 130 92; screencapture -x "$out/menu-gauges.png"
+menu move 60 138; sleep 1; screencapture -x "$out/menu-look.png"
+menu click 465 195; menu click 407 315; menu click 465 243; screencapture -x "$out/menu-chosen.png"; stop
+# The same without a pointer: down to the layouts, along them, and one of them chosen.
+start 平时; at right 180 100; sleep 1; for key in 125 124 124 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys.png"
+for key in 125 125 125; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
 mouse click $((left + 262)) $((height - dock - 125)); sleep 1; screencapture -x "$out/low-closed.png"; stop
 # The card has to stay in sight when the screen changes its size, near whichever edges it was.

@@ -608,7 +608,7 @@ final class PanelView: NSView {
             let focus = ease("focus " + id, from: 1, to: isClock || expanded == nil || expanded == id ? 1 : 0.93, speed: 16, seconds)
             // In one provider's light, the others' stay back a little, the same open and closed.
             let isBack = !isClock && (lit ?? expanded ?? id) != id
-            let glow = ease("glow " + id, from: isBack ? 0.86 : 1, to: isBack ? 0.86 : 1, speed: 16, seconds)
+            let glow = ease("glow " + id, from: isBack ? 0.95 : 1, to: isBack ? 0.95 : 1, speed: 16, seconds)
             let lift = ease("lift " + id, from: 0, to: isHeld ? 2 : hold?.id == id ? -1 : hovered == id && !isPulling ? 1 : 0, speed: 20, seconds)
             let isFar = !isHeld && spots[id].map { abs($0[0].target - $0[0].value) > 24 } == true
             let away = ease("away " + id, from: 0, to: isFar ? 1 : 0, speed: isFar ? 30 : 16, seconds)
@@ -885,7 +885,7 @@ final class PanelView: NSView {
     private func draw(_ dial: Dial, in outdated: NSRect, time: Double) {
         let id = dial.provider, area = dialArea(id), wordsRect = wordsArea(id)
         guard outdated.intersects(area) || outdated.intersects(wordsRect), let spot = spot(id) else { return }
-        let alpha = (dial.isStale ? 0.69 : 1) * (springs["focus " + id]?.value ?? 1)
+        let alpha = (dial.isStale ? 0.84 : 1) * (springs["focus " + id]?.value ?? 1)
         let center = NSPoint(x: spot.x, y: spot.y), scale = spot.scale * (1 + 0.03 * (springs["lift " + id]?.value ?? 0))
         let context = NSGraphicsContext.current?.cgContext
 
@@ -964,8 +964,8 @@ final class PanelView: NSView {
         guard opacity > 0.01 else { return }
         let entries = resetSchedule(readings)
         guard !entries.isEmpty else { return }
-        let center = stage - 13
-        let divider = center - 13.5
+        let center = stage - 12
+        let divider = center - 12
         let row = NSRect(x: 18, y: center-7, width: size.width-36, height: 14)
         guard let layout = ResetFooterLayout.fit(entries, width: row.width, measure: { value, size in
             Lettering.line(value, size: size, weight: .medium, color: .paper).size().width

@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/readme/hero.png" width="100%" alt="QuotaGlass，macOS / Windows。剩余额度、今日可用、重置时间，常驻桌面。Codex、Claude Code、Antigravity"></p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
 </p>
 
-<p align="center"><sub>v2026.1230.10 · 图为 Windows 原生渲染，示例额度</sub></p>
+<p align="center"><sub>v2026.1230.11 · 图为 Windows 原生渲染，示例额度</sub></p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
@@ -17,8 +17,8 @@
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v2026.1230.10 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2026.1230.10 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.10/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
+| macOS | [v2026.1230.11 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2026.1230.11 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1230.11/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
 
@@ -75,11 +75,11 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键选择“
 
 Mac 可与系统小组件及屏幕边缘对齐；Windows 只在工作区边缘附近吸附。按住 Command（Windows 为 Ctrl）可跳过对齐。额度紧张时明细可能提示其他有新鲜且充足额度的提供者，不会自动切换。
 
-Windows 右键菜单将三种排版收在“布局”，背景、配色、字体及尺寸收在“外观”，桌面显示与偏好独立分组。
+右键菜单第一页直接选排版，背景、大小和玻璃收在“外观”，都画成图；选完菜单不关，卡片马上变。Windows 的“外观”里还有配色和字体。
 
 ![半圆排版和一大两小排版](docs/layouts.webp)
 
-整张卡片的颜色在右键菜单的“背景”里选（Windows：外观 → 背景）：紫色（Mac 默认）、蓝色（Windows 默认）、橙色、深蓝。Windows 另有樱雾主题。打开“点开时换颜色”，点开哪一家就换成哪一家的颜色，收起也留着。
+整张卡片的颜色在右键菜单的“外观 → 背景”里选：紫色（Mac 默认）、蓝色（Windows 默认）、橙色、深蓝。Windows 另有樱雾主题。打开“点开时换颜色”，点开哪一家就换成哪一家的颜色，收起也留着。
 
 ![紫色背景和深蓝背景](docs/backgrounds.webp)
 

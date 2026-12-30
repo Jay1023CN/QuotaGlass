@@ -16,7 +16,7 @@ enum Arrangement: String, Codable, CaseIterable {
     /// `Model.zoom` enlarges or shrinks all of it.
     static let height = 164.0
     /// The line with the next resets, under the dials.
-    static let footer = 26.0
+    static let footer = 20.0
 
     /// As wide as this many small system widgets with the gaps between them.
     static func width(cells: Int) -> Double { Double(cells) * (height + Widgets.gap) - Widgets.gap }
@@ -46,22 +46,23 @@ struct Spot {
 
     init(_ arrangement: Arrangement, index: Int, count: Int, rows: Int, wordsWidth: Double, isHeart: Bool, isDressed: Bool = false) {
         if arrangement == .spotlight, index > 0 {
-            x = 330
+            x = 326
             y = count < 3 ? 82 : index == 1 ? 47 : 117
-            scale = 0.56
+            scale = 0.6
             logoSize = 28
             figureSize = 20
             figureAlpha = 0
-            wordsX = 37
+            wordsX = 36
             wordsY = -Self.row * Double(rows) / 2
         } else {
             // Where the words begin, under the dial or to its right.
             var words = NSPoint.zero
             switch arrangement {
             case .spotlight:
-                (x, y, scale) = (75, 82, isDressed ? 1.03 : 1.13)
-                words = NSPoint(x: 71, y: -Self.row * Double(rows) / 2)
-                (logoY, logoSize, figureY, figureSize) = (-16, 16.5, 6, 25.5)
+                (x, y, scale) = (79, 82, isDressed ? 1.1 : 1.21)
+                words = NSPoint(x: 68, y: -Self.row * Double(rows) / 2)
+                // Inside a second ring there is less room.
+                (logoY, logoSize, figureY, figureSize) = rows > 1 ? (-16, 16.5, 6, 25.5) : (-16, 18, 8.5, 28)
             case .gauges:
                 (y, scale) = (79, isDressed ? 1.04 : 1.15)
                 words = NSPoint(x: -wordsWidth / 2, y: 36)
