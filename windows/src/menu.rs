@@ -2,12 +2,13 @@
 //! the source of commands and the accessibility fallback. A single in-place
 //! page stack avoids the old chains of boxy Windows submenu windows.
 
-use crate::paint::{Backdrop, Canvas, Font, Mask, Outline, Run, Type};
+use crate::paint::{Backdrop, Canvas, Font, Mask, Mood, Outline, Run, Type};
 use crate::system::{self, Screen};
 use crate::text::{Fonts, Picture};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ptr::{null, null_mut};
+use std::time::Instant;
 use windows_sys::core::w;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -20,17 +21,43 @@ const CLASS: *const u16 = w!("QuotaGlassMenu");
 const TITLE: *const u16 = w!("QuotaGlass context menu");
 const RADIUS: f64 = 18.0;
 const SHADOW: f64 = 24.0;
-const PADDING: f64 = 10.0;
-const ROW: f64 = 30.0;
-const GAP: f64 = 5.0;
-const HEADER: f64 = 36.0;
-const WIDTH: f64 = 236.0;
+const PADDING: f64 = 7.0;
+const ROW: f64 = 34.0;
+const GAP: f64 = 13.0;
+const HEADER: f64 = 38.0;
+const TILE: f64 = 58.0;
+const WIDTH: f64 = 248.0;
+/// The highlight sits this far inside the glass, so both corners share one center.
+const HIGHLIGHT: f64 = RADIUS - PADDING;
 
-const TEXT: [f64; 3] = [0.91, 0.94, 0.97];
-const SECONDARY: [f64; 3] = [0.68, 0.73, 0.80];
-const DISABLED: [f64; 3] = [0.52, 0.57, 0.64];
-const MARK: [f64; 3] = [0.72, 0.84, 0.96];
-const HOVER: [f64; 3] = [0.205, 0.265, 0.355];
+const TEXT: [f64; 3] = [0.965, 0.975, 1.0];
+const SECONDARY: [f64; 3] = [0.80, 0.85, 0.96];
+const QUIET: [f64; 3] = [0.70, 0.75, 0.88];
+const DISABLED: [f64; 3] = [0.53, 0.58, 0.72];
+const ACCENT: [f64; 3] = [0.62, 0.86, 1.0];
+const SWITCH: [f64; 3] = [0.25, 0.62, 1.0];
+const WHITE: [f64; 3] = [1.0; 3];
+
+/// Pages slide this far, and everything that moves takes this long, in milliseconds.
+const SLIDE: f64 = 14.0;
+const OPENING: f64 = 130.0;
+const TURNING: f64 = 150.0;
+const GLIDING: f64 = 90.0;
+
+/// What the card looks like now, so the menu is made of the same glass and can show each color it offers.
+#[derive(Default)]
+pub struct Look {
+    pub mood: Mood,
+    pub swatches: HashMap<u32, Vec<[f64; 3]>>,
+}
+
+/// These change how the card looks or behaves and nothing else, so the menu stays open and the result shows at once.
+fn stays(command: u32) -> bool {
+    matches!(command, 3 | 4 | 10..=13 | 16 | 18..=23 | 30..=32 | 40..=44 | 49..=54 | 60..=75 | 80..=86 | 90..=92 | 96..)
+}
+
+/// On or off, rather than one of several.
+fn is_switch(command: u32) -> bool { matches!(command, 2..=4 | 13 | 16 | 18 | 19 | 49) }
 
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
@@ -47,10 +74,21 @@ struct Item {
     enabled: bool,
     checked: bool,
     separator: bool,
+    /// What a page is set to now, next to its name.
+    value: String,
+    /// Which of how many tiles in one row.
+    tile: Option<(usize, usize)>,
 }
 
 impl Item {
-    fn height(&self) -> f64 { if self.separator { GAP } else { ROW } }
+    fn height(&self) -> f64 {
+        match self.tile {
+            Some((0, _)) => TILE,
+            Some(_) => 0.0,
+            None if self.separator => GAP,
+            None => ROW,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -90,11 +128,27 @@ unsafe fn read_page(menu: HMENU, title: String, pages: &mut Vec<Page>) -> Option
         items.push(Item {
             label: label.to_owned(), shortcut: shortcut.to_owned(), command: info.wID, child,
             enabled: info.fState & (MFS_DISABLED | MFS_GRAYED) == 0,
-            checked: info.fState & MFS_CHECKED != 0, separator: false,
+            checked: info.fState & MFS_CHECKED != 0, ..Default::default()
         });
     }
     pages[page] = Page { title, items };
     Some(page)
+}
+
+/// The layouts stand in the first page itself, one click away, and each page says what it is set to.
+fn arrange(pages: &mut [Page]) {
+    let set: Vec<String> = pages.iter().map(|p| {
+        let chosen = p.items.iter().find(|i| i.checked && !is_switch(i.command)).map_or("", |i| &i.label);
+        chosen.split('（').next().unwrap_or_default().split(" · ").next().unwrap_or_default().to_owned()
+    }).collect();
+    for item in pages.iter_mut().flat_map(|p| &mut p.items) {
+        if let Some(child) = item.child { item.value = set[child].clone(); }
+    }
+    let Some(at) = pages[0].items.iter().position(|i| i.child.is_some() && i.label == "布局") else { return };
+    let mut tiles = std::mem::take(&mut pages[pages[0].items[at].child.unwrap()].items);
+    let count = tiles.len();
+    for (i, tile) in tiles.iter_mut().enumerate() { tile.tile = Some((i, count)); }
+    pages[0].items.splice(at..=at, tiles);
 }
 
 impl Page {
@@ -103,9 +157,9 @@ impl Page {
     fn first(&self) -> Option<usize> { self.items.iter().position(|i| !i.separator) }
     fn width(&self, max: f64) -> f64 {
         // Fixed, compact root. Only longer option pages grow, not the primary menu.
-        let words = |s: &str| s.chars().map(|c| if c.is_ascii() { 7.5 } else { 15.0 }).sum::<f64>();
-        let label = self.items.iter().filter(|i| !i.separator)
-            .map(|i| words(&i.label) + words(&i.shortcut) + if i.shortcut.is_empty() { 63.0 } else { 78.0 })
+        let words = |s: &str| s.chars().map(|c| if c.is_ascii() { 7.0 } else { 14.0 }).sum::<f64>();
+        let label = self.items.iter().filter(|i| !i.separator && i.tile.is_none())
+            .map(|i| words(&i.label) + words(&i.shortcut) + words(&i.value) + if i.value.is_empty() { 78.0 } else { 90.0 })
             .fold(words(&self.title) + 58.0, f64::max);
         WIDTH.max(label).min(max)
     }
@@ -120,6 +174,17 @@ impl Page {
         }
         first.min(self.items.len().saturating_sub(1))
     }
+    /// From left to right, inside the highlight.
+    fn across(&self, index: usize, width: f64) -> (f64, f64) {
+        let whole = width - 2.0 * PADDING;
+        match self.items[index].tile {
+            Some((i, count)) => {
+                let each = whole / count as f64;
+                (PADDING + each * i as f64, PADDING + each * (i + 1) as f64)
+            }
+            None => (PADDING, PADDING + whole),
+        }
+    }
     fn shown(&self, from: usize, room: f64) -> Vec<(usize, f64, f64)> {
         let mut y = PADDING + self.header();
         let end = y + room + 0.001;
@@ -127,6 +192,10 @@ impl Page {
         for (index, item) in self.items.iter().enumerate().skip(from) {
             let bottom = y + item.height();
             if bottom > end { break }
+            if item.tile.is_some_and(|(i, _)| i > 0) {
+                shown.push((index, y - TILE, y));
+                continue;
+            }
             shown.push((index, y, bottom));
             y = bottom;
         }
@@ -158,9 +227,14 @@ impl Navigation {
     fn focus(&mut self, focus: Option<usize>) { self.stack.last_mut().unwrap().focus = focus; }
     fn moved(&mut self, backwards: bool, edge: bool, height: f64) {
         let current = self.cursor();
-        let options: Vec<_> = self.current().items.iter().enumerate().filter(|(_, row)| !row.separator).map(|(i, _)| i).collect();
+        // A row of tiles is one step: the one in use, or else the first.
+        let items = &self.current().items;
+        let used = items.iter().position(|i| i.tile.is_some() && i.checked).or_else(|| items.iter().position(|i| i.tile.is_some()));
+        let options: Vec<_> = items.iter().enumerate()
+            .filter(|(i, row)| !row.separator && (row.tile.is_none() || Some(*i) == used)).map(|(i, _)| i).collect();
         if options.is_empty() { return }
-        let at = current.focus.and_then(|f| options.iter().position(|i| *i == f));
+        let from = current.focus.map(|f| if items[f].tile.is_some() { used.unwrap() } else { f });
+        let at = from.and_then(|f| options.iter().position(|i| *i == f));
         let next = if edge || at.is_none() {
             if backwards { options.len() - 1 } else { 0 }
         } else {
@@ -168,6 +242,30 @@ impl Navigation {
         };
         self.focus(Some(options[next]));
         self.reveal(height);
+    }
+    /// Along a row of tiles. False when the focus is somewhere else.
+    fn sideways(&mut self, backwards: bool) -> bool {
+        let Some(focus) = self.cursor().focus else { return false };
+        let Some((i, count)) = self.current().items[focus].tile else { return false };
+        if backwards && i > 0 { self.focus(Some(focus - 1)) }
+        if !backwards && i + 1 < count { self.focus(Some(focus + 1)) }
+        true
+    }
+    /// Back to the page that was open before the menu was read again.
+    fn resume(&mut self, path: &[(String, Cursor)]) {
+        for (step, (title, cursor)) in path.iter().enumerate() {
+            if step > 0 {
+                let Some(child) = self.current().items.iter().find(|i| i.label == *title).and_then(|i| i.child) else { return };
+                self.stack.push(Cursor { page: child, focus: None, scroll: 0 });
+            }
+            let count = self.current().items.len();
+            let here = self.stack.last_mut().unwrap();
+            here.focus = cursor.focus.filter(|f| *f < count);
+            here.scroll = cursor.scroll.min(count.saturating_sub(1));
+        }
+    }
+    fn path(&self) -> Vec<(String, Cursor)> {
+        self.stack.iter().map(|c| (self.pages[c.page].title.clone(), *c)).collect()
     }
     fn reveal(&mut self, height: f64) {
         let current = self.cursor();
@@ -276,42 +374,84 @@ impl Frost {
     }
 }
 
+/// The glass of the card in a shade that carries small text on any wallpaper: its color at the top, and at the bottom.
+fn shade(mood: Mood) -> [[f64; 3]; 2] {
+    match mood {
+        Mood::Blue => [[0.095, 0.235, 0.555], [0.195, 0.130, 0.465]],
+        Mood::Purple => [[0.195, 0.170, 0.550], [0.270, 0.105, 0.450]],
+        Mood::Orange => [[0.420, 0.185, 0.200], [0.235, 0.115, 0.335]],
+        Mood::Deep => [[0.105, 0.165, 0.380], [0.070, 0.095, 0.245]],
+        Mood::Sakura => [[0.385, 0.205, 0.360], [0.215, 0.130, 0.320]],
+    }
+}
+
+/// The two lights in it.
+fn glow(mood: Mood) -> [[f64; 3]; 2] {
+    match mood {
+        Mood::Blue => [[0.20, 0.52, 1.0], [0.62, 0.30, 1.0]],
+        Mood::Purple => [[0.42, 0.40, 1.0], [0.78, 0.30, 0.95]],
+        Mood::Orange => [[1.0, 0.50, 0.28], [0.62, 0.28, 0.85]],
+        Mood::Deep => [[0.16, 0.38, 0.85], [0.18, 0.22, 0.70]],
+        Mood::Sakura => [[0.95, 0.50, 0.70], [0.55, 0.38, 0.85]],
+    }
+}
+
+/// A mood as one color, light enough to tell from the others on the menu itself.
+pub fn swatch(mood: Mood) -> [f64; 3] {
+    match mood {
+        Mood::Blue => [0.24, 0.55, 1.0],
+        Mood::Purple => [0.60, 0.40, 1.0],
+        Mood::Orange => [1.0, 0.52, 0.28],
+        Mood::Deep => [0.13, 0.22, 0.55],
+        Mood::Sakura => [0.95, 0.62, 0.78],
+    }
+}
+
 /// Real per-pixel rounded opacity and soft shadow, using the same continuous
-/// outline and premultiplied BGRA composition as the quota card. The sample is
-/// deliberately softened and mixed in modestly, so white windows stay dark.
-fn surface(p: Placement, frost: Option<&Frost>) -> Canvas {
+/// outline and premultiplied BGRA composition as the quota card.
+fn surface(p: Placement, frost: Option<&Frost>, mood: Mood) -> Canvas {
     let (w, h) = p.size();
     let mut canvas = Canvas::new(w, h);
     let outline = Outline::new((p.width, p.height), RADIUS);
     let margin = p.margin() as f64;
     let (left, top) = p.outer();
+    let [above, below] = shade(mood);
+    let [first, second] = glow(mood);
     for row in 0..h {
         let y = (row as f64 + 0.5 - margin) / p.scale;
-        let down = (y / p.height.max(1.0)).clamp(0.0, 1.0);
         for col in 0..w {
             let x = (col as f64 + 0.5 - margin) / p.scale;
             let (inside, normal) = outline.at(x, y);
             let cover = (inside * p.scale + 0.5).clamp(0.0, 1.0);
             if cover < 1.0 {
-                let distance = outline.at(x, y - 5.0).0;
-                let soft = (1.0 + distance / 21.0).clamp(0.0, 1.0);
-                let shadow = 0.22 * soft * soft * (1.0 - cover);
-                if shadow > 0.0 { canvas.blend(col, row, [0.012, 0.016, 0.024], shadow); }
+                // A wide one that lifts the glass, and a narrow one that sets it down.
+                let wide = (1.0 + outline.at(x, y - 7.0).0 / 17.0).clamp(0.0, 1.0);
+                let near = (1.0 + outline.at(x, y - 1.5).0 / 5.0).clamp(0.0, 1.0);
+                let shadow = (0.30 * wide * wide + 0.12 * near * near) * (1.0 - cover);
+                if shadow > 0.0 { canvas.blend(col, row, [0.008, 0.010, 0.035], shadow); }
             }
             if cover <= 0.0 { continue }
-            let local = frost.and_then(|f| f.picture.as_ref().map(|b| {
+            let behind = frost.and_then(|f| f.picture.as_ref().map(|b| {
                 b.sample((left - f.origin.0) as f64 / p.scale + x + margin / p.scale,
                          (top - f.origin.1) as f64 / p.scale + y + margin / p.scale)
-            })).unwrap_or([0.16, 0.18, 0.22]);
-            let grey = local[0] * 0.30 + local[1] * 0.59 + local[2] * 0.11;
-            let base = [0.10 - 0.025 * down, 0.125 - 0.030 * down, 0.185 - 0.047 * down];
-            let body = std::array::from_fn(|i| base[i] * (1.0 - 0.17) + (grey + (local[i] - grey) * 0.44) * 0.17);
+            })).unwrap_or([0.20, 0.24, 0.36]);
+            let down = (0.82 * y / p.height.max(1.0) + 0.18 * x / p.width.max(1.0)).clamp(0.0, 1.0);
+            let body = std::array::from_fn(|i| {
+                let own = above[i] + (below[i] - above[i]) * down;
+                own + (behind[i] - own) * 0.14
+            });
             canvas.blend(col, row, body, cover);
-            // Single physical-pixel soft rim. Top-left catches modest light,
-            // bottom-right is quieter; no molded bevel or thick bright outline.
-            let facing = (-normal.0 * 0.45 - normal.1 * 0.75).clamp(-1.0, 1.0);
-            let rim = (0.13 + 0.09 * facing) * (1.0 - (inside * p.scale - 0.45).abs()).clamp(0.0, 1.0) * cover;
-            canvas.blend(col, row, [0.79, 0.85, 0.93], rim);
+            // Light falls in from the top and thins out over a few rows.
+            // One light close to the upper left corner and one close to the lower right, as on the card.
+            let near = |cx: f64, cy: f64, reach: f64| (1.0 - ((x - cx).powi(2) + (y - cy).powi(2)) / (reach * reach)).max(0.0).powi(2);
+            canvas.blend(col, row, first, 0.34 * near(0.0, 0.0, 230.0) * cover);
+            canvas.blend(col, row, second, 0.30 * near(p.width, p.height, 260.0) * cover);
+            canvas.blend(col, row, WHITE, 0.055 * (1.0 - y / 90.0).clamp(0.0, 1.0).powi(2) * cover);
+            // One soft line of light around it, brightest at the upper left and answered at the lower right.
+            let facing = -normal.0 * 0.55 - normal.1 * 0.84;
+            let shine = if facing > 0.0 { 0.35 + 0.65 * facing } else { 0.35 - 0.25 * facing };
+            let rim = 0.46 * shine * (1.0 - (inside * p.scale - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0) * cover;
+            canvas.blend(col, row, [0.90, 0.94, 1.0], rim);
         }
     }
     canvas
@@ -347,17 +487,37 @@ impl Typography {
     }
 }
 
-/// Short, continuous-radius highlight. No blue rectangle, no separate UI chrome.
-fn rounded(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f64, f64, f64, f64), radius: f64, color: [f64; 3]) {
+/// A shape with the corners of the card, lit a little from above.
+fn rounded(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f64, f64, f64, f64), radius: f64, color: [f64; 3], (above, below): (f64, f64)) {
     let outline = Outline::new((right - left, bottom - top), radius);
     let m = p.margin() as f64;
     let scale = p.scale;
     let range = |a: f64, b: f64, max: usize| ((a * scale + m - 1.0).floor().max(0.0) as usize)..((b * scale + m + 1.0).ceil() as usize).min(max);
     for y in range(top, bottom, canvas.height) {
         for x in range(left, right, canvas.width) {
-            let d = outline.at((x as f64 + 0.5 - m) / scale - left, (y as f64 + 0.5 - m) / scale - top).0;
-            let cover = (d * scale + 0.5).clamp(0.0, 1.0);
-            if cover > 0.0 { canvas.blend(x, y, color, cover); }
+            let (px, py) = ((x as f64 + 0.5 - m) / scale - left, (y as f64 + 0.5 - m) / scale - top);
+            let cover = (outline.at(px, py).0 * scale + 0.5).clamp(0.0, 1.0);
+            let alpha = above + (below - above) * (py / (bottom - top)).clamp(0.0, 1.0);
+            if cover > 0.0 { canvas.blend(x, y, color, cover * alpha); }
+        }
+    }
+}
+
+/// Where the pointer or the keyboard is.
+fn highlight(canvas: &mut Canvas, p: Placement, area: (f64, f64, f64, f64), share: f64) {
+    rounded(canvas, p, area, HIGHLIGHT, WHITE, (0.18 * share, 0.11 * share));
+    edge(canvas, p, area, 0.36 * share);
+}
+
+/// Light caught by the upper edge of a raised shape.
+fn edge(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f64, f64, f64, f64), alpha: f64) {
+    let outline = Outline::new((right - left, bottom - top), HIGHLIGHT);
+    let m = p.margin() as f64;
+    for y in ((top * p.scale + m) as usize)..((bottom * p.scale + m).ceil() as usize).min(canvas.height) {
+        for x in ((left * p.scale + m) as usize)..((right * p.scale + m).ceil() as usize).min(canvas.width) {
+            let (inside, normal) = outline.at((x as f64 + 0.5 - m) / p.scale - left, (y as f64 + 0.5 - m) / p.scale - top);
+            let cover = (1.0 - (inside * p.scale - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0);
+            if cover > 0.0 { canvas.blend(x, y, WHITE, alpha * cover * (0.25 + 0.75 * (-normal.1).max(0.0))); }
         }
     }
 }
@@ -367,60 +527,115 @@ fn line(canvas: &mut Canvas, p: Placement, a: (f64, f64), b: (f64, f64), weight:
     canvas.stroke(point(a), point(b), weight * p.scale, color, alpha);
 }
 
-fn path(canvas: &mut Canvas, p: Placement, center: (f64, f64), points: &[(f64, f64)], color: [f64; 3]) {
-    for s in points.windows(2) {
-        let abs = |(x, y)| (center.0 + x, center.1 + y);
-        line(canvas, p, abs(s[0]), abs(s[1]), 1.35, color, 1.0);
+/// Lines around a center. They are laid down together, so a corner is never darker than its sides.
+fn trace(canvas: &mut Canvas, p: Placement, center: (f64, f64), paths: &[Vec<(f64, f64)>], weight: f64, color: [f64; 3], alpha: f64) {
+    let point = |(x, y): &(f64, f64)| (p.margin() as f64 + (center.0 + x) * p.scale, p.margin() as f64 + (center.1 + y) * p.scale);
+    let paths: Vec<Vec<_>> = paths.iter().map(|path| path.iter().map(point).collect()).collect();
+    canvas.trace(&paths, weight * p.scale, color, alpha);
+}
+
+/// Part of a circle between two angles in degrees, clockwise from the right.
+fn arc((x, y): (f64, f64), radius: f64, from: f64, to: f64) -> Vec<(f64, f64)> {
+    let steps = ((to - from).abs() / 12.0).ceil().max(1.0);
+    (0..=steps as usize).map(|i| {
+        let angle = (from + (to - from) * i as f64 / steps).to_radians();
+        (x + radius * angle.cos(), y + radius * angle.sin())
+    }).collect()
+}
+
+/// A closed rectangle with round corners.
+fn frame((left, top, right, bottom): (f64, f64, f64, f64), radius: f64) -> Vec<(f64, f64)> {
+    let mut path = Vec::new();
+    for (x, y, from) in [(right - radius, top + radius, -90.0), (right - radius, bottom - radius, 0.0),
+        (left + radius, bottom - radius, 90.0), (left + radius, top + radius, 180.0)] {
+        path.extend(arc((x, y), radius, from, from + 90.0));
+    }
+    path.push(path[0]);
+    path
+}
+
+/// One family of small line drawings: 15 points wide, one weight, round ends and corners.
+fn root_icon(canvas: &mut Canvas, p: Placement, item: &Item, center: (f64, f64), color: [f64; 3]) {
+    let paths: Vec<Vec<(f64, f64)>> = match (item.command, item.label.as_str()) {
+        (1, _) => vec![arc((0.0, 0.0), 6.0, -28.0, -332.0 + 14.0), vec![(6.4, -6.2), (6.0, -2.5), (2.3, -2.9)]],
+        (14 | 17, _) => {
+            let mut tray = vec![(-6.3, 3.0)];
+            tray.extend(arc((-4.3, 4.4), 2.0, 180.0, 90.0));
+            tray.extend(arc((4.3, 4.4), 2.0, 90.0, 0.0));
+            tray.push((6.3, 3.0));
+            vec![vec![(0.0, -6.8), (0.0, 2.0)], vec![(-3.4, -1.3), (0.0, 2.1), (3.4, -1.3)], tray]
+        }
+        (_, "外观") => {
+            // A circle, one half of it filled with light.
+            let half = (0..5).map(|i| { let x = 1.1 * i as f64 + 0.7; let y = (36.0 - x * x).max(0.0).sqrt() - 0.6; vec![(x, -y), (x, y)] });
+            std::iter::once(arc((0.0, 0.0), 6.4, 0.0, 360.0)).chain(half).collect()
+        }
+        (_, "显示") => vec![frame((-7.0, -5.8, 7.0, 3.6), 2.2), vec![(0.0, 3.6), (0.0, 6.4)], vec![(-3.0, 6.4), (3.0, 6.4)]],
+        (_, "偏好设置") => vec![
+            vec![(-6.8, -3.4), (0.4, -3.4)], arc((2.6, -3.4), 2.2, 0.0, 360.0), vec![(4.8, -3.4), (6.8, -3.4)],
+            vec![(-6.8, 3.4), (-4.8, 3.4)], arc((-2.6, 3.4), 2.2, 0.0, 360.0), vec![(-0.4, 3.4), (6.8, 3.4)],
+        ],
+        (_, "重置公告") => {
+            let mut bell = vec![(-6.0, 3.6), (-4.6, 1.4), (-4.4, -2.2)];
+            bell.extend(arc((0.0, -2.2), 4.4, 180.0, 360.0));
+            bell.extend([(4.6, 1.4), (6.0, 3.6), (-6.0, 3.6)]);
+            vec![bell, arc((0.0, 4.9), 1.9, 20.0, 160.0)]
+        }
+        (15, _) => {
+            let mut sheet = vec![(1.6, -6.6), (5.0, -3.2)];
+            sheet.extend(arc((3.2, 4.8), 1.8, 0.0, 90.0));
+            sheet.extend(arc((-3.2, 4.8), 1.8, 90.0, 180.0));
+            sheet.extend(arc((-3.2, -4.8), 1.8, 180.0, 270.0));
+            sheet.push((1.6, -6.6));
+            vec![sheet, vec![(-2.2, -0.4), (2.2, -0.4)], vec![(-2.2, 2.7), (0.8, 2.7)]]
+        }
+        (9, _) => vec![vec![(0.0, -6.8), (0.0, -0.6)], arc((0.0, 0.4), 6.0, -52.0, 232.0)],
+        _ => return,
+    };
+    trace(canvas, p, center, &paths, 1.4, color, 1.0);
+}
+
+/// A layout as it looks on the desktop, small.
+fn layout_icon(canvas: &mut Canvas, p: Placement, command: u32, center: (f64, f64), color: [f64; 3], alpha: f64) {
+    let ring = |x: f64, y: f64, radius: f64| arc((x, y), radius, 0.0, 360.0);
+    let paths = match command {
+        10 => vec![ring(-16.0, 0.0, 5.8), ring(0.0, 0.0, 5.8), ring(16.0, 0.0, 5.8)],
+        11 => [-16.0, 0.0, 16.0].map(|x| arc((x, 2.0), 6.2, 170.0, 370.0)).to_vec(),
+        _ => vec![ring(-8.0, 0.0, 8.6), ring(11.0, -5.0, 3.4), ring(11.0, 5.0, 3.4)],
+    };
+    for (path, own) in paths.iter().zip([[0.38, 0.74, 1.0], [1.0, 0.62, 0.40], [0.75, 0.60, 1.0]]) {
+        trace(canvas, p, center, std::slice::from_ref(path), 2.0, if color == DISABLED { color } else { own }, alpha);
     }
 }
 
-/// Original tiny line icons. Nine top-level actions receive a visual anchor;
-/// option pages use plain rows and a check or chevron, not icon clutter.
-fn root_icon(canvas: &mut Canvas, p: Placement, item: &Item, center: (f64, f64), color: [f64; 3]) {
-    let mut draw = |points: &[(f64, f64)]| path(canvas, p, center, points, color);
-    let box_path = [(-6.0, -5.0), (6.0, -5.0), (6.0, 5.0), (-6.0, 5.0), (-6.0, -5.0)];
-    match (item.command, item.label.as_str()) {
-        (1, _) => {
-            let circle: Vec<_> = (0..=24).map(|n| {
-                let a = (-0.85 + n as f64 / 24.0 * 5.1) as f64;
-                (5.7 * a.cos(), 5.7 * a.sin())
-            }).collect();
-            draw(&circle); draw(&[(3.0, -6.0), (6.0, -5.0), (6.2, -0.7)]);
-        }
-        (14 | 17, _) => {
-            draw(&[(0.0, -7.0), (0.0, 2.0)]);
-            draw(&[(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]);
-            draw(&[(-6.0, 3.0), (-6.0, 6.0), (6.0, 6.0), (6.0, 3.0)]);
-        }
-        (_, "布局") => { draw(&box_path); draw(&[(-1.5, -5.0), (-1.5, 5.0)]); draw(&[(-1.5, 0.0), (6.0, 0.0)]); }
-        (_, "外观") => {
-            let circle: Vec<_> = (0..=32).map(|n| { let a = n as f64 / 32.0 * std::f64::consts::TAU; (4.7 * a.cos(), 4.7 * a.sin()) }).collect();
-            draw(&circle);
-            draw(&[(0.0, -7.5), (0.0, -5.9)]); draw(&[(0.0, 5.9), (0.0, 7.5)]);
-            draw(&[(-7.5, 0.0), (-5.9, 0.0)]); draw(&[(5.9, 0.0), (7.5, 0.0)]);
-        }
-        (_, "显示") => { draw(&box_path); draw(&[(0.0, 5.0), (0.0, 7.0)]); draw(&[(-3.0, 7.0), (3.0, 7.0)]); }
-        (_, "偏好设置") => {
-            for (y, x) in [(-5.0, -2.5), (0.0, 2.2), (5.0, -0.6)] {
-                draw(&[(-7.0, y), (x - 1.3, y)]); draw(&[(x + 1.3, y), (7.0, y)]);
-                draw(&[(x, y - 1.8), (x, y + 1.8)]);
-            }
-        }
-        (_, "重置公告") => {
-            draw(&box_path); draw(&[(-6.0, -1.5), (6.0, -1.5)]);
-            draw(&[(-3.5, -6.7), (-3.5, -3.5)]); draw(&[(3.5, -6.7), (3.5, -3.5)]);
-            draw(&[(-2.8, 1.6), (2.8, 1.6)]);
-        }
-        (15, _) => {
-            draw(&[(-5.0, -6.5), (2.0, -6.5), (5.0, -3.5), (5.0, 6.5), (-5.0, 6.5), (-5.0, -6.5)]);
-            draw(&[(2.0, -6.5), (2.0, -3.5), (5.0, -3.5)]);
-            draw(&[(-2.2, -0.2), (2.0, -0.2)]); draw(&[(-2.2, 2.6), (2.0, 2.6)]);
-        }
-        (9, _) => {
-            draw(&[(1.0, -6.0), (-6.0, -6.0), (-6.0, 6.0), (1.0, 6.0)]);
-            draw(&[(-2.5, 0.0), (6.5, 0.0)]); draw(&[(3.0, -3.5), (6.5, 0.0), (3.0, 3.5)]);
-        }
-        _ => {}
+fn chevron(canvas: &mut Canvas, p: Placement, center: (f64, f64), direction: f64, color: [f64; 3], alpha: f64) {
+    trace(canvas, p, center, &[vec![(-2.0 * direction, -4.2), (2.2 * direction, 0.0), (-2.0 * direction, 4.2)]], 1.5, color, alpha);
+}
+
+fn tick(canvas: &mut Canvas, p: Placement, center: (f64, f64), color: [f64; 3]) {
+    trace(canvas, p, center, &[vec![(-5.2, 0.4), (-1.7, 3.9), (5.4, -3.9)]], 1.8, color, 1.0);
+}
+
+fn switch(canvas: &mut Canvas, p: Placement, (right, y): (f64, f64), on: bool, enabled: bool) {
+    let share = if enabled { 1.0 } else { 0.45 };
+    let (left, reach) = (right - 30.0, 9.0);
+    let (color, alpha) = if on { (SWITCH, share) } else { (WHITE, 0.20 * share) };
+    line(canvas, p, (left + reach, y), (right - reach, y), 2.0 * reach, color, alpha);
+    let knob = if on { right - reach } else { left + reach };
+    line(canvas, p, (knob, y + 0.7), (knob, y + 0.7), 15.0, [0.0, 0.02, 0.10], 0.22 * share);
+    line(canvas, p, (knob, y), (knob, y), 14.0, WHITE, if on { share } else { 0.92 * share });
+}
+
+/// The colors a choice brings, overlapping a little. A choice without its own has an empty ring.
+fn dots(canvas: &mut Canvas, p: Placement, (left, y): (f64, f64), colors: &[[f64; 3]], around: [f64; 3]) {
+    if colors.is_empty() {
+        trace(canvas, p, (left + 6.5, y), &[arc((0.0, 0.0), 5.8, 0.0, 360.0)], 1.3, QUIET, 0.8);
+    }
+    for (i, color) in colors.iter().enumerate() {
+        let x = left + 6.5 + 8.5 * i as f64;
+        if i > 0 { line(canvas, p, (x, y), (x, y), 16.0, around, 1.0); }
+        line(canvas, p, (x, y), (x, y), 13.0, WHITE, 0.40);
+        line(canvas, p, (x, y), (x, y), 11.6, *color, 1.0);
     }
 }
 
@@ -431,67 +646,136 @@ fn hit(nav: &Navigation, p: Placement, at: POINT) -> Hit {
     if !(PADDING..p.width - PADDING).contains(&x) { return Hit::Empty }
     if page.header() > 0.0 && (PADDING..PADDING + HEADER).contains(&y) { return Hit::Back }
     for (i, top, bottom) in page.shown(nav.cursor().scroll, page.room(p.height)) {
-        if (top..bottom).contains(&y) && !page.items[i].separator { return Hit::Row(i) }
+        let (left, right) = page.across(i, p.width);
+        if (top..bottom).contains(&y) && (left..right).contains(&x) && !page.items[i].separator { return Hit::Row(i) }
     }
     Hit::Empty
 }
 
-fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, hovered: Hit, base: &Canvas) -> Canvas {
+/// The area the highlight covers now, if anything is chosen.
+fn chosen_area(nav: &Navigation, p: Placement, hovered: Hit) -> Option<(f64, f64, f64, f64)> {
+    let page = nav.current();
+    if hovered == Hit::Back { return Some((PADDING, PADDING, p.width - PADDING, PADDING + HEADER - 4.0)) }
+    let focus = nav.cursor().focus?;
+    let (_, top, bottom) = page.shown(nav.cursor().scroll, page.room(p.height)).into_iter().find(|(i, _, _)| *i == focus)?;
+    let (left, right) = page.across(focus, p.width);
+    Some((left, top, right, bottom))
+}
+
+fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, light: Option<(f64, f64, f64, f64)>, look: &Look, base: &Canvas) -> Canvas {
     let mut canvas = base.clone();
     let page = nav.current();
     let root = page.header() == 0.0;
     let at = |x, y| (p.margin() as f64 + x * p.scale, p.margin() as f64 + y * p.scale);
-    if !root {
-        let y = PADDING + HEADER / 2.0 - 1.0;
-        if hovered == Hit::Back { rounded(&mut canvas, p, (PADDING, PADDING, p.width - PADDING, PADDING + HEADER - 3.0), 8.0, HOVER); }
-        path(&mut canvas, p, (25.0, y), &[(2.5, -4.5), (-2.0, 0.0), (2.5, 4.5)], SECONDARY);
-        typeface.text(&mut canvas, &page.title, true, 15.5 * p.scale, at(44.0, y), false, (p.width - 58.0) * p.scale, TEXT);
-        line(&mut canvas, p, (16.0, PADDING + HEADER - 1.0), (p.width - 16.0, PADDING + HEADER - 1.0), 1.0, TEXT, 0.10);
+    let shown = page.shown(nav.cursor().scroll, page.room(p.height));
+    // The tiles lie together in a shallow bed.
+    if let Some((_, top, bottom)) = shown.iter().find(|(i, _, _)| page.items[*i].tile.is_some()) {
+        rounded(&mut canvas, p, (PADDING, *top, p.width - PADDING, *bottom), HIGHLIGHT, [0.0, 0.01, 0.10], (0.17, 0.12));
     }
-    for (i, top, bottom) in page.shown(nav.cursor().scroll, page.room(p.height)) {
+    if let Some(area) = light { highlight(&mut canvas, p, area, 1.0); }
+    if !root {
+        let y = PADDING + (HEADER - 4.0) / 2.0;
+        chevron(&mut canvas, p, (22.0, y), -1.0, SECONDARY, 1.0);
+        typeface.text(&mut canvas, &page.title, true, 14.5 * p.scale, at(37.0, y), false, (p.width - 54.0) * p.scale, TEXT);
+    }
+    // Names stand in one column, behind the widest row of colors on the page.
+    let colors = |item: &Item| look.swatches.get(&item.command).filter(|_| item.child.is_none());
+    let most = page.items.iter().filter_map(colors).map(Vec::len).max();
+    let indent = most.map_or(0.0, |n| 13.0 + 8.5 * n.saturating_sub(1) as f64 + 11.0);
+    let around = { let [a, b] = shade(look.mood); std::array::from_fn(|i| (a[i] + b[i]) / 2.0) };
+    for (i, top, bottom) in shown {
         let item = &page.items[i];
         let y = (top + bottom) / 2.0;
         if item.separator {
-            // Whitespace conveys most groups. Keep only the last root separator,
-            // and option-page dividers very quiet rather than a fence of rules.
-            if !root || i + 2 == page.items.len() {
-                line(&mut canvas, p, (17.0, y), (p.width - 17.0, y), 1.0, TEXT, 0.075);
-            }
+            // The bed of the tiles already sets them apart.
+            let beside = |i: usize| page.items.get(i).is_some_and(|i| i.tile.is_some());
+            if beside(i + 1) || i > 0 && beside(i - 1) { continue }
+            line(&mut canvas, p, (18.0, y), (p.width - 18.0, y), 1.0, WHITE, 0.09);
             continue;
         }
         let selected = nav.cursor().focus == Some(i);
-        if selected {
-            rounded(&mut canvas, p, (PADDING, top + 1.0, p.width - PADDING, bottom - 1.0), 8.0, HOVER);
+        if item.tile.is_some() {
+            let (left, right) = page.across(i, p.width);
+            let middle = (left + right) / 2.0;
+            let (color, alpha) = if !item.enabled { (DISABLED, 0.6) } else if item.checked { (ACCENT, 1.0) } else { (SECONDARY, if selected { 0.95 } else { 0.76 }) };
+            if item.checked { highlight(&mut canvas, p, (left, top, right, bottom), if selected { 0.6 } else { 0.9 }); }
+            layout_icon(&mut canvas, p, item.command, (middle, top + 22.0), color, alpha);
+            let size = 11.5 * p.scale;
+            let width = typeface.mask(&item.label, false, size).width as f64;
+            let color = if !item.enabled { DISABLED } else if item.checked || selected { TEXT } else { SECONDARY };
+            let (x, y) = at(middle, top + 44.0);
+            typeface.text(&mut canvas, &item.label, false, size, (x - width / 2.0, y), false, (right - left - 4.0) * p.scale, color);
+            continue;
         }
-        let color = if item.enabled { TEXT } else { DISABLED };
-        let icon = if !item.enabled { DISABLED } else if selected { MARK } else { SECONDARY };
+        let is_news = item.command == 17;
+        let color = if !item.enabled { DISABLED } else if is_news { ACCENT } else { TEXT };
+        let icon = if !item.enabled { DISABLED } else if is_news { ACCENT } else if selected { TEXT } else { SECONDARY };
         if root { root_icon(&mut canvas, p, item, (25.0, y), icon); }
-        let x = if root { 44.0 } else { 19.0 };
-        let reserved = if item.shortcut.is_empty() { 35.0 } else { 65.0 };
-        typeface.text(&mut canvas, &item.label, false, 15.0 * p.scale, at(x, y), false,
-            (p.width - reserved - x).max(12.0) * p.scale, color);
+        if let Some(colors) = colors(item) { dots(&mut canvas, p, (18.0, y), colors, around); }
+        let x = if root { 43.0 } else { 18.0 + indent };
+        let end = p.width - 18.0;
+        let mut free = end;
         if !item.shortcut.is_empty() {
-            typeface.text(&mut canvas, &item.shortcut, false, 13.0 * p.scale, at(p.width - 19.0, y), true, 40.0 * p.scale, icon);
+            let size = 11.0 * p.scale;
+            let width = typeface.mask(&item.shortcut, false, size).width as f64 / p.scale;
+            rounded(&mut canvas, p, (end - width - 11.0, y - 8.5, end + 1.0, y + 8.5), 5.5, WHITE, (0.15, 0.11));
+            typeface.text(&mut canvas, &item.shortcut, false, size, at(end - 5.0, y), true, 40.0 * p.scale, icon);
+            free -= width + 18.0;
         } else if item.child.is_some() {
-            path(&mut canvas, p, (p.width - 24.0, y), &[(-2.0, -4.0), (2.5, 0.0), (-2.0, 4.0)], icon);
+            chevron(&mut canvas, p, (end - 3.0, y), 1.0, icon, if selected { 0.95 } else { 0.6 });
+            free -= 14.0;
+            if !item.value.is_empty() {
+                let size = 12.5 * p.scale;
+                let width = typeface.mask(&item.value, false, size).width as f64 / p.scale;
+                typeface.text(&mut canvas, &item.value, false, size, at(free, y), true, 112.0 * p.scale, QUIET);
+                free -= width.min(112.0) + 10.0;
+            }
+        } else if is_switch(item.command) {
+            switch(&mut canvas, p, (end + 1.0, y), item.checked, item.enabled);
+            free -= 38.0;
         } else if item.checked {
-            path(&mut canvas, p, (p.width - 24.0, y), &[(-5.0, 0.0), (-1.5, 3.5), (5.5, -4.0)], if item.enabled { MARK } else { DISABLED });
+            tick(&mut canvas, p, (end - 6.0, y), if item.enabled { ACCENT } else { DISABLED });
+            free -= 20.0;
         }
+        typeface.text(&mut canvas, &item.label, false, 14.0 * p.scale, at(x, y), false, (free - x).max(12.0) * p.scale, color);
     }
     let room = page.room(p.height);
     let max_scroll = page.last_scroll(room);
     if max_scroll > 0 {
-        // A quiet 2pt proportional indicator, not a second scrollbar window.
+        // A quiet proportional indicator, not a second scrollbar window.
         let top = PADDING + page.header() + 3.0;
         let travel = (room - 6.0).max(1.0);
         let thumb = (travel * room / page.total()).clamp(16.0_f64.min(travel), travel);
         let y = top + (travel - thumb) * nav.cursor().scroll as f64 / max_scroll as f64;
-        line(&mut canvas, p, (p.width - 6.0, y), (p.width - 6.0, y + thumb), 2.0, SECONDARY, 0.38);
+        line(&mut canvas, p, (p.width - 3.6, y), (p.width - 3.6, y + thumb), 2.4, WHITE, 0.34);
     }
     canvas
 }
 
-unsafe fn publish_picture(window: HWND, p: Placement, canvas: &Canvas) -> bool {
+/// What is written on the glass, `shift` pixels to the side and only partly there yet.
+fn slid(base: &Canvas, full: &Canvas, shift: i32, share: f64) -> Canvas {
+    let mut canvas = base.clone();
+    let share = (share.clamp(0.0, 1.0) * 256.0) as i32;
+    for y in 0..canvas.height {
+        for x in 0..canvas.width {
+            let from = x as i32 - shift;
+            if !(0..canvas.width as i32).contains(&from) { continue }
+            let at = y * canvas.width + from as usize;
+            if base.pixels[at] == full.pixels[at] { continue }
+            let pixel = &mut canvas.pixels[y * canvas.width + x];
+            let alpha = pixel[3];
+            for i in 0..3 {
+                let added = (full.pixels[at][i] as i32 - base.pixels[at][i] as i32) * share / 256;
+                pixel[i] = (pixel[i] as i32 + added).clamp(0, alpha as i32) as u8;
+            }
+        }
+    }
+    canvas
+}
+
+fn eased(t: f64) -> f64 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
+
+unsafe fn publish_picture(window: HWND, p: Placement, canvas: &Canvas, alpha: f64) -> bool {
     let Some(mut picture) = Picture::new(canvas.width, canvas.height) else { return false };
     picture.pixels_mut().copy_from_slice(&canvas.pixels);
     let dc = CreateCompatibleDC(null_mut());
@@ -501,7 +785,7 @@ unsafe fn publish_picture(window: HWND, p: Placement, canvas: &Canvas) -> bool {
     let position = POINT { x: left, y: top };
     let size = SIZE { cx: canvas.width as i32, cy: canvas.height as i32 };
     let source = POINT::default();
-    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
     let ok = UpdateLayeredWindow(window, null_mut(), &position, &size, dc, &source, 0, &blend, ULW_ALPHA) != 0;
     SelectObject(dc, old);
     DeleteDC(dc);
@@ -561,38 +845,97 @@ fn cursor_position() -> POINT {
     point
 }
 
-unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT) -> Option<u32> {
-    let mut pages = Vec::new();
-    read_page(menu, String::new(), &mut pages)?;
-    if pages.first()?.items.is_empty() { return None }
-    let positions = Positioner::new(system::screen_at(anchor), anchor, &pages[0])?;
-    let frost = Frost::new(&positions, &pages);
-    let mut nav = Navigation::new(pages);
-    let mut placement = positions.page(nav.current());
-    let mut base = surface(placement, Some(&frost));
-    let mut typeface = Typography::new(&nav.pages);
-    // Verify each font role separately, so a valid Latin half cannot hide a
-    // failed CJK or title face. The native menu remains usable if any role is
-    // unavailable; successful masks/handles are cached for this session.
-    for (sample, strong, pixels) in [("额度", false, 15.0), ("QuotaGlass", false, 15.0),
-        ("外观", true, 15.5), ("Claude", true, 15.5), ("F5", false, 13.0)]
-    {
-        if typeface.mask(sample, strong, pixels * placement.scale).width == 0 { return None }
+/// Whether Windows itself is set to show things moving.
+unsafe fn moves() -> bool {
+    let mut on = 1i32;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) == 0 || on != 0
+}
+
+/// The open menu, kept while the card takes over what was chosen in it.
+pub struct Session {
+    window: HWND,
+    positions: Positioner,
+    frost: Frost,
+    typeface: Typography,
+    path: Vec<(String, Cursor)>,
+    hovered: Hit,
+}
+
+impl Session {
+    pub fn close(self) { unsafe { DestroyWindow(self.window); } }
+
+    /// The card looks at the desktop behind it when its glass changes. The menu steps out of that picture meanwhile.
+    pub fn aside(&self, on: bool) {
+        unsafe {
+            let style = GetWindowLongW(self.window, GWL_EXSTYLE) as u32;
+            let style = if on { style | WS_EX_TRANSPARENT } else { style & !WS_EX_TRANSPARENT };
+            SetWindowLongW(self.window, GWL_EXSTYLE, style as i32);
+            SetWindowDisplayAffinity(self.window, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+        }
     }
-    let mut hovered = Hit::Outside;
+}
+
+unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, session: &mut Option<Session>) -> Option<u32> {
+    let before = session.take();
+    let resumed = before.is_some();
+    let answer = modal(menu, owner, anchor, look, before, session);
+    // The system's own menu must not come up in the middle of a choice.
+    if resumed { Some(answer.unwrap_or(0)) } else { answer }
+}
+
+unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Option<Session>, session: &mut Option<Session>) -> Option<u32> {
+    if before.as_ref().is_some_and(|b| IsWindow(b.window) == 0) { return None }
+    let discard = |before: &Option<Session>| if let Some(b) = before { DestroyWindow(b.window); };
+    let mut pages = Vec::new();
+    if read_page(menu, String::new(), &mut pages).is_none() || pages[0].items.is_empty() { discard(&before); return None }
+    arrange(&mut pages);
+    let animated = moves();
+    let is_new = before.is_none();
+    let (mut kept, path, mut hovered) = match before {
+        Some(b) => ((b.window, b.positions, b.frost, b.typeface), b.path, b.hovered),
+        None => {
+            let positions = Positioner::new(system::screen_at(anchor), anchor, &pages[0])?;
+            let frost = Frost::new(&positions, &pages);
+            let mut typeface = Typography::new(&pages);
+            // Verify each font role separately, so a valid Latin half cannot hide a
+            // failed CJK or title face. The native menu remains usable if any role is
+            // unavailable; successful masks/handles are cached for this session.
+            for (sample, strong, pixels) in [("额度", false, 14.0), ("QuotaGlass", false, 14.0),
+                ("外观", true, 14.5), ("Claude", true, 14.5), ("F5", false, 11.0)]
+            {
+                if typeface.mask(sample, strong, pixels * positions.screen.scale).width == 0 { return None }
+            }
+            let window = make_window(owner);
+            if window.is_null() { return None }
+            ((window, positions, frost, typeface), Vec::new(), Hit::Outside)
+        }
+    };
+    let (window, positions, frost, typeface) = (kept.0, &kept.1, &kept.2, &mut kept.3);
+    let mut nav = Navigation::new(pages);
+    nav.resume(&path);
+    let mut placement = positions.page(nav.current());
+    nav.reveal(placement.height);
+    let mut base = surface(placement, Some(frost), look.mood);
     let mut last_pointer = cursor_position();
     let mut pressed = None;
-    let window = make_window(owner);
-    if window.is_null() { return None }
-    let initial = paint(&nav, placement, &mut typeface, hovered, &base);
-    if !publish_picture(window, placement, &initial) {
+    let mut light = chosen_area(&nav, placement, hovered);
+    let initial = paint(&nav, placement, typeface, light, look, &base);
+    let opening = is_new && animated;
+    if !publish_picture(window, placement, &initial, if opening { 0.0 } else { 1.0 }) {
         DestroyWindow(window);
         return None;
     }
+    // What still moves: the menu coming up, a page coming in from one side, the highlight on its way to another row.
+    let mut opened = opening.then(Instant::now);
+    let mut turned: Option<(Instant, f64)> = None;
+    let mut glided: Option<(Instant, (f64, f64, f64, f64))> = None;
+    let mut full = initial;
     CANCELED.with(|v| v.set(false));
-    ShowWindow(window, SW_SHOW);
-    SetForegroundWindow(window);
-    SetFocus(window);
+    if is_new {
+        ShowWindow(window, SW_SHOW);
+        SetForegroundWindow(window);
+        SetFocus(window);
+    }
     SetCapture(window);
     if GetForegroundWindow() != window || GetCapture() != window {
         if GetCapture() == window { ReleaseCapture(); }
@@ -601,9 +944,46 @@ unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT) -> Option<u32> {
     }
     ARMED.with(|v| v.set(true));
     let mut command = 0;
+    let mut stay = false;
     let mut restore_focus = true;
     let mut message = MSG::default();
     while !CANCELED.with(Cell::get) && IsWindow(window) != 0 {
+        if opened.is_some() || turned.is_some() || glided.is_some() {
+            let since = |start: Instant, whole: f64| start.elapsed().as_secs_f64() * 1000.0 / whole;
+            let mut p = placement;
+            let mut alpha = 1.0;
+            if let Some(start) = opened {
+                let t = since(start, OPENING);
+                alpha = eased(t);
+                p.top -= ((1.0 - eased(t)) * 6.0 * p.scale).round() as i32;
+                if t >= 1.0 { opened = None; }
+            }
+            if let Some((start, from)) = glided {
+                let t = since(start, GLIDING);
+                let to = chosen_area(&nav, placement, hovered);
+                light = to.map(|to| {
+                    let e = eased(t);
+                    let mid = |a: f64, b: f64| a + (b - a) * e;
+                    (mid(from.0, to.0), mid(from.1, to.1), mid(from.2, to.2), mid(from.3, to.3))
+                });
+                if t >= 1.0 || to.is_none() { glided = None; light = to; }
+                full = paint(&nav, placement, typeface, light, look, &base);
+            }
+            let ok = if let Some((start, side)) = turned {
+                let t = since(start, TURNING);
+                if t >= 1.0 { turned = None; }
+                let shift = ((1.0 - eased(t)) * side * SLIDE * p.scale).round() as i32;
+                publish_picture(window, p, &slid(&base, &full, shift, eased(t * 1.3)), alpha)
+            } else {
+                publish_picture(window, p, &full, alpha)
+            };
+            if !ok { break }
+            // One step for each picture the screen shows. Anything the hand does comes first.
+            if PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE) == 0 {
+                if !system::wait_for_screen() { std::thread::sleep(std::time::Duration::from_millis(10)); }
+                continue;
+            }
+        }
         let got = GetMessageW(&mut message, null_mut(), 0, 0);
         if got == 0 { restore_focus = false; PostQuitMessage(message.wParam as i32); break }
         if got < 0 || CANCELED.with(Cell::get) { restore_focus = false; break }
@@ -614,6 +994,7 @@ unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT) -> Option<u32> {
         }
         let mut redraw = false;
         let mut changed_page = false;
+        let depth = nav.stack.len();
         let mut selected = Selection::None;
         match message.message {
             WM_MOUSEMOVE => {
@@ -656,6 +1037,10 @@ unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT) -> Option<u32> {
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => match message.wParam as VIRTUAL_KEY {
                 VK_ESCAPE => break,
+                VK_LEFT | VK_RIGHT if nav.sideways(message.wParam as VIRTUAL_KEY == VK_LEFT) => {
+                    hovered = Hit::Empty;
+                    redraw = true;
+                }
                 VK_LEFT | VK_BACK => changed_page = nav.back(),
                 VK_RIGHT | VK_RETURN | VK_SPACE => {
                     if let Some(i) = nav.cursor().focus {
@@ -681,22 +1066,43 @@ unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT) -> Option<u32> {
             _ => { TranslateMessage(&message); DispatchMessageW(&message); }
         }
         match selected {
-            Selection::Command(id) => { command = id; break }
+            Selection::Command(id) => {
+                command = id;
+                stay = stays(id);
+                break
+            }
             Selection::Page => changed_page = true,
             Selection::None => {}
         }
         if changed_page {
             placement = positions.page(nav.current());
             nav.reveal(placement.height);
-            base = surface(placement, Some(&frost));
+            base = surface(placement, Some(frost), look.mood);
             hovered = Hit::Empty;
+            glided = None;
+            if animated { turned = Some((Instant::now(), if nav.stack.len() > depth { 1.0 } else { -1.0 })); }
             pressed = None;
             redraw = true;
         }
         if redraw && !CANCELED.with(Cell::get) {
-            let canvas = paint(&nav, placement, &mut typeface, hovered, &base);
-            if !publish_picture(window, placement, &canvas) { break }
+            let to = chosen_area(&nav, placement, hovered);
+            // To the next row it glides. Over a whole page, or from nowhere, it is simply there.
+            glided = light.zip(to).filter(|(a, b)| animated && !changed_page && a != b && (a.1 - b.1).abs() < 3.0 * ROW)
+                .map(|(from, _)| (Instant::now(), from));
+            if glided.is_none() {
+                light = to;
+                full = paint(&nav, placement, typeface, light, look, &base);
+                if opened.is_none() && turned.is_none() && !publish_picture(window, placement, &full, 1.0) { break }
+            }
         }
+    }
+    if stay && !CANCELED.with(Cell::get) && IsWindow(window) != 0 {
+        ARMED.with(|v| v.set(false));
+        publish_picture(window, placement, &full, 1.0);
+        let path = nav.path();
+        let (window, positions, frost, typeface) = kept;
+        *session = Some(Session { window, positions, frost, typeface, path, hovered });
+        return Some(command);
     }
     // Releasing capture itself sends WM_CAPTURECHANGED; disarm first.
     let restore_focus = restore_focus && !CANCELED.with(Cell::get);
@@ -708,10 +1114,11 @@ unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT) -> Option<u32> {
     Some(command)
 }
 
-pub unsafe fn track(menu: HMENU, owner: HWND, at: POINT) -> u32 {
+/// Shows the menu and answers with what was chosen. When that keeps the menu open, `session` holds it for the next call.
+pub unsafe fn track(menu: HMENU, owner: HWND, at: POINT, look: &Look, session: &mut Option<Session>) -> u32 {
     if menu.is_null() { return 0 }
     if ACTIVE.with(|active| active.replace(true)) { DestroyMenu(menu); return 0 }
-    let chosen = if native_needed() { None } else { custom(menu, owner, at) }.unwrap_or_else(|| {
+    let chosen = if native_needed() && session.is_none() { None } else { custom(menu, owner, at, look, session) }.unwrap_or_else(|| {
         SetForegroundWindow(owner);
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, null()) as u32
     });
@@ -719,6 +1126,27 @@ pub unsafe fn track(menu: HMENU, owner: HWND, at: POINT) -> u32 {
     ACTIVE.with(|v| v.set(false));
     PostMessageW(owner, WM_NULL, 0, 0);
     chosen
+}
+
+/// Each page of a menu as it would look over a wallpaper, for the gallery.
+pub unsafe fn preview(menu: HMENU, look: &Look, scale: f64, behind: impl Fn(f64, f64) -> [u8; 4]) -> Vec<(String, Canvas)> {
+    let mut pages = Vec::new();
+    if read_page(menu, String::new(), &mut pages).is_none() { return Vec::new() }
+    arrange(&mut pages);
+    let mut typeface = Typography::new(&pages);
+    let mut nav = Navigation::new(pages);
+    (0..nav.pages.len()).filter_map(|page| {
+        if nav.pages[page].items.is_empty() { return None }
+        nav.stack = vec![Cursor { page, focus: Some(if page == 0 { 0 } else { 1 }), scroll: 0 }];
+        let current = nav.current();
+        let p = Placement { left: 0, top: 0, width: current.width(400.0), height: current.height(760.0), scale };
+        let (w, h) = Backdrop::size(p.width, p.height);
+        let cells: Vec<_> = (0..w * h).map(|i| behind((i % w) as f64 * crate::paint::CELL, (i / w) as f64 * crate::paint::CELL)).collect();
+        let frost = Frost { picture: Some(Backdrop::new(w, h, &cells)), origin: (0, 0) };
+        let base = surface(p, Some(&frost), look.mood);
+        let light = chosen_area(&nav, p, Hit::Empty);
+        Some((nav.current().title.clone(), paint(&nav, p, &mut typeface, light, look, &base)))
+    }).collect()
 }
 
 #[cfg(test)]
@@ -753,6 +1181,44 @@ mod tests {
         assert!(nav.back());
         assert_eq!(nav.cursor().focus, Some(2));
         assert!(!nav.back());
+    }
+
+    #[test]
+    fn layouts_stand_in_the_first_page_and_the_menu_comes_back_to_where_it_was() {
+        let build = || {
+            let mut pages = vec![
+                page(vec![action("刷新额度", 1, true), Item { label: "布局".into(), child: Some(1), enabled: true, ..Default::default() },
+                    Item { label: "外观".into(), child: Some(2), enabled: true, ..Default::default() }]),
+                Page { title: "布局".into(), items: vec![action("三家等宽", 10, true), Item { checked: true, ..action("半圆仪表", 11, true) }, action("一大两小", 12, true)] },
+                Page { title: "外观".into(), items: vec![Item { label: "组件大小".into(), child: Some(3), enabled: true, ..Default::default() }] },
+                Page { title: "组件大小".into(), items: vec![action("小", 20, true), Item { checked: true, ..action("标准", 21, true) }] },
+            ];
+            arrange(&mut pages);
+            pages
+        };
+        let mut nav = Navigation::new(build());
+        assert_eq!(nav.current().items.len(), 5);
+        assert_eq!(nav.current().total(), 2.0 * ROW + TILE);
+        let p = Placement { left: 0, top: 0, width: WIDTH, height: nav.current().height(900.0), scale: 1.0 };
+        let y = (PADDING + ROW + 20.0) as i32;
+        assert_eq!([30, 124, 220].map(|x| hit(&nav, p, POINT { x, y })), [Hit::Row(1), Hit::Row(2), Hit::Row(3)]);
+        nav.moved(false, false, 900.0);
+        nav.moved(false, false, 900.0);
+        assert_eq!(nav.cursor().focus, Some(2), "the layout in use");
+        assert!(nav.sideways(false));
+        assert_eq!(nav.enter(nav.cursor().focus.unwrap(), false), Selection::Command(12));
+        nav.moved(false, false, 900.0);
+        assert_eq!(nav.cursor().focus, Some(4), "past the whole row of tiles");
+        assert!(!nav.sideways(false));
+        nav.enter(4, false);
+        assert_eq!(nav.current().items[0].value, "标准");
+        nav.enter(0, false);
+        nav.focus(Some(1));
+        let path = nav.path();
+        let mut again = Navigation::new(build());
+        again.resume(&path);
+        assert_eq!((again.stack.len(), again.current().title.as_str(), again.cursor().focus), (3, "组件大小", Some(1)));
+        assert!(stays(21) && stays(100) && !stays(1) && !stays(9) && !stays(17) && !stays(93));
     }
 
     #[test]
@@ -797,9 +1263,9 @@ mod tests {
     }
 
     #[test]
-    fn real_layered_surface_has_transparent_corners_neutral_body_and_soft_shadow() {
+    fn real_layered_surface_has_transparent_corners_readable_body_and_soft_shadow() {
         let p = Placement { left: 40, top: 40, width: WIDTH, height: 160.0, scale: 1.0 };
-        let c = surface(p, None);
+        let c = surface(p, None, Mood::Blue);
         let pixel = |x: usize, y: usize| c.pixels[y * c.width + x];
         let margin = p.margin() as usize;
         assert_eq!(pixel(0, 0), [0; 4]);
@@ -808,7 +1274,15 @@ mod tests {
         assert!(corner < 64, "body corner is not an opaque rectangular pixel");
         let center = pixel(c.width / 2, c.height / 2);
         assert_eq!(center[3], 255);
-        assert!(center[0] - center[2] < 20 && center[2] < 48, "surface remains deep neutral rather than electric blue");
+        for mood in [Mood::Blue, Mood::Purple, Mood::Orange, Mood::Deep, Mood::Sakura] {
+            let white = Frost { picture: Some(Backdrop::new(1, 1, &[[255; 4]])), origin: (0, 0) };
+            let c = surface(p, Some(&white), mood);
+            for y in [margin + 6, c.height / 2, c.height - margin - 6] {
+                let [b, g, r, _] = c.pixels[y * c.width + c.width / 2].map(|v| (v as f64 / 255.0).powf(2.2));
+                let contrast = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+                assert!(contrast > 6.0, "white text stays easy to read over a white desktop: {mood:?} {contrast}");
+            }
+        }
         let shadow = pixel(c.width / 2, c.height - margin + 4)[3];
         assert!(shadow > 0 && shadow < 110);
         assert!(c.pixels.iter().all(|p| p[..3].iter().all(|&color| color <= p[3])));
