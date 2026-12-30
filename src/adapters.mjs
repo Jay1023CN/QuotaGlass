@@ -6,12 +6,16 @@ export function readJSON(p,fallback=null){try{return JSON.parse(fs.readFileSync(
 export function parseCodex(raw,at=Date.now()){const r=raw?.rateLimitsByLimitId?.codex??raw?.rateLimits;return ['primary','secondary'].map(k=>{const w=r?.[k];if(!w)return null;const n=w.windowDurationMins;return windowOf({id:`codex:${n??k}`,label:n===300?'5h':n===10080?'7d':n?`${n}m`:k,used:w.usedPercent,reset:w.resetsAt,duration:n,at});}).filter(Boolean);}
 export function parseBanked(raw){const c=raw?.rateLimitResetCredits;if(!c||!Number.isInteger(c.availableCount)||c.availableCount<0)return null;return{availableCount:c.availableCount,details:Array.isArray(c.credits)?c.credits.filter(x=>x?.status==='available'&&x.resetType==='codexRateLimits').map(x=>({expiresAt:epochMs(x.expiresAt)})):null};}
 export function parseClaude(obj,at=Date.now()){return Object.entries({five_hour:[300,'5h'],seven_day:[10080,'7d']}).map(([k,[n,label]])=>{const w=obj?.rate_limits?.[k];if(!w)return null;return windowOf({id:`claude:${k}`,label,used:w.used_percentage,reset:w.resets_at,duration:n,at});}).filter(Boolean);}
+const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const text=x=>typeof x==='string'&&x.trim()?x.trim():null;
 export function parseAntigravity(obj,at=Date.now()){
- if(obj?.quota){
+ if(plain(obj?.quota)){
   const groups={gemini:'Gemini Models','3p':'Claude and GPT Models',argon:'Argon'};
   const quotas=[];
   for(const [key,w] of Object.entries(obj.quota)){
-   const [pool,window]=key.split('-');
+   const parts=key.split('-');
+   if(parts.length!==2)continue;
+   const [pool,window]=parts;
    if(!Object.hasOwn(groups,pool)||!['5h','weekly'].includes(window)||!(w?.reset_in_seconds>0)||!Number.isFinite(w.reset_in_seconds))continue;
    quotas.push({group:groups[pool],window,remainingFraction:w.remaining_fraction,resetAt:at+w.reset_in_seconds*1000});
   }
@@ -19,8 +23,8 @@ export function parseAntigravity(obj,at=Date.now()){
  }
  // Google CLI JSON may wrap /usage in `result`; parse only provider quota records, never token/cost counters.
  let raw=obj?.command?.name==='usage'?obj.command.data:(obj?.response??obj?.result??obj);if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return []}}
- const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>Array.isArray(g?.buckets)?g.buckets.map(b=>({...b,group:g.name??g.displayName})):[]):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
- const found=[];for(const x of rows){if(!x||typeof x!=='object'||Array.isArray(x))continue;const group=String(x.modelGroup??x.group??x.model_group??'').trim();const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);const windowName=String(x.window??'').toLowerCase();const duration=x.windowDurationMins??x.windowMinutes??x.window_minutes??(windowName==='weekly'?10080:windowName.includes('hour')||windowName==='5h'?300:null);const label=(duration===10080?'7d':duration===300?'5h':null)??x.window??x.limitName;if(!group||typeof remaining!=='number'||!label||!epochMs(reset)||epochMs(reset)<=0)continue;const w=windowOf({id:`antigravity:${group}:${label}`,label:String(label),used:100-remaining,reset,duration,at});if(w)found.push({...w,group});}return found;
+ const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>{if(!plain(g)||!Array.isArray(g.buckets))return [];const name=text(g.name)??text(g.displayName);return g.buckets.filter(plain).map(b=>({...b,group:name??b.group}));}):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
+ const found=[];for(const x of rows){if(!plain(x))continue;const group=text(x.modelGroup)??text(x.group)??text(x.model_group);const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);const windowName=(typeof x.window==='string'?x.window:'').toLowerCase();const duration=[x.windowDurationMins,x.windowMinutes,x.window_minutes].find(v=>Number.isInteger(v)&&v>0)??(windowName==='weekly'?10080:windowName.includes('hour')||windowName==='5h'?300:null);const label=(duration===10080?'7d':duration===300?'5h':null)??text(x.window)??text(x.limitName);const end=epochMs(reset);if(!group||typeof remaining!=='number'||!label||!(end>0))continue;const w=windowOf({id:`antigravity:${group}:${label}`,label,used:100-remaining,reset,duration,at});if(w)found.push({...w,group});}return found;
 }
 // usage's grouped Antigravity status omits resets_at and publishes a
 // countdown relative to the snapshot generation time. Its carried weekly

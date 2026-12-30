@@ -34,15 +34,18 @@ async function claudeDesktop(){
 function agyCache(cache){
  const at=epochMs(cache?.fetched_at);
  if(!at||!Array.isArray(cache.groups))return [];
+ const carried=Array.isArray(cache.carried_groups)?cache.carried_groups:[];
  return cache.groups.flatMap(g=>{
-  if(!g?.name||cache.carried_groups?.includes?.(g.name))return [];
+  const name=g&&typeof g==='object'&&!Array.isArray(g)&&typeof g.name==='string'&&g.name.trim()?g.name:null;
+  if(!name||carried.includes(name))return [];
+  const unknown=Array.isArray(g.unknown_periods)?g.unknown_periods:[];
   return [['five_hour','session',300,'5h'],['weekly','weekly',10080,'7d']].flatMap(([k,period,n,label])=>{
    const w=g[k];
-   if(typeof w?.remaining_percent!=='number'||g.unknown_periods?.includes?.(period))return [];
+   if(typeof w?.remaining_percent!=='number'||unknown.includes(period))return [];
    const t=k==='weekly'?epochMs(g.weekly_fetched_at)??at:at;
-   const q=windowOf({id:'antigravity:'+g.name+':'+label,label,used:100-w.remaining_percent,
+   const q=windowOf({id:'antigravity:'+name+':'+label,label,used:100-w.remaining_percent,
     reset:w.resets_at??(k==='weekly'?g.weekly_resets_at:null),duration:n,at:t});
-   return q?[{...q,group:g.name}]:[];
+   return q?[{...q,group:name}]:[];
   });
  });
 }
@@ -51,23 +54,25 @@ function cacheSource(cache){
  return Array.isArray(cache?.groups)?{windows:agyCache(cache),observedAt:epochMs(cache.fetched_at)}:null;
 }
 
-async function readAntigravity(now,select,cli,cache){
+async function readAntigravity(now,select,cli,cache,readDesktop=desktopQuota){
  const file=path.join(dataDir(),'antigravity-desktop.json');
  const saved=readJSON(file)??{};
  const pick=(windows,observedAt)=>select('antigravity','Antigravity',cli,cache,{windows,observedAt});
  const current=pick(saved.windows,saved.observedAt);
- if(now-saved.attemptedAt<desktopPause)return current;
+ const paused=at=>Number.isFinite(at)&&at<=now&&now-at<desktopPause;
+ if(paused(saved.attemptedAt))return current;
  // Save the attempt before touching the hub. Failures and restarts share the same pause.
  try{
   const hub=path.join(home,'.gemini','antigravity','daemon');
-  const raw=await desktopQuota(hub,()=>{
+  const raw=await readDesktop(hub,()=>{
    const lock=file+'.lock';
    fs.mkdirSync(dataDir(),{recursive:true,mode:0o700});
    if(fs.existsSync(lock)&&Date.now()-fs.statSync(lock).mtimeMs>=desktopPause)fs.unlinkSync(lock);
    fs.closeSync(fs.openSync(lock,'wx',0o600));
    try{
-    if(now-readJSON(file)?.attemptedAt<desktopPause)return false;
-    atomicJSON(file,{attemptedAt:now,windows:saved.windows??[],observedAt:saved.observedAt});
+    const latest=readJSON(file)??{};
+    if(paused(latest.attemptedAt))return false;
+    atomicJSON(file,{attemptedAt:now,windows:latest.windows??[],observedAt:latest.observedAt});
     return true;
    }finally{fs.unlinkSync(lock);}
   });
@@ -80,7 +85,7 @@ async function readAntigravity(now,select,cli,cache){
  return current;
 }
 
-export async function readProviders(now=Date.now(),recent=recentCodexHistory(now),readAccount=readCodexAccount){
+export async function readProviders(now=Date.now(),recent=recentCodexHistory(now),readAccount=readCodexAccount,readDesktop=desktopQuota){
  const usage=path.join(home,'.usage');
  const snapshot=parseUsageStatus(readJSON(path.join(usage,'quota_snapshot.json')),now);
  const saved=readJSON(path.join(dataDir(),'claude-status.json'));
@@ -111,7 +116,7 @@ export async function readProviders(now=Date.now(),recent=recentCodexHistory(now
  const local=select('codex','Codex',logs,manual);
  const localAt=local.windows.reduce((t,w)=>Math.max(t,w.observedAt),0);
  const [desktop,claude,antigravity]=await Promise.all([
-  readAccount(now,localAt),claudeDesktop(),readAntigravity(now,select,anti,cacheSource(readJSON(path.join(usage,'agy_quota_cache.json'))))]);
+  readAccount(now,localAt),claudeDesktop(),readAntigravity(now,select,anti,cacheSource(readJSON(path.join(usage,'agy_quota_cache.json'))),readDesktop)]);
  const account=select('codex','Codex',logs,manual,desktop?.windows);
  if(account.status==='live'){
   if(desktop?.windows?.includes(account.windows[0]))account.banked=accountBanked(desktop);

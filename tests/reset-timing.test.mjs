@@ -108,3 +108,20 @@ test('confirmed rollover retires the tracker promise before later withdrawal, no
  const removed=detectEvents({...landed,providers:[{...changed,announcementScenario:null}],announcements:{codex:{scheduled:null}},now:arrivedAt+1000});
  assert.ok(!removed.events.some(e=>['schedule-cancelled','scheduled','schedule-missed'].includes(e.kind)));
 });
+test('estimate range stays active until estimateThrough before retiring',()=>{
+ const through=actual.estimateAt+5.5*HOUR;
+ const ranged={...actual,estimateThrough:through};
+ const initial=detectEvents({providers:[p],announcements:{codex:{scheduled:ranged}},now});
+ const midWindow=actual.estimateAt+HOUR;
+ const active={...p,windows:[{...w,observedAt:midWindow}],scheduledReset:actual.at,scheduledResetPrecision:'by',
+  scheduledResetEstimate:actual.estimateAt,scheduledResetEstimateThrough:through,
+  announcementScenario:announcementScenario({...p,windows:[{...w,observedAt:midWindow}]},ranged,{...p,scheduledReset:actual.at,announcementScenario:announcementScenario(p,ranged,null,now)},midWindow)};
+ const stillOpen=detectEvents({...initial,providers:[active],announcements:{codex:{scheduled:ranged}},now:midWindow});
+ assert.equal(stillOpen.baseline.codex.scheduled,actual.at);
+ const cancelledMid=detectEvents({...stillOpen,providers:[active],announcements:{codex:{scheduled:null}},now:midWindow+1000});
+ assert.equal(cancelledMid.events.filter(e=>e.kind==='schedule-cancelled').length,1);
+ const afterRange=detectEvents({...stillOpen,providers:[{...active,announcementScenario:null}],announcements:{codex:{scheduled:ranged}},now:through+1000});
+ assert.equal(afterRange.baseline.codex.scheduled,undefined);
+ const afterCancel=detectEvents({...afterRange,providers:[{...active,announcementScenario:null}],announcements:{codex:{scheduled:null}},now:through+2000});
+ assert.ok(!afterCancel.events.some(e=>e.kind==='schedule-cancelled'));
+});

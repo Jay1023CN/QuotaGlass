@@ -120,3 +120,25 @@ test('malformed optional legacy group metadata does not throw during quota ID co
  assert.equal(out.antigravity.windows[0].group,undefined);
  assert.equal(out.antigravity.windows[0].id,'antigravity:undefined:5h');
 });
+
+test('windowOf rejects negative reset timestamps and parseAntigravity ignores malformed metadata safely',()=>{
+ assert.equal(windowOf({id:'codex:300',label:'5h',used:10,reset:-1000,duration:300,at:now}),null);
+ const reset=new Date(now+HOUR).toISOString();
+ const bad={toString:null,valueOf:null};
+ const goodBucket={window:'weekly',remainingFraction:.7,resetTime:reset};
+ assert.deepEqual(parseAntigravity({quota:{'gemini-5h-extra':{remaining_fraction:.5,reset_in_seconds:600}}},now),[]);
+ assert.equal(parseAntigravity({quota:true,groups:[{name:'Gemini Models',buckets:[goodBucket]}]},now).length,1);
+ const parsed=parseAntigravity({groups:[
+  {name:'',displayName:'Gemini Models',buckets:[goodBucket]},
+  {name:bad,displayName:'Claude and GPT Models',buckets:[{window:bad,limitName:bad,remainingFraction:.5,resetTime:reset},goodBucket]},
+  {name:['Gemini Models'],buckets:[goodBucket]},
+ ]},now);
+ assert.deepEqual(parsed.map(w=>[w.group,w.label,w.remaining]),[['Gemini Models','7d',70],['Claude and GPT Models','7d',70]]);
+ const freshWin={id:'antigravity:Gemini Models:7d',group:'Gemini Models',label:'7d',durationMinutes:10080,used:20,remaining:80,observedAt:now,resetAt:now+HOUR};
+ const [enriched]=enrichProviders([{id:'antigravity',status:'live',windows:[freshWin]}],{providers:[{id:'antigravity',primaryObservedAt:now-1000,windows:[]}]},[],now);
+ assert.equal(enriched.status,'live');
+ assert.equal(enriched.windows.length,1);
+ const [ignoredFuture]=enrichProviders([{id:'antigravity',status:'live',windows:[freshWin]}],{providers:[{id:'antigravity',primaryObservedAt:now+120000,windows:[]}]},[],now);
+ assert.equal(ignoredFuture.status,'live');
+ assert.equal(ignoredFuture.windows.length,1);
+});
