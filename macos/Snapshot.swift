@@ -738,9 +738,11 @@ enum Metrics {
     static let radius = 29.0
     static let margin = 22.0
     static let gap = 18.0
-    static let detailHeader = 39.0
+    static let detailHeader = 44.0
     static let line = 24.0
-    static let detailBottom = 15.0
+    static let detailBottom = 22.0
+    /// From the rim of the glass to the well with the detail.
+    static let well = 9.0
     static let failure = 28.0
 
     /// Next to each other if there is room for it.

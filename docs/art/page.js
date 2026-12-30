@@ -7,7 +7,7 @@ const words={
  '.en':{say:'What’s left, today’s share, next reset',gap:'-.005em',sections:['Install','Connect','Everyday use','Festival dials','Sources & privacy'],win:['For Windows','Windows 10 / 11'],mac:['For macOS','Apple silicon'],days:['Spring Festival','Lunar Eve','Lantern','Dragon Boat','Mid-Autumn','National Day','Solstice','New Year','Children’s Day','Mother’s Day','Father’s Day','Thanksgiving']}};
 const A={},N=5;
 for(const[l,w]of Object.entries(words)){
-A['hero'+l]=[1200,820,`${glow([[170,560,640,'#1f63d68c'],[640,650,420,'#4a57d850'],[1070,500,640,'#6a38e09c']])}
+A['hero'+l]=[1200,848,`${glow([[170,560,640,'#1f63d68c'],[640,650,420,'#4a57d850'],[1070,500,640,'#6a38e09c']])}
 ${line('QuotaGlass','left:70px;top:64px;font-size:128px;line-height:128px;font-weight:750;letter-spacing:-.04em')}
 ${line('macOS / Windows','right:78px;top:127px;font-size:40px;line-height:48px;font-weight:560;color:#aebce8;letter-spacing:-.005em')}
 ${line(w.say,`left:76px;top:213px;font-size:43px;line-height:60px;font-weight:600;letter-spacing:${w.gap}`)}

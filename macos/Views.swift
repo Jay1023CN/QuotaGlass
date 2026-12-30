@@ -419,7 +419,7 @@ final class PanelView: NSView {
     private var failureHeight: Double { model.failure == nil ? 0 : Metrics.failure }
     private var openWidth: Double { arrangement.openWidth(readings.count) }
     private var hasFooter: Bool { readings.count > 1 && readings.contains { $0.nextReset != nil } }
-    private var panelStage: Double { Arrangement.height + (hasFooter ? 16 : 0) }
+    private var panelStage: Double { Arrangement.height + (hasFooter ? Arrangement.footer : 0) }
     private var stage: Double { springs["stage"]?.value ?? panelStage }
     /// What the card takes up on the desktop while no detail is open.
     var closedSize: NSSize { NSSize(width: arrangement.width(readings.count) * zoom, height: panelStage * zoom) }
@@ -441,7 +441,7 @@ final class PanelView: NSView {
         // The edge gives a little beyond its end.
         let needed = NSSize(
             width: Arrangement.fullWidth,
-            height: Arrangement.height + 16 + (readings.map { Metrics.detail($0, width: 0) }.max() ?? 0) + Metrics.failure + 10
+            height: Arrangement.height + Arrangement.footer + (readings.map { Metrics.detail($0, width: 0) }.max() ?? 0) + Metrics.failure + 10
         )
         guard needed != room else { return }
         room = needed
@@ -645,7 +645,7 @@ final class PanelView: NSView {
         if ease("edge", from: 0, to: pull != nil ? 1 : isAtEdge ? 0.7 : 0, speed: 16, seconds) {
             moving = true
             setNeedsDisplay(NSRect(x: 0, y: size.height - 14, width: size.width, height: 14))
-            if hasFooter { setNeedsDisplay(NSRect(x: 0, y: stage-28, width: size.width, height: 28)) }
+            if hasFooter { setNeedsDisplay(NSRect(x: 0, y: stage-30, width: size.width, height: 30)) }
         }
         if ease("corner", from: 0, to: stretch != nil ? 1 : isAtCorner ? 0.8 : isInside && !isPulling ? 0.35 : 0, speed: 16, seconds) {
             moving = true
@@ -842,7 +842,7 @@ final class PanelView: NSView {
         let held = hold?.isDragging == true ? hold?.id : nil
         let dials = self.dials.filter { $0.provider != held } + self.dials.filter { $0.provider == held }
         for dial in dials { draw(dial, in: area, time: time) }
-        if area.intersects(NSRect(x: 0, y: stage-28, width: size.width, height: 28)) { drawResetSchedule() }
+        if area.intersects(NSRect(x: 0, y: stage-30, width: size.width, height: 30)) { drawResetSchedule() }
         drawDots()
 
         let detail = readings.first { $0.id == shown }
@@ -864,7 +864,7 @@ final class PanelView: NSView {
         if corner > 0.01 {
             let path = NSBezierPath()
             path.appendArc(
-                withCenter: NSPoint(x: size.width - Metrics.radius, y: size.height - Metrics.radius), radius: Metrics.radius - 6,
+                withCenter: NSPoint(x: size.width - Metrics.radius, y: size.height - Metrics.radius), radius: Metrics.radius - 4.2,
                 startAngle: 20, endAngle: 70
             )
             path.lineWidth = 2.5
@@ -965,7 +965,7 @@ final class PanelView: NSView {
         let entries = resetSchedule(readings)
         guard !entries.isEmpty else { return }
         let center = stage - 13
-        let divider = center - 12.5
+        let divider = center - 13.5
         let row = NSRect(x: 18, y: center-7, width: size.width-36, height: 14)
         guard let layout = ResetFooterLayout.fit(entries, width: row.width, measure: { value, size in
             Lettering.line(value, size: size, weight: .medium, color: .paper).size().width
@@ -1030,8 +1030,11 @@ final class PanelView: NSView {
     private func draw(_ reading: Reading, now: Double) {
         let left = Metrics.margin, width = openWidth - left * 2
         var row = NSRect(x: left, y: stage + 2, width: width, height: Metrics.detailHeader - 2)
-        NSColor.paper.withAlphaComponent(0.24).setFill()
-        NSRect(x: left, y: stage, width: width, height: 0.5).fill()
+        // A darker well in the glass holds the detail, its corners in step with those of the card.
+        let well = NSRect(x: Metrics.well, y: stage + 1, width: openWidth - Metrics.well * 2,
+                          height: Metrics.detail(reading, width: openWidth) - Metrics.well - 1)
+        NSColor.ink.withAlphaComponent(0.2).setFill()
+        NSBezierPath(roundedRect: well, xRadius: Metrics.radius - Metrics.well, yRadius: Metrics.radius - Metrics.well).fill()
         let status = model.asked ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now)
         let titleWidth = Lettering.line(reading.name, size: 15, weight: .bold, color: .paper).size().width
         let statusWidth = Lettering.line(status, size: 12, weight: .medium, color: .paper).size().width

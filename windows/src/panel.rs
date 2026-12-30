@@ -357,7 +357,7 @@ impl Content<'_> {
 
     /// How high the glass gets with the longest detail open.
     fn deepest(&self, width: f64) -> f64 {
-        HEIGHT + 16.0 + FAILURE + self.readings.iter().map(|r| detail_height(r, width)).fold(0.0, f64::max)
+        HEIGHT + crate::view::AGENDA + FAILURE + self.readings.iter().map(|r| detail_height(r, width)).fold(0.0, f64::max)
     }
 
     /// The most room any layout may take.

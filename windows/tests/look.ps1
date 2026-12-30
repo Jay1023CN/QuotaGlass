@@ -101,7 +101,7 @@ if (@($saved.announcements.PSObject.Properties).Count -ne 3) { throw 'An announc
 $saved.announcedAt -= 240000; $saved | ConvertTo-Json -Depth 20 | Set-Content $state -Encoding utf8NoBOM
 Start-Process $Program -ArgumentList '--refresh' -Wait
 if ((Announced) -le $news) { throw 'The announcement pages are not asked again' }
-$env:QUOTAGLASS_DISABLE_RESET_FEED = '1'; Start-Process $Program -ArgumentList '--refresh' -Wait; $env:QUOTAGLASS_DISABLE_RESET_FEED = $null
+$env:QUOTAGLASS_DISABLE_RESET_FEED = '1'; Start-Process $Program -ArgumentList '--refresh' -Wait
 if (@((Get-Content $state -Raw | ConvertFrom-Json).announcements.PSObject.Properties).Count) { throw 'The announcement pages cannot be switched off' }
 Start-Sleep 6
 "Antigravity on the card: $before, a little later $after, asked $times times"
@@ -303,7 +303,7 @@ Stop $other; Stop $p
 }
 if (Runs 'hand') {
 # Everything from here is in points from the card's corner, at the standard size.
-Wallpaper $bright; CloseMessage
+Wallpaper $bright; CloseMessage; ShowDesktop
 $corner = 300, 60
 Settings '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true,"zoom":1}'
 $p = Start-Process $Program -PassThru
@@ -593,6 +593,8 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
 
 }
 if (Runs 'pictures') {
+# The machine's own console would lie on the card.
+Wallpaper $bright; CloseMessage; ShowDesktop
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
 foreach ($name in '展开明细', '快用完了') {
     $p = Start-Process $Program -ArgumentList '--state', (Scenario $name) -PassThru

@@ -22,8 +22,10 @@ pub const RADIUS: f64 = 29.0;
 /// How much further than a circle's a continuous corner reaches along the edges.
 const REACH: f64 = 1.528665;
 const LINE: f64 = 23.0;
-const HEADER: f64 = 39.0;
-const BOTTOM: f64 = 16.0;
+const HEADER: f64 = 44.0;
+const BOTTOM: f64 = 22.0;
+/// From the rim of the glass to the well with the detail.
+const WELL: f64 = 9.0;
 const SIDE: f64 = 22.0;
 /// Between the two columns of a wide detail.
 const COLUMNS: f64 = 28.0;
@@ -743,6 +745,23 @@ impl Canvas {
         }
     }
 
+    /// Soft light around a line, gone `reach` pixels from it.
+    fn radiate(&mut self, a: (f64, f64), b: (f64, f64), reach: f64, color: [f64; 3], alpha: f64) {
+        let range = |a: f64, b: f64, limit: usize| ((a.min(b) - reach).max(0.0) as usize)..((a.max(b) + reach).ceil().max(0.0) as usize).min(limit);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let (length, most) = ((dx * dx + dy * dy).max(1e-9), 1.0 / (reach * reach));
+        for y in range(a.1, b.1, self.height) {
+            for x in range(a.0, b.0, self.width) {
+                let (px, py) = (x as f64 + 0.5 - a.0, y as f64 + 0.5 - a.1);
+                let t = ((px * dx + py * dy) / length).clamp(0.0, 1.0);
+                let near = 1.0 - ((px - t * dx).powi(2) + (py - t * dy).powi(2)) * most;
+                if near > 0.05 {
+                    self.blend(x, y, color, near * near * alpha);
+                }
+            }
+        }
+    }
+
     /// Lines through these points, with round ends and corners. Where they meet, nothing is painted twice. In pixels.
     pub fn trace(&mut self, paths: &[Vec<(f64, f64)>], width: f64, color: [f64; 3], alpha: f64) {
         let reach = width / 2.0 + 1.0;
@@ -1065,21 +1084,35 @@ struct Look {
     plan_marker: Option<(f64,bool)>,
 }
 
+/// How far the light around a lit mark reaches, and how strong it is. Neighbors overlap.
+const SHINE: (f64, f64) = (7.5, 0.22);
+
 /// How much a dial grows under the pointer.
 const LIFT: f64 = 0.03;
 
 /// One ring around a point given in pixels. `zoom` is the size of a point, `gauge` how far it is a half dial.
 #[allow(clippy::too_many_arguments)]
-fn ring(canvas: &mut Canvas, palette: [[f64; 3]; 2], festival: Festival, look: &Look, (x, y): (f64, f64), zoom: f64, gauge: f64, strength: f64, dark_on_light: bool) {
+fn ring(canvas: &mut Canvas, palette: [[f64; 3]; 2], festival: Festival, look: &Look, (x, y): (f64, f64), zoom: f64, gauge: f64, strength: f64, dark_on_light: bool, shines: bool) {
     // On dark glass, unlit marks stay a breath of the provider's light; on bright wallpapers with dark ink,
     // use a soft muted dark tint so the ring track remains crisp instead of vanishing into white light.
     let (empty, clear) = if dark_on_light {
         (mix(shade(palette, false, 0.0), [0.16, 0.14, 0.22], 0.42), 0.22)
     } else {
-        (mix(shade(palette, true, 0.0), WHITE, 0.35), 0.30)
+        (mix(shade(palette, true, 0.0), WHITE, 0.35), 0.25)
     };
     let low_color = if dark_on_light { LOW_DARK } else { LOW };
     let glow = look.glow;
+    // Lit marks throw a little of their light on the glass. Every other one is enough for an even band.
+    if shines {
+        for i in (0..look.lit.ceil() as usize).step_by(2) {
+            let share = ((look.lit - i as f64) / 2.0).clamp(0.0, 1.0);
+            let (inner, outer, left) = festival.gauge_mark(i, look.band, 0.0, glow.party_phase, gauge);
+            if left < 0.01 { continue; }
+            let color = if look.low { LOW } else { shade(palette, false, (i as f64 / (look.lit - 1.0).max(1.0)).min(1.0)) };
+            let strength = if look.low { 0.6 } else { 1.0 } * SHINE.1 * share * strength * left;
+            canvas.radiate((x + inner.0 * zoom, y + inner.1 * zoom), (x + outer.0 * zoom, y + outer.1 * zoom), SHINE.0 * zoom, color, strength);
+        }
+    }
     for i in 0..MARKS {
         let at = i as f64;
         let share = (look.lit - at).clamp(0.0, 1.0);
@@ -1116,9 +1149,10 @@ fn ring(canvas: &mut Canvas, palette: [[f64; 3]; 2], festival: Festival, look: &
             let length=dx.hypot(dy);
             if length>0. {
                 let point=|d:f64|(x+(outer.0+dx/length*d)*zoom,y+(outer.1+dy/length*d)*zoom);
-                // Match macOS: longer inward needle without increasing outer reach.
-                canvas.stroke(point(-8.0),point(5.0),3.2*zoom,[0.05,0.07,0.12],0.85*strength);
-                canvas.stroke(point(-8.0),point(5.0),1.7*zoom,if pressure{[1.,0.32,0.29]}else{WHITE},strength);
+                // Clearly longer than the marks, set apart by a soft shade instead of an outline.
+                canvas.stroke(point(-8.5),point(3.5),4.4*zoom,[0.03,0.05,0.12],0.30*strength);
+                canvas.stroke(point(-8.5),point(3.5),3.2*zoom,[0.03,0.05,0.12],0.35*strength);
+                canvas.stroke(point(-8.5),point(3.5),1.9*zoom,if pressure{[1.,0.32,0.29]}else{WHITE},strength);
             }
         }
     }
@@ -1360,6 +1394,15 @@ struct Light {
     strength: f64,
 }
 
+/// A rectangle with round corners, in points.
+fn well((left, top, right, bottom): (f64, f64, f64, f64), radius: f64) -> Vec<(f64, f64)> {
+    let corners = [(right - radius, top + radius), (right - radius, bottom - radius), (left + radius, bottom - radius), (left + radius, top + radius)];
+    corners.iter().enumerate().flat_map(|(i, (x, y))| (0..=10).map(move |k| {
+        let turn = (i as f64 + k as f64 / 10.0) * TAU / 4.0;
+        (x + radius * turn.sin(), y - radius * turn.cos())
+    })).collect()
+}
+
 /// The outline of a square with round corners. `half` is from its middle to its edge.
 fn rounded((x, y): (f64, f64), half: f64, radius: f64) -> Vec<(f64, f64)> {
     let inner = half - radius;
@@ -1485,7 +1528,11 @@ impl Scene<'_> {
             let low: Vec<bool> = rings.iter().zip(&dial.hands).map(|(r, h)| r.low && h.remaining.is_some()).collect();
             let zoom = place.scale * (1.0 + LIFT * pose.lift);
             let festival = self.festival.filter(|_| !self.is_clock && !self.rings_only).unwrap_or_default();
-            let palette = ring_palette(&dial.provider, self.ring_colors.get(&dial.provider).copied().unwrap_or_default());
+            let mut palette = ring_palette(&dial.provider, self.ring_colors.get(&dial.provider).copied().unwrap_or_default());
+            // On glass of its own color a ring starts nearer its light end, or its first marks sink in.
+            if self.lit == Some(&dial.provider) && !self.rings_only {
+                palette[0] = mix(palette[0], palette[1], 0.45);
+            }
             let dark_on_light = self.rings_only && ink.style.is_dark();
             let face = Part::Face {
                 palette,
@@ -1539,8 +1586,8 @@ impl Scene<'_> {
                     items.truncate(fit.count);
                     let mut widths = vec![label_widths[n]];
                     widths.extend_from_slice(&item_widths[..fit.count]);
-                    let center=self.stage-14.0;
-                    parts.push((area(self.left+12.0,center-13.0,self.left+self.across-12.0,center+10.0),
+                    let center=self.stage-15.0;
+                    parts.push((area(self.left+12.0,center-15.0,self.left+self.across-12.0,center+10.0),
                         Part::ResetSchedule {label,items,left:self.left,across:self.across,center,total:fit.total,widths,gap:fit.gap,alpha:schedule_alpha}));
                 }
             }
@@ -1718,7 +1765,7 @@ impl Scene<'_> {
                     piece.hit_disk(cx, cy, 54.0 * zoom * scale);
                 }
                 for look in rings {
-                    ring(piece, *palette, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha, *dark_on_light);
+                    ring(piece, *palette, *festival, look, at(place.x, place.y), zoom * scale, place.gauge.clamp(0.0, 1.0), *alpha, *dark_on_light, !self.rings_only);
                 }
                 // Of two small dials, the upper one leaves its lowest place to the lower one's star.
                 let room = ((place.scale - 0.56) * 8.0).clamp(0.0, 1.0);
@@ -1761,7 +1808,7 @@ impl Scene<'_> {
                 }
             }
             Part::ResetSchedule {label,items,left,across,center,total,widths,gap,alpha} => {
-                piece.stroke(at(left+SIDE,center-12.0),at(left+across-SIDE,center-12.0),0.6*scale,chrome,0.18*alpha);
+                piece.stroke(at(left+SIDE,center-14.0),at(left+across-SIDE,center-14.0),0.6*scale,chrome,0.16*alpha);
                 let x=left+(across-total)/2.0;
                 pen.text(label,Font::Text,11.0,MARGIN+x,MARGIN+center,0.0,0.95*alpha,f64::MAX);
                 pen.dye([0.90, 0.94, 1.0]);
@@ -1797,7 +1844,7 @@ impl Scene<'_> {
                     (true, false) => 290.0,
                 };
                 let center = at(middle(right, self.size.0), middle(down, self.size.1));
-                piece.arc(center, (RADIUS - 6.0) * scale, (from.to_radians(), (from + 50.0).to_radians()), 2.5 * scale, chrome, 0.8 * alpha);
+                piece.arc(center, (RADIUS - 4.2) * scale, (from.to_radians(), (from + 50.0).to_radians()), 2.2 * scale, chrome, 0.8 * alpha);
             }
             Part::Detail { reading, updated, spin, over, open, alpha, bottom } => {
                 self.detail(&mut pen, piece, corner, reading, updated, (*spin, *over), *open, *alpha, *bottom);
@@ -1822,7 +1869,13 @@ impl Scene<'_> {
         let stage = MARGIN + self.stage - 10.0 * (1.0 - open);
         let top = stage + 0.5;
         if !self.rings_only {
-            piece.stroke(at(left, top), at(right, top), 0.65 * scale, WHITE, 0.16 * alpha(top));
+            // A darker well in the glass holds the detail, its corners in step with those of the card.
+            let (low, high) = (MARGIN + bottom - WELL, top + 1.0);
+            if low - high > 2.0 * (RADIUS - WELL) {
+                let shape = well((MARGIN + WELL, high, MARGIN + width - WELL, low), RADIUS - WELL);
+                let shape: Vec<_> = shape.into_iter().map(|(x, y)| at(x, y)).collect();
+                piece.fill(&shape, [0.02, 0.03, 0.10], 0.20 * open * self.clarity);
+            }
         }
         let y = stage + 1.0 + HEADER / 2.0;
         let factor = pen.ink.style.factor();
@@ -1857,16 +1910,7 @@ impl Scene<'_> {
         }
         let first = stage + HEADER + LINE / 2.0;
         let is_wide = is_wide(self.open_width);
-        // Side by side, the values stand in a column behind the longest name. In one narrow column they stand at the end.
-        let mut behind: f64 = 0.0;
-        for note in &reading.notes {
-            match note {
-                Line::Pair(title, value) if !value.is_empty() => {
-                    behind = behind.max(pen.ink.text(title, Font::Text, plain).ink.width as f64 / scale + 10.0);
-                }
-                _ => {}
-            }
-        }
+        // Values stand in one column at the end.
         let mut write = |lines: &mut dyn Iterator<Item = &Line>, left: f64, right: f64, first: f64| {
             let mut y = first;
             for line in lines {
@@ -1896,11 +1940,9 @@ impl Scene<'_> {
                         pen.text(title, Font::Text, plain, left, y, 0.0, alpha(y), right - left);
                     }
                     Line::Pair(title, value) if is_wide => {
-                        // The value is the news, so a long name gives way.
-                        let wide = pen.ink.fitted(value, Font::Strong, value_size(value, plain), (right - left) * 0.7).ink.width as f64 / scale;
-                        let name = pen.text(title, Font::Text, plain, left, y, 0.0, 0.9 * alpha(y), right - left - wide - 10.0);
-                        let from = if behind + wide <= right - left { behind } else { name + 10.0 };
-                        pen.value(value, plain, left + from, y, 0.0, alpha(y), (right - left) * 0.7);
+                        // Values stand in one column at the end. A value is the news, so a long name gives way.
+                        let used = pen.value(value, plain, right, y, 1.0, alpha(y), (right - left) * 0.7) + 10.0;
+                        pen.text(title, Font::Text, plain, left, y, 0.0, 0.82 * alpha(y), right - left - used);
                     }
                     Line::Pair(title, value) => {
                         let used = pen.value(value, plain, right, y, 1.0, alpha(y), (right - left) * 0.7) + 8.0;

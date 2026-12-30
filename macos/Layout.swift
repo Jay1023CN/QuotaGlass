@@ -15,6 +15,8 @@ enum Arrangement: String, Codable, CaseIterable {
     /// As high as a small system widget in every layout, so both edges line up with what is next to the card.
     /// `Model.zoom` enlarges or shrinks all of it.
     static let height = 164.0
+    /// The line with the next resets, under the dials.
+    static let footer = 26.0
 
     /// As wide as this many small system widgets with the gaps between them.
     static func width(cells: Int) -> Double { Double(cells) * (height + Widgets.gap) - Widgets.gap }
@@ -61,13 +63,13 @@ struct Spot {
                 words = NSPoint(x: 68, y: -Self.row * Double(rows) / 2)
                 (logoY, logoSize, figureY, figureSize) = (-16, 16.5, 6, 25.5)
             case .gauges:
-                (y, scale) = (76, isDressed ? 1.04 : 1.15)
+                (y, scale) = (79, isDressed ? 1.04 : 1.15)
                 words = NSPoint(x: -wordsWidth / 2, y: 36)
                 (opening, logoY, logoSize, figureY, figureSize) = (1, -19.5, 17, 5, 27)
             case .rings:
                 // What hangs around a dressed ring needs room above it and above the words.
-                (y, scale) = isDressed ? (63, 0.84) : (61, 0.96)
-                words = NSPoint(x: -wordsWidth / 2, y: 113 - y)
+                (y, scale) = isDressed ? (66, 0.84) : (64, 0.96)
+                words = NSPoint(x: -wordsWidth / 2, y: 117 - y)
                 (logoY, logoSize, figureY, figureSize) = (-16, 16.5, 6, 25.5)
             }
             if arrangement != .spotlight { x = Self.column(index, of: count, width: arrangement.width(count)) }

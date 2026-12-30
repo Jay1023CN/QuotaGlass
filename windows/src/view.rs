@@ -86,9 +86,12 @@ pub fn upcoming_reset(p: &Provider, now: f64) -> Option<NextReset> {
     Some(NextReset { at, estimated, label:format!("{} {}{}",nickname(&p.id), if estimated{"预计"}else{""}, reset_clock(at,now)) })
 }
 
+/// The line with the next resets, under the dials.
+pub const AGENDA: f64 = 22.0;
+
 /// No extra height when every visible provider has no usable reset time, or the desktop is rings-only.
 pub fn agenda_height(readings: &[Reading], rings_only: bool) -> f64 {
-    crate::layout::HEIGHT + if !rings_only && readings.len()>1 && readings.iter().any(|r|r.next_reset.is_some()) {16.0}else{0.0}
+    crate::layout::HEIGHT + if !rings_only && readings.len()>1 && readings.iter().any(|r|r.next_reset.is_some()) {AGENDA}else{0.0}
 }
 
 pub fn reset_schedule<'a>(readings: impl Iterator<Item=&'a Reading>) -> Vec<String> {
@@ -616,11 +619,11 @@ mod reset_schedule_tests {
         let ordered=reset_schedule(readings.iter());
         assert_eq!(ordered.len(),2);assert!(ordered[0].starts_with("Codex 预计"));assert!(ordered[1].starts_with("Claude "));
         assert!(reset_schedule(readings[..1].iter()).is_empty());
-        assert_eq!(agenda_height(&readings,false),180.);
-        assert_eq!(agenda_height(&readings,true),164.);
-        assert_eq!(agenda_height(&readings[..1],false),164.);
+        assert_eq!(agenda_height(&readings,false),crate::layout::HEIGHT+AGENDA);
+        assert_eq!(agenda_height(&readings,true),crate::layout::HEIGHT);
+        assert_eq!(agenda_height(&readings[..1],false),crate::layout::HEIGHT);
         let mut no_entries=readings.clone();for r in &mut no_entries{r.next_reset=None;}
-        assert_eq!(agenda_height(&no_entries,false),164.);
+        assert_eq!(agenda_height(&no_entries,false),crate::layout::HEIGHT);
         let next=upcoming_reset(&codex,now).unwrap();assert_eq!(next.at,now+8.*HOUR);assert!(next.estimated);
         assert_eq!(codex.windows[0].remaining,50.);assert_eq!(codex.windows[0].reset_at,now+48.*HOUR);
         codex.windows.push(w("h",1.,300));assert!(!upcoming_reset(&codex,now).unwrap().estimated);codex.windows.pop();
