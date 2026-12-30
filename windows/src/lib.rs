@@ -22,7 +22,7 @@ pub mod app;
 #[cfg(windows)]
 pub mod landing;
 #[cfg(windows)]
-mod menu;
+pub mod menu;
 #[cfg(windows)]
 pub mod letter;
 #[cfg(windows)]

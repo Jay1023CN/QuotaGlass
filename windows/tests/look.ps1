@@ -226,10 +226,10 @@ $custom = @($rootMenu | Where-Object Class -eq 'QuotaGlassMenu')
 if (![System.Windows.Forms.SystemInformation]::HighContrast -and !$env:QUOTAGLASS_NATIVE_MENU) {
     Same 'pinned desktop opens real layered menu' $custom.Count 1
 }
-Down 3; EnterSubmenu
+Down 4; EnterSubmenu
 $menus = @(MenuFrames); $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 if ($custom.Count -eq 1) {
-    Same 'single window reused by layout page' $menus.Count 1
+    Same 'single window reused by the next page' $menus.Count 1
     Same 'same native window handle reused' $menus[0].Window $custom[0].Window
 } else {
     Same 'native accessible submenu opened' ($menus.Count -ge 2) $true
@@ -238,24 +238,24 @@ foreach ($m in $menus) {
     Same 'popup bounds stay on the screen' ($m.Left -ge ($bounds.Left - 4) -and $m.Top -ge ($bounds.Top - 4) -and $m.Right -le ($bounds.Right + 4) -and $m.Bottom -le ($bounds.Bottom + 4)) $true
 }
 # Inspect the real composited window. Ignore translucent shadow margins. The
-# interior is cool-neutral, not a solid blue system menu paint.
+# interior is dark enough for white text, in the blue of the card.
 if ($custom.Count -eq 1) {
     $m = $menus[0]; $dpi = [Look.User]::GetDpiForWindow($m.Window) / 96.0
     $inset = [Math]::Round(26 * $dpi)
     $bitmap = New-Object System.Drawing.Bitmap ($m.Right - $m.Left), ($m.Bottom - $m.Top)
     $g = [System.Drawing.Graphics]::FromImage($bitmap)
     $g.CopyFromScreen($m.Left, $m.Top, 0, 0, $bitmap.Size)
-    $sample = 0; $neutral = 0
+    $sample = 0; $glass = 0
     for ($y = $inset; $y -lt $bitmap.Height - $inset; $y += 7) {
         for ($x = $inset; $x -lt $bitmap.Width - $inset; $x += 7) {
             $sample++; $color = $bitmap.GetPixel($x, $y)
-            if ($color.R -ge 8 -and $color.R -lt 100 -and $color.G -lt 100 -and $color.B -lt 100 -and ($color.B - $color.R) -lt 40) { $neutral++ }
+            if ((0.3 * $color.R + 0.59 * $color.G + 0.11 * $color.B) -lt 110 -and $color.B -gt 50 -and $color.B -gt $color.R) { $glass++ }
         }
     }
     $g.Dispose(); $bitmap.Dispose()
-    Same 'neutral glass covers real menu interior' ($sample -gt 0 -and ($neutral / $sample) -gt 0.50) $true
+    Same 'dark glass covers real menu interior' ($sample -gt 0 -and ($glass / $sample) -gt 0.50) $true
 }
-Picture 'menu at screen edge, layout'
+Picture 'menu at screen edge, appearance'
 Key 0x25; Key 0x1B; Start-Sleep 1; Same 'menu left and escape closes without selecting' @(MenuFrames).Count 0
 # Synchronous cancellation must wake the modal loop without later mouse input.
 OpenMenu 511 20; $menu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
@@ -326,42 +326,47 @@ Click 262 ((Height) - 7); Expect 'second dot' 'gauge' $usual
 Click 246 ((Height) - 7); Expect 'first dot' 'ring' $usual
 Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
 $h = Height; Drag 180 ($h - 3) 180 ($h - 47); Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
-# Top-level layout is a single submenu. Left returns and Escape leaves the arrangement untouched.
+# The layouts are tiles in the first page. Escape leaves the arrangement untouched.
 OpenMenu; Picture 'menu'
 $menu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
 if ($menu) {
-    # Actual mouse path: layout is the third row after the first small gap,
-    # back header on the same layered HWND, outside click dismisses.
-    MenuClick $menu 58 114
+    # Actual mouse path: appearance is the row below the tiles, the header leads
+    # back on the same layered HWND, outside click dismisses.
+    MenuClick $menu 70 200
     $submenu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
-    Same 'mouse enters layout on same menu window' $submenu.Window $menu.Window
-    Picture 'menu, mouse entered layout'
-    MenuClick $submenu 27 51
+    Same 'mouse enters appearance on same menu window' $submenu.Window $menu.Window
+    Picture 'menu, mouse entered appearance'
+    MenuClick $submenu 60 48; Picture 'menu, back again'
     Point 177 600; Press; Release; Start-Sleep 1
     Same 'outside click dismisses menu without executing' @(MenuFrames).Count 0
     Expect 'outside click preserves layout' 'ring' $usual
     OpenMenu; Picture 'menu, reopened'
 }
-Down 3; EnterSubmenu; Down 2; Picture 'menu, layouts'; Key 0x25; Key 0x1B
+Down 3; Key 0x27; Key 0x27; Picture 'menu, layouts'; Key 0x1B
 Same 'menus close without selecting' @(MenuFrames).Count 0; Expect 'layout escape preserves selection' 'ring' $usual
-OpenMenu; Down 3; EnterSubmenu; Down 2; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-# Fourth root item is Appearance. Background is the third choice inside it.
+# What changes the look keeps the menu open, with the result in sight.
+function Choose { Key 0x0D; Start-Sleep 1; Same 'menu stays open after a choice' @(MenuFrames).Count 1; Key 0x1B; Start-Sleep 1; Same 'menu closes on escape' @(MenuFrames).Count 0 }
+OpenMenu; Down 3; Key 0x27; Key 0x27; Key 0x0D; Start-Sleep 1; Picture 'menu, still open'; Key 0x1B; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
+# Sizes, backgrounds and glass are pictures in the Appearance page itself. Down reaches the one in use, Left and Right go on from there.
+function Along($from, $to) { for ($i = $from; $i -lt $to; $i++) { Key 0x27 }; for ($i = $from; $i -gt $to; $i--) { Key 0x25 } }
 function Background([ValidateSet('blue', 'purple', 'follow')] $choice) {
-    OpenMenu; Down 4; EnterSubmenu; Down 2; EnterSubmenu
-    Down (@{ blue = 0; purple = 1; follow = 5 }[$choice])
-    Picture "menu, background $choice"; Key 0x0D; Start-Sleep 1
+    OpenMenu; Down 4; EnterSubmenu
+    if ($choice -eq 'follow') { Down 2 } else { Down 1; Along ([int]((Saved).background -eq 'warm')) ([int]($choice -eq 'purple')) }
+    Picture "menu, background $choice"; Choose
 }
 # Font options live together, not as separate top-level rows. Verify selection and reset.
 function FontSize($index) {
-    OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; EnterSubmenu
-    Down $index; Key 0x0D; Start-Sleep 1
+    $now = (Saved).textStyle.size; if ($null -eq $now) { $now = 2 }
+    OpenMenu; Down 4; EnterSubmenu; Down 5; EnterSubmenu; Along $now $index
+    Picture "menu, font size $index"; Choose
 }
 FontSize 3; Same 'menu, font size through Appearance > Font' (Saved).textStyle.size 3
 FontSize 2; Same 'menu, normal font size restored' (Saved).textStyle.size 2
 function FontColor($index) {
-    OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; Down 1; EnterSubmenu
-    Down $index; Key 0x0D; Start-Sleep 1
+    $now = (Saved).textStyle.color; if ($null -eq $now) { $now = 0 }
+    OpenMenu; Down 4; EnterSubmenu; Down 5; EnterSubmenu; Down 1; Along $now $index; Choose
 }
+OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; Picture 'menu, themes'; Key 0x1B; Start-Sleep 1
 FontColor 1; Same 'menu, font color through Appearance > Font' (Saved).textStyle.color 1
 FontColor 0; Same 'menu, default font color restored' (Saved).textStyle.color 0
 Background purple; Same 'menu, purple' (Saved).background 'warm'

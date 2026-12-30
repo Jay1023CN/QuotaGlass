@@ -4,7 +4,7 @@ use crate::festival::{self, Festival};
 use crate::capsule::{About, Capsule};
 use crate::layout::{Arrangement, Layout, GAP, LAYOUTS};
 use crate::letter::{Choice, LetterWindow};
-use crate::paint::{tray, Hit, CAPSULE, Mood, Tinge, MOODS, TextStyle, FONT_SIZES, FONT_COLORS, FONT_COLOR_MENU, RING_COLORS, THEMES};
+use crate::paint::{ring_palette, tray, Hit, CAPSULE, Mood, Tinge, MOODS, TextStyle, FONT_SIZES, FONT_COLORS, FONT_COLOR_MENU, RING_COLORS, THEMES};
 use crate::panel::{Anchor, Content, Panel, Place, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
@@ -1603,6 +1603,17 @@ fn settings_file() -> PathBuf {
 
 fn show_menu(owner: HWND) {
     if with_app(|app| app.is_in_menu).unwrap_or(true) { return }
+    let mut session = None;
+    // Choices about the look keep the menu open, so it is read again with the new ones marked.
+    while menu_round(owner, &mut session) {}
+    if let Some(open) = session { open.close(); }
+    with_app(|app| app.is_in_menu = false);
+}
+
+const FIRST_COLOR: usize = 100;
+
+/// One choice in the menu. True while the menu stays open for another.
+fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
     // Keep the menu's provider IDs stable even if a refresh completes while it is open.
     let Some(dials) = with_app(|app| {
         let mut all = crate::view::readings_for(app.state.as_ref(), when::now(), app.settings.hidden_when_full());
@@ -1611,14 +1622,13 @@ fn show_menu(owner: HWND) {
             let color = app.settings.ring_colors.get(&r.id).copied().unwrap_or_default();
             (r.id, r.name, color)
         }).collect::<Vec<_>>()
-    }) else { return };
-    const FIRST_COLOR: usize = 100;
+    }) else { return false };
     let Some((busy, pinned, still, count, layout, zoom)) = with_app(|app| {
         let count = app.readings.len();
         let layout = app.settings.look.borrow().layout(count);
         (app.refresh.is_some() && !app.is_second || app.still(), app.pinned.is_some(), app.still(), count, layout, app.settings.zoom())
     }) else {
-        return;
+        return false;
     };
     let Some((in_front, show_all, rings_only, text_style, auto_update, glass, mood, follows, found, active_theme, mute_reminders)) = with_app(|app| {
         let s = &app.settings;
@@ -1626,7 +1636,7 @@ fn show_menu(owner: HWND) {
         (s.in_front, s.show_all, s.rings_only, s.text_style, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()), active_theme, s.mute_quota_reminders)
     })
     else {
-        return;
+        return false;
     };
     unsafe {
         let menu = CreatePopupMenu();
@@ -1648,6 +1658,15 @@ fn show_menu(owner: HWND) {
             part
         };
 
+        let levels = with_app(|app| app.readings.iter().map(|r| {
+            let color = app.settings.ring_colors.get(&r.id).copied().unwrap_or_default();
+            let left = r.dial.hands.get(r.dial.tightest()).and_then(|h| h.remaining).unwrap_or(0.0);
+            (ring_palette(&r.id, color), left / 100.0)
+        }).collect::<Vec<_>>()).unwrap_or_default();
+        // Fewer dials than places: the usual colors, unlit.
+        let spare = PROVIDERS.iter().filter(|id| dials.iter().all(|d| d.0 != **id)).map(|id| (ring_palette(id, 0), 0.0));
+        let look = crate::menu::Look { mood, swatches: swatches(&dials), dials: levels.into_iter().chain(spare).collect() };
+
         // The first two commands are the glance-and-go actions. Everything else is grouped
         // by intent, not by how many settings the card happens to support.
         add(menu, 1, "刷新额度	F5", false, !busy);
@@ -1663,6 +1682,7 @@ fn show_menu(owner: HWND) {
             add(layouts, 10 + i, name, each == layout, each != Layout::Hero || count > 1);
         }
 
+        line(menu);
         let appearance = group(menu, "外观", true);
         choices(appearance, "组件大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
         let themes = choices(appearance, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
@@ -1717,7 +1737,6 @@ fn show_menu(owner: HWND) {
         line(display);
         add(display, 26, "暂时显示秒数（10 秒）", false, true);
 
-        line(menu);
         let preferences = group(menu, "偏好设置", true);
         add(preferences, 19, "静音额度提醒（23–8 点自动静音）", mute_reminders, !still);
         add(preferences, 4, "开机自动启动", system::starts_with_windows().is_some(), true);
@@ -1747,8 +1766,14 @@ fn show_menu(owner: HWND) {
         }
         with_app(|app| app.is_in_menu = true);
         // Without this the menu would not close when something else is clicked.
-        SetForegroundWindow(owner);
-        let chosen = crate::menu::track(menu, owner, at);
+        if session.is_none() { SetForegroundWindow(owner); }
+        let chosen = crate::menu::track(menu, owner, at, &look, session);
+        if let Some(open) = session.as_ref() {
+            open.aside(true);
+            choose(chosen, owner, &dials);
+            open.aside(false);
+            return true;
+        }
         if (93..=95).contains(&chosen) && !still {
             let i = chosen as usize - 93;
             let prompt = format!("要用当前外观覆盖个人主题 {} 吗？", i + 1);
@@ -1778,27 +1803,60 @@ fn show_menu(owner: HWND) {
             // An outside click can change focus while desktop checks are suspended.
             SetTimer(app.main, DESKTOP, 60, None);
         });
-        if let Some(offset) = (chosen as usize).checked_sub(FIRST_COLOR) {
-            if let Some((id, _, _)) = dials.get(offset / RING_COLORS.len()) {
-                with_app(|app| {
-                    let color = offset % RING_COLORS.len();
-                    if color == 0 {
-                        app.settings.ring_colors.remove(id);
-                    } else {
-                        app.settings.ring_colors.insert(id.clone(), color);
-                    }
-                    app.save();
-                    for p in [&mut app.pinned, &mut app.popup].into_iter().flatten() {
-                        p.repaint();
-                        p.move_on();
-                    }
-                    app.redraw();
-                });
-            }
-        } else if chosen > 0 {
-            with_app(|app| app.command(chosen as u32, owner));
+        choose(chosen, owner, &dials);
+    }
+    false
+}
+
+fn choose(chosen: u32, owner: HWND, dials: &[(String, &str, usize)]) {
+    if let Some(offset) = (chosen as usize).checked_sub(FIRST_COLOR) {
+        if let Some((id, _, _)) = dials.get(offset / RING_COLORS.len()) {
+            with_app(|app| {
+                let color = offset % RING_COLORS.len();
+                if color == 0 {
+                    app.settings.ring_colors.remove(id);
+                } else {
+                    app.settings.ring_colors.insert(id.clone(), color);
+                }
+                app.save();
+                for p in [&mut app.pinned, &mut app.popup].into_iter().flatten() {
+                    p.repaint();
+                    p.move_on();
+                }
+                app.redraw();
+            });
+        }
+    } else if chosen > 0 {
+        with_app(|app| app.command(chosen as u32, owner));
+    }
+}
+
+/// What each choice in the menu looks like.
+fn swatches(dials: &[(String, &str, usize)]) -> HashMap<u32, crate::menu::Swatch> {
+    use crate::menu::Swatch;
+    let shown = ["codex", "claude", "antigravity"];
+    let mut all = HashMap::new();
+    for (i, theme) in THEMES.iter().enumerate() {
+        let color = |id: &str| theme.ring_colors.iter().find(|c| c.0 == id).map_or(0, |c| c.1);
+        all.insert(80 + i as u32, Swatch { colors: shown.map(|id| ring_palette(id, color(id))).to_vec(), mood: Some(theme.mood), bare: theme.rings_only });
+    }
+    for (i, theme) in with_app(|app| app.settings.personal_themes.clone()).unwrap_or_default().iter().enumerate() {
+        let colors = theme.as_ref().map(|t| shown.map(|id| ring_palette(id, t.ring_colors.get(id).copied().unwrap_or(0))).to_vec());
+        all.insert(90 + i as u32, Swatch { colors: colors.unwrap_or_default(), ..Default::default() });
+    }
+    for (i, (mood, _)) in MOODS.iter().enumerate() {
+        all.insert(40 + i as u32, Swatch { colors: Vec::new(), mood: Some(*mood), ..Default::default() });
+    }
+    for i in 0..FONT_COLORS.len() {
+        let color = TextStyle { color: i, ..Default::default() }.rgb();
+        all.insert(60 + i as u32, Swatch { colors: color.map(|c| [c, c]).into_iter().collect(), ..Default::default() });
+    }
+    for (index, (id, _, _)) in dials.iter().enumerate() {
+        for color in 0..RING_COLORS.len() {
+            all.insert((FIRST_COLOR + index * RING_COLORS.len() + color) as u32, Swatch { colors: vec![ring_palette(id, color)], ..Default::default() });
         }
     }
+    all
 }
 
 /// Where on the screen the pointer was when the button went down or came up. On a busy computer it has moved on since.
