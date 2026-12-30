@@ -25,14 +25,22 @@ dependencies = [
 
 [[package]]
 name = "quotaglass"
-version = "2026.1230.9"
+version = "2026.1230.10"
 dependencies = [
  "memchr",
+ "quotaglass-glass",
  "ruzstd",
  "serde",
  "serde_json",
  "windows-sys",
  "winresource",
+]
+
+[[package]]
+name = "quotaglass-glass"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

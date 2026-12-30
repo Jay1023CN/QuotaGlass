@@ -231,7 +231,7 @@ fn main() -> std::io::Result<()> {
             let providers: Vec<String> = dials.iter().map(|d| d.provider.clone()).collect();
             stir(&mut globe, &look, &providers, 1.3, scale, &mut ink);
             globe.clip_to_glass(scale);
-            let mut picture = Canvas { width: w, height: h, pixels: canvases[0].pixels.clone() };
+            let mut picture = canvases[0].clone();
             for (i, over) in globe.pixels.iter().enumerate() {
                 let edge = (MARGIN * scale) as usize;
                 let under = &mut picture.pixels[(i / globe.width + edge) * w + i % globe.width + edge];
@@ -346,7 +346,10 @@ fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpa
     line(root);
     add(root, 9, "退出 QuotaGlass", false, true);
     let behind = |x: f64, y: f64| { let [r, g, b] = wallpaper(x, y).map(|c| c as u8); [b, g, r, 255] };
-    for (name, canvas) in unsafe { preview(root, &look, scale, behind) } {
+    let start = std::time::Instant::now();
+    let pages = unsafe { preview(root, &look, scale, behind) };
+    println!("all pages of the menu {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+    for (name, canvas) in pages {
         let mut bytes = format!("P6\n{} {}\n255\n", canvas.width, canvas.height).into_bytes();
         for (at, p) in canvas.pixels.iter().enumerate() {
             let back = wallpaper((at % canvas.width) as f64 / scale, (at / canvas.width) as f64 / scale);

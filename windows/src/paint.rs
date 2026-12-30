@@ -6,21 +6,14 @@ use crate::festival::{Band, Festival, INNER, MARKS, OUTER, PLAY_TIME};
 use crate::layout::{Layout, Place, LAYOUTS, ROW};
 use crate::motion::{Confetti, Glow};
 use crate::view::{percent, Dial, Hand, Line, Reading};
+pub use quotaglass_glass::{Area, Backdrop, Canvas, Mask, Mood, Tinge, BLEED, CELL, MARGIN, RADIUS};
+pub(crate) use quotaglass_glass::Outline;
+use quotaglass_glass::{blurred, glass, mix, Shine, SHEEN, WHITE};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
-use std::ops::Range;
 use std::rc::Rc;
 
-/// Room around the glass for its soft shadow.
-pub const MARGIN: f64 = 28.0;
-/// How far below the glass its shadow falls.
-const DROP: f64 = 7.0;
-/// How far the light at the upper and the lower edge reaches along the glass.
-const SHEEN: f64 = 96.0;
-pub const RADIUS: f64 = 29.0;
-/// How much further than a circle's a continuous corner reaches along the edges.
-const REACH: f64 = 1.528665;
 const LINE: f64 = 23.0;
 const HEADER: f64 = 44.0;
 const BOTTOM: f64 = 22.0;
@@ -38,7 +31,6 @@ fn value_size(value: &str, words: f64) -> f64 {
 
 /// The height of a capital, for letters one high. Half of it lies above the middle of a line and half below.
 const CAPITAL: f64 = 0.7;
-const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
 /// Numbers of an allowance that is nearly gone.
 const LOW_TEXT: [f64; 3] = [1.0, 0.74, 0.70];
 /// Readable low-allowance text on bright wallpapers with dark ink.
@@ -55,30 +47,6 @@ fn beside(lit: &str, provider: &str) -> f64 {
     }
 }
 
-/// Glass without anything behind it.
-const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
-/// The same depth layer as macOS LightView, in sRGB. Keep wallpaper in the material,
-/// but give the glass a stable navy identity on a bright or neutral desktop.
-const DEEP_TOP: [f64; 3] = [38.0 / 255.0, 58.0 / 255.0, 141.0 / 255.0];
-const DEEP_BOTTOM: [f64; 3] = [17.0 / 255.0, 30.0 / 255.0, 77.0 / 255.0];
-
-/// The light in the glass. The first three let the dials' lights run into each other and lay the whole card in one
-/// provider's. Deep keeps one blue through the whole card, with each light close behind its dial.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mood {
-    /// Saved under the name it had up to 0.6.4, which an older version still understands.
-    #[serde(rename = "warm", alias = "purple")]
-    Purple,
-    /// Windows 11 Bloom default glass.
-    #[default]
-    Blue,
-    Orange,
-    Deep,
-    /// Soft rose-mist plum glass for bright sakura/pastel wallpapers.
-    Sakura,
-}
-
 pub const MOODS: [(Mood, &str); 5] = [
     (Mood::Blue, "蓝色（Win11 默认）"),
     (Mood::Purple, "紫色"),
@@ -87,52 +55,6 @@ pub const MOODS: [(Mood, &str); 5] = [
     (Mood::Sakura, "樱雾"),
 ];
 
-impl Mood {
-    /// Whose light it is.
-    pub fn provider(self) -> Option<&'static str> {
-        match self {
-            Mood::Purple => Some("antigravity"),
-            Mood::Blue => Some("codex"),
-            Mood::Orange => Some("claude"),
-            Mood::Deep | Mood::Sakura => None,
-        }
-    }
-}
-
-/// What the glass itself is tinted with: how much of it, from clear to solid, and in which light.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Tinge {
-    pub clear: usize,
-    pub mood: Mood,
-}
-
-impl Default for Tinge {
-    fn default() -> Self {
-        Self { clear: 1, mood: Mood::default() }
-    }
-}
-
-impl Tinge {
-    /// The blue at `y`, and how much of it covers what shines through. It deepens on the way down and is never black
-    /// or grey. Glass that opens keeps what it has.
-    fn at(self, y: f64, height: f64, grows_up: bool) -> ([f64; 3], f64) {
-        if self.mood == Mood::Deep {
-            // The regular choice matches the Mac's 79–85% depth layer. The clear and
-            // shaded choices still have real, distinct wallpaper transmission.
-            const FAR: f64 = 180.0;
-            let down = if grows_up { 1.0 - (height - y) / FAR } else { y / FAR }.clamp(0.0, 1.0);
-            let (from, to) = [(0.66, 0.73), (0.79, 0.85), (0.90, 0.95)][self.clear.min(2)];
-            return (mix(DEEP_TOP, DEEP_BOTTOM, down), from + (to - from) * down);
-        }
-        let ([above, below], shares, more, far) = match self.mood {
-            Mood::Blue => ([[0.065, 0.20, 0.63], [0.045, 0.11, 0.39]], [0.28, 0.54, 0.68], 0.35, 320.0),
-            Mood::Sakura => ([[0.46, 0.25, 0.44], [0.24, 0.14, 0.34]], [0.24, 0.36, 0.52], 0.40, 300.0),
-            _ => ([[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]], [0.12, 0.22, 0.4], 0.45, 330.0),
-        };
-        let down = if grows_up { 1.0 - (height - y) / far } else { y / far }.clamp(0.0, 1.0);
-        (mix(above, below, down), shares[self.clear.min(2)] * (1.0 + more * down))
-    }
-}
 /// Ten percent or less.
 const LOW: [f64; 3] = [1.0, 0.15, 0.22];
 /// Slightly deeper crimson for bright wallpapers so warnings feel clear without neon glare.
@@ -146,23 +68,6 @@ fn is_wide(width: f64) -> bool {
 pub fn detail_height(r: &Reading, width: f64) -> f64 {
     let (windows, notes) = (r.windows.len(), r.notes.len());
     HEADER + if is_wide(width) { windows.max(notes) } else { windows + notes } as f64 * LINE + BOTTOM
-}
-
-/// Premultiplied BGRA, the layout Windows wants for a window with transparency.
-#[derive(Clone)]
-pub struct Canvas {
-    pub width: usize,
-    pub height: usize,
-    pub pixels: Vec<[u8; 4]>,
-}
-
-/// One channel of coverage.
-pub struct Mask {
-    pub width: usize,
-    pub height: usize,
-    pub data: Vec<u8>,
-    /// How far down the letters stand. Marks have no such line.
-    pub base: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -352,92 +257,6 @@ impl Ink {
     }
 }
 
-/// The frosted picture of what lies behind the glass, one cell every `CELL` points.
-/// It covers the canvas and `BLEED` points around it, so the blur has something to work with at the edges.
-pub struct Backdrop {
-    pub width: usize,
-    pub height: usize,
-    cells: Vec<[f32; 3]>,
-    /// How far into the picture the canvas starts, in the picture's points. The card moves within it.
-    pub offset: (f64, f64),
-    /// How many of the picture's points one of the canvas is, while the card is being made larger.
-    pub zoom: f64,
-    /// The glass' own color, which covers it.
-    pub tint: Tinge,
-}
-
-pub const CELL: f64 = 4.0;
-pub const BLEED: f64 = 24.0;
-
-impl Backdrop {
-    /// A neutral, already-frosted sample if Windows cannot capture the desktop.
-    /// Use the selected glass tint instead of silently reverting to the old gray-blue.
-    pub fn fallback(tint: Tinge) -> Self {
-        Self { width: 1, height: 1, cells: vec![[0.12, 0.16, 0.29]], offset: (0.0, 0.0), zoom: 1.0, tint }
-    }
-
-    /// The size, in cells, for glass of the given size in points.
-    pub fn size(width: f64, height: f64) -> (usize, usize) {
-        let cells = |points: f64| ((points + 2.0 * (MARGIN + BLEED)) / CELL).ceil() as usize;
-        (cells(width), cells(height))
-    }
-
-    /// `pixels` is a BGRA picture already shrunk to `size`.
-    pub fn new(width: usize, height: usize, pixels: &[[u8; 4]]) -> Self {
-        let channel = |i: usize| blurred(pixels.iter().map(|p| p[i]).collect(), width, height, 4);
-        let [blue, green, red] = [channel(0), channel(1), channel(2)];
-        let cells = (0..width * height)
-            .map(|i| {
-                let c = [red[i], green[i], blue[i]].map(|v| v as f32 / 255.0);
-                let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-                // White text must stay easy to read on a white desktop, so bright places get darker.
-                let dim = (1.0 + (grey / 0.5).powi(3)).powf(-1.0 / 3.0);
-                // Colors stay what they are, only purer, since blurring greys them. White turns into the blue of shade, not into grey.
-                let chroma = c.iter().fold(0.0, |m, v| (v - grey).abs().max(m));
-                let plain = (1.0 - 5.0 * chroma).max(0.0);
-                let shade = [0.3, 0.05, -0.3].map(|cool| dim.powf(1.0 + cool * plain));
-                [0, 1, 2].map(|i| (grey + (c[i] - grey) * 1.9).clamp(0.0, 1.0) * shade[i])
-            })
-            .collect();
-        Self { width, height, cells, offset: (0.0, 0.0), zoom: 1.0, tint: Tinge::default() }
-    }
-
-    /// Shows the same, wherever the card is.
-    pub fn is_like(&self, other: &Backdrop) -> bool {
-        (self.width, &self.cells) == (other.width, &other.cells)
-    }
-
-    /// The color at a point of the canvas, in points.
-    pub(crate) fn sample(&self, x: f64, y: f64) -> [f64; 3] {
-        let (left, right, fx) = self.column(x);
-        let (top, bottom, fy) = self.line(y);
-        let across = |row: usize| mix(self.cell(left, row), self.cell(right, row), fx);
-        mix(across(top), across(bottom), fy)
-    }
-
-    fn cell(&self, x: usize, y: usize) -> [f64; 3] {
-        self.cells[y * self.width + x].map(f64::from)
-    }
-
-    /// The two cells a point lies between, and how close it is to the second.
-    fn column(&self, x: f64) -> (usize, usize, f64) {
-        between(x * self.zoom + self.offset.0, self.width)
-    }
-
-    fn line(&self, y: f64) -> (usize, usize, f64) {
-        between(y * self.zoom + self.offset.1, self.height)
-    }
-}
-
-fn between(points: f64, count: usize) -> (usize, usize, f64) {
-    let at = ((points + BLEED) / CELL - 0.5).clamp(0.0, (count - 1) as f64);
-    (at as usize, (at as usize + 1).min(count - 1), at.fract())
-}
-
-fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
-    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
-}
-
 pub const RING_COLORS: [(&str, [u32; 2]); 20] = [
     ("恢复默认", [0, 0]),
     ("天蓝", [0x198CFF, 0x88E4FF]), ("青绿", [0x00B59A, 0x90FFE0]),
@@ -577,236 +396,6 @@ fn lit_marks(remaining: f64, count: usize) -> usize {
     if remaining > 0.0 { ((remaining / 100.0 * count as f64).round() as usize).clamp(1, count) } else { 0 }
 }
 
-impl Canvas {
-    pub fn new(width: usize, height: usize) -> Self {
-        Self { width, height, pixels: vec![[0; 4]; width * height] }
-    }
-
-    fn hit_disk(&mut self, cx: f64, cy: f64, radius: f64) {
-        let w = self.width;
-        for y in (cy - radius).max(0.0) as usize..((cy + radius).ceil() as usize).min(self.height) {
-            let dx = (radius * radius - (y as f64 + 0.5 - cy).powi(2)).max(0.0).sqrt();
-            let left = ((cx - dx).round() as usize).min(w);
-            let right = ((cx + dx).round() as usize).min(w);
-            for p in &mut self.pixels[y * w + left..y * w + right] {
-                p[3] = p[3].max(1);
-            }
-        }
-    }
-
-    /// Paint one pixel of plain color over what is there.
-    pub(crate) fn blend(&mut self, x: usize, y: usize, color: [f64; 3], alpha: f64) {
-        let p = &mut self.pixels[y * self.width + x];
-        let keep = 1.0 - alpha;
-        for (i, c) in [color[2], color[1], color[0], 1.0].into_iter().enumerate() {
-            p[i] = (p[i] as f64 * keep + c * alpha * 255.0 + 0.5) as u8;
-        }
-    }
-
-    pub fn area(&self) -> Area {
-        Area { left: 0, top: 0, right: self.width, bottom: self.height }
-    }
-
-    /// A copy of one area.
-    fn piece(&self, area: Area) -> Canvas {
-        let rows = (area.top..area.bottom).flat_map(|y| &self.pixels[y * self.width + area.left..y * self.width + area.right]);
-        Canvas { width: area.right - area.left, height: area.bottom - area.top, pixels: rows.copied().collect() }
-    }
-
-    /// Lay light around a point on the glass, not on its shadow. In pixels.
-    fn shine(&mut self, (x, y): (f32, f32), (wide, high): (f32, f32), color: [f32; 3], strength: f32) {
-        let range = |middle: f32, reach: f32, limit: usize| ((middle - reach).max(0.0) as usize)..((middle + reach).max(0.0) as usize).min(limit);
-        let color = [color[2], color[1], color[0]].map(|c| c * 255.0);
-        for row in range(y, high, self.height) {
-            let line = &mut self.pixels[row * self.width..][..self.width];
-            let down = (row as f32 + 0.5 - y) / high;
-            for column in range(x, wide, line.len()) {
-                let across = (column as f32 + 0.5 - x) / wide;
-                let left = 1.0 - down * down - across * across;
-                let pixel = &mut line[column];
-                if left > 0.0 && pixel[3] > 150 {
-                    let alpha = strength * left * left;
-                    // The outline is premultiplied BGRA, including its antialiased
-                    // corners. Tint the material, not the desktop outside the glass.
-                    let coverage = pixel[3] as f32 / 255.0;
-                    for (p, c) in pixel.iter_mut().zip(color) {
-                        *p = (*p as f32 + (coverage * c - *p as f32) * alpha + 0.5) as u8;
-                    }
-                }
-            }
-        }
-    }
-
-    /// Back to where it came from, in a picture `width` pixels wide.
-    fn put_into(&self, picture: &mut [[u8; 4]], width: usize, area: Area) {
-        for (y, row) in self.pixels.chunks_exact(self.width.max(1)).enumerate() {
-            let start = (area.top + y) * width + area.left;
-            picture[start..start + self.width].copy_from_slice(row);
-        }
-    }
-
-    /// Lay one color down through a mask, between pixels if need be.
-    pub(crate) fn mask(&mut self, m: &Mask, (left, top): (f64, f64), color: [f64; 3], alpha: f64) {
-        let (x0, y0) = (left.floor(), top.floor());
-        let (fx, fy) = (left - x0, top - y0);
-        let extra = (fx > 0.0 || fy > 0.0) as usize;
-        let at = |row: usize, column: usize| if row < m.height && column < m.width { m.data[row * m.width + column] as f64 } else { 0.0 };
-        for row in 0..m.height + extra {
-            let y = y0 as i64 + row as i64;
-            if !(0..self.height as i64).contains(&y) {
-                continue;
-            }
-            for column in 0..m.width + extra {
-                let x = x0 as i64 + column as i64;
-                if !(0..self.width as i64).contains(&x) {
-                    continue;
-                }
-                let cover = if extra == 0 {
-                    at(row, column)
-                } else {
-                    let before = |row: usize| at(row, column) * (1.0 - fx) + if column > 0 { at(row, column - 1) * fx } else { 0.0 };
-                    before(row) * (1.0 - fy) + if row > 0 { before(row - 1) * fy } else { 0.0 }
-                };
-                if cover > 0.0 {
-                    self.blend(x as usize, y as usize, color, cover / 255.0 * alpha);
-                }
-            }
-        }
-    }
-
-    /// A closed shape between straight lines, in pixels.
-    pub fn fill(&mut self, points: &[(f64, f64)], color: [f64; 3], alpha: f64) {
-        /// Looks at each row of pixels this many times.
-        const LINES: usize = 5;
-        let ends = |of: fn(&(f64, f64)) -> f64, limit: usize| {
-            let (low, high) = points.iter().map(of).fold((f64::MAX, f64::MIN), |(low, high), v| (low.min(v), high.max(v)));
-            (low.floor().max(0.0) as usize, (high.ceil().max(0.0) as usize).min(limit))
-        };
-        let ((left, right), (top, bottom)) = (ends(|p| p.0, self.width), ends(|p| p.1, self.height));
-        if left >= right {
-            return;
-        }
-        let (mut cover, mut crossings) = (vec![0.0; right - left], Vec::new());
-        for row in top..bottom {
-            cover.fill(0.0);
-            for line in 0..LINES {
-                let y = row as f64 + (line as f64 + 0.5) / LINES as f64;
-                crossings.clear();
-                let edges = points.iter().zip(points.iter().cycle().skip(1));
-                crossings.extend(edges.filter(|(a, b)| (a.1 <= y) != (b.1 <= y)).map(|(a, b)| a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0)));
-                crossings.sort_by(f64::total_cmp);
-                for pair in crossings.chunks_exact(2) {
-                    let (from, to) = (pair[0].max(left as f64), pair[1].min(right as f64));
-                    for x in from as usize..to.ceil().max(0.0) as usize {
-                        cover[x - left] += (to.min(x as f64 + 1.0) - from.max(x as f64)).max(0.0) / LINES as f64;
-                    }
-                }
-            }
-            for (i, share) in cover.iter().enumerate().filter(|(_, share)| **share > 0.0) {
-                self.blend(left + i, row, color, share * alpha);
-            }
-        }
-    }
-
-    /// Nothing shows outside the outline of the glass, which fills the canvas.
-    pub fn clip_to_glass(&mut self, scale: f64) {
-        let size = (self.width as f64 / scale, self.height as f64 / scale);
-        let outline = Outline::new(size, RADIUS);
-        let corner = (outline.reach * scale).ceil() as usize;
-        for y in (0..self.height).filter(|y| *y < corner || y + corner >= self.height) {
-            for x in (0..self.width).filter(|x| *x < corner || x + corner >= self.width) {
-                let inside = outline.at((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale).0;
-                let cover = (inside * scale + 0.5).clamp(0.0, 1.0);
-                if cover < 1.0 {
-                    self.pixels[y * self.width + x] = self.pixels[y * self.width + x].map(|v| (v as f64 * cover) as u8);
-                }
-            }
-        }
-    }
-
-    /// A line with round ends, in pixels.
-    pub fn stroke(&mut self, a: (f64, f64), b: (f64, f64), width: f64, color: [f64; 3], alpha: f64) {
-        let reach = width / 2.0 + 1.0;
-        let range = |a: f64, b: f64, limit: usize| {
-            ((a.min(b) - reach).floor().max(0.0) as usize)..((a.max(b) + reach).ceil().max(0.0) as usize).min(limit)
-        };
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let length = (dx * dx + dy * dy).max(1e-9);
-        for y in range(a.1, b.1, self.height) {
-            for x in range(a.0, b.0, self.width) {
-                let (px, py) = (x as f64 + 0.5 - a.0, y as f64 + 0.5 - a.1);
-                let t = ((px * dx + py * dy) / length).clamp(0.0, 1.0);
-                let distance = (px - t * dx).hypot(py - t * dy);
-                let cover = (width / 2.0 - distance + 0.5).clamp(0.0, 1.0) * width.min(1.0);
-                if cover > 0.0 {
-                    self.blend(x, y, color, cover * alpha);
-                }
-            }
-        }
-    }
-
-    /// Soft light around a line, gone `reach` pixels from it.
-    fn radiate(&mut self, a: (f64, f64), b: (f64, f64), reach: f64, color: [f64; 3], alpha: f64) {
-        let range = |a: f64, b: f64, limit: usize| ((a.min(b) - reach).max(0.0) as usize)..((a.max(b) + reach).ceil().max(0.0) as usize).min(limit);
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let (length, most) = ((dx * dx + dy * dy).max(1e-9), 1.0 / (reach * reach));
-        for y in range(a.1, b.1, self.height) {
-            for x in range(a.0, b.0, self.width) {
-                let (px, py) = (x as f64 + 0.5 - a.0, y as f64 + 0.5 - a.1);
-                let t = ((px * dx + py * dy) / length).clamp(0.0, 1.0);
-                let near = 1.0 - ((px - t * dx).powi(2) + (py - t * dy).powi(2)) * most;
-                if near > 0.05 {
-                    self.blend(x, y, color, near * near * alpha);
-                }
-            }
-        }
-    }
-
-    /// Lines through these points, with round ends and corners. Where they meet, nothing is painted twice. In pixels.
-    pub fn trace(&mut self, paths: &[Vec<(f64, f64)>], width: f64, color: [f64; 3], alpha: f64) {
-        let reach = width / 2.0 + 1.0;
-        let ends = |of: fn(&(f64, f64)) -> f64, limit: usize| {
-            let (low, high) = paths.iter().flatten().map(of).fold((f64::MAX, f64::MIN), |(low, high), v| (low.min(v), high.max(v)));
-            ((low - reach).max(0.0) as usize)..((high + reach).ceil().max(0.0) as usize).min(limit)
-        };
-        for y in ends(|p| p.1, self.height) {
-            for x in ends(|p| p.0, self.width) {
-                let distance = paths.iter().flat_map(|path| path.windows(2)).fold(f64::MAX, |least, pair| {
-                    let ((dx, dy), (px, py)) = ((pair[1].0 - pair[0].0, pair[1].1 - pair[0].1), (x as f64 + 0.5 - pair[0].0, y as f64 + 0.5 - pair[0].1));
-                    let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
-                    least.min((px - t * dx).hypot(py - t * dy))
-                });
-                let cover = (width / 2.0 - distance + 0.5).clamp(0.0, 1.0) * width.min(1.0);
-                if cover > 0.0 {
-                    self.blend(x, y, color, cover * alpha);
-                }
-            }
-        }
-    }
-
-    /// Part of a circle, clockwise between two angles, with round ends. In pixels.
-    fn arc(&mut self, (x, y): (f64, f64), radius: f64, (from, to): (f64, f64), width: f64, color: [f64; 3], alpha: f64) {
-        let reach = radius + width / 2.0 + 1.0;
-        let range = |middle: f64, limit: usize| ((middle - reach).max(0.0) as usize)..((middle + reach).ceil().max(0.0) as usize).min(limit);
-        for row in range(y, self.height) {
-            for column in range(x, self.width) {
-                let (px, py) = (column as f64 + 0.5 - x, row as f64 + 0.5 - y);
-                let after = (py.atan2(px) - from).rem_euclid(TAU);
-                let distance = if after <= to - from {
-                    (px.hypot(py) - radius).abs()
-                } else {
-                    let end = |angle: f64| (px - radius * angle.cos()).hypot(py - radius * angle.sin());
-                    end(from).min(end(to))
-                };
-                let cover = (width / 2.0 - distance + 0.5).clamp(0.0, 1.0);
-                if cover > 0.0 {
-                    self.blend(column, row, color, cover * alpha);
-                }
-            }
-        }
-    }
-}
-
 /// Lay confetti around a dial's middle, which is given in pixels like the size of a point there.
 pub fn scatter(canvas: &mut Canvas, confetti: Confetti, provider: &str, (x, y): (f64, f64), zoom: f64) {
     let [deep, light] = tints(provider);
@@ -814,64 +403,6 @@ pub fn scatter(canvas: &mut Canvas, confetti: Confetti, provider: &str, (x, y): 
     for scrap in confetti.scraps() {
         let point = |p: (f64, f64)| (x + p.0 * zoom, y + p.1 * zoom);
         canvas.stroke(point(scrap.ends.0), point(scrap.ends.1), 2.6 * zoom, colors[scrap.color.min(3)], scrap.alpha);
-    }
-}
-
-/// Two box passes each way, close enough to a Gaussian.
-fn blurred(mut data: Vec<u8>, width: usize, height: usize, radius: usize) -> Vec<u8> {
-    let mut line = Vec::new();
-    let mut pass = |data: &mut [u8], start: usize, step: usize, count: usize| {
-        line.clear();
-        line.extend((0..count).map(|i| data[start + i * step] as u32));
-        let size = 2 * radius as u32 + 1;
-        let mut sum: u32 = line[..radius.min(count)].iter().sum();
-        for i in 0..count {
-            sum += line.get(i + radius).copied().unwrap_or(0);
-            data[start + i * step] = (sum / size) as u8;
-            sum -= if i >= radius { line[i - radius] } else { 0 };
-        }
-    };
-    for _ in 0..2 {
-        for y in 0..height {
-            pass(&mut data, y * width, 1, width);
-        }
-        for x in 0..width {
-            pass(&mut data, x, width, height);
-        }
-    }
-    data
-}
-
-/// A rounded rectangle whose straight edges bend gradually into the corners, like Apple's continuous ones.
-pub(crate) struct Outline {
-    half: (f64, f64),
-    /// How far along each edge the bend begins.
-    reach: f64,
-    /// Two is a circle; more is squarer.
-    power: f64,
-}
-
-impl Outline {
-    pub(crate) fn new((width, height): (f64, f64), radius: f64) -> Self {
-        let reach = (radius * REACH).min(width / 2.0).min(height / 2.0);
-        // As much is cut from the corner as a circle of this radius would cut.
-        let kept = 1.0 - (2f64.sqrt() - 1.0) * radius / (reach * 2f64.sqrt());
-        Self { half: (width / 2.0, height / 2.0), reach, power: -1.0 / kept.log2() }
-    }
-
-    /// How far a point lies inside the rim, negative outside, and which way the rim faces there.
-    pub(crate) fn at(&self, x: f64, y: f64) -> (f64, (f64, f64)) {
-        let (px, py) = (x - self.half.0, y - self.half.1);
-        let (qx, qy) = (px.abs() - self.half.0 + self.reach, py.abs() - self.half.1 + self.reach);
-        if qx <= 0.0 || qy <= 0.0 {
-            let normal = if qx > qy { (px.signum(), 0.0) } else { (0.0, py.signum()) };
-            return (self.reach - qx.max(qy), normal);
-        }
-        let (a, b) = (qx.powf(self.power), qy.powf(self.power));
-        let size = (a + b).powf(1.0 / self.power);
-        let (gx, gy) = (a / qx * size / (a + b), b / qy * size / (a + b));
-        let slope = gx.hypot(gy);
-        ((self.reach - size) / slope, (gx / slope * px.signum(), gy / slope * py.signum()))
     }
 }
 
@@ -893,105 +424,6 @@ pub fn landing_mark((width, height): (i32, i32), radius: f64, scale: f64) -> (Ca
         *pixel = [(ink * 255.0).round() as u8; 4];
     }
     (canvas, room)
-}
-
-/// A sheet of frosted glass: the blurred picture behind it under a trace of deep blue, bent and lit at the rim.
-/// Without a picture it falls back to a plain dark sheet that lets some of the desktop through.
-/// Rows further than `SHEEN` from the top and bottom do not depend on the height, seen from the edge that stays.
-fn glass(
-    canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), radius: f64, scale: f64, grows_up: bool, backdrop: Option<&Backdrop>,
-) {
-    let outline = Outline::new((width, height), radius);
-    let is_deep = backdrop.is_some_and(|b| b.tint.mood == Mood::Deep);
-    // Deep glass has a fine lens edge, not a broad white molded bevel. Keep
-    // the existing edge for the other wallpaper-specific materials.
-    let rim_width = if is_deep { 8.0 } else { 16.0 };
-    let turned = |inside: f64| (1.0 - inside / rim_width).clamp(0.0, 1.0);
-    let bend = |inside: f64| (if is_deep { 12.0 } else { 30.0 }) * turned(inside).powi(2);
-
-    // The rim of deep glass catches light at two opposite corners. Along the sides it just ends, or it reads as an outline.
-    let corners = |x: f64, y: f64| {
-        let near = |away: f64| (1.0 - away / SHEEN).clamp(0.0, 1.0);
-        let (above, below) = (near(y), near(height - y));
-        0.05 + 0.65 * above * (1.0 - 0.75 * ((x / width - 0.3) / 0.7).clamp(0.0, 1.0)) + 0.31 * below * (x / width / 0.7).clamp(0.0, 1.0)
-    };
-
-    // Red, green, blue and opacity of one pixel, given the color that comes through there.
-    let finish = |inside: f64, (nx, ny): (f64, f64), (x, y): (f64, f64), behind: [f64; 3]| {
-        let mut pixel = [0.0; 4];
-        let mut lay = |[r, g, b]: [f64; 3], alpha: f64| {
-            pixel.iter_mut().zip([r, g, b, 1.0]).for_each(|(p, c)| *p = *p * (1.0 - alpha) + c * alpha);
-        };
-        let cover = (inside * scale + 0.5).clamp(0.0, 1.0);
-        if cover < 1.0 {
-            // The shadow has the shape of the glass and falls a little lower.
-            let blur = MARGIN - DROP;
-            let share = (0.5 + outline.at(x, y - DROP).0 / (2.0 * blur)).clamp(0.0, 1.0);
-            lay([0.0, 0.0, 0.05], 0.38 * share * share * (3.0 - 2.0 * share) * (1.0 - cover));
-        }
-        if cover > 0.0 {
-            match backdrop {
-                Some(b) => {
-                    let (blue, share) = b.tint.at(y, height, grows_up);
-                    lay(mix(behind, blue, share), cover)
-                }
-                None => lay(DEEP, 0.72 * cover),
-            }
-            let top_light = (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2);
-            // Mac's sheen disappears into the navy body; the old constant white
-            // component made the entire Windows card look cloudy and plastic.
-            let sheen = if is_deep { 0.10 * top_light } else { 0.012 + 0.085 * top_light };
-            lay(WHITE, sheen * cover);
-            // Light from the upper left, answered at the lower right.
-            let facing = nx * -0.55 + ny * -0.84;
-            let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
-            let bevel = if is_deep { 0.045 } else { 0.08 };
-            lay(WHITE, bevel * turned(inside).powi(4) * shine * cover);
-            let rim = if is_deep { corners(x, y) } else { 0.52 * shine };
-            lay(WHITE, rim * (1.0 - (inside - 0.6).abs()).max(0.0) * cover);
-        }
-        pixel
-    };
-    let bytes = |[r, g, b, a]: [f64; 4]| [b, g, r, a].map(|v| (v * 255.0 + 0.5) as u8);
-
-    // Between the corners a row differs only in what comes through, so most of its work is done once.
-    let straight = |x: usize| (outline.reach..=width - outline.reach).contains(&((x as f64 + 0.5) / scale - MARGIN));
-    let columns: Vec<_> = (0..canvas.width).map(|x| backdrop.map_or((0, 0, 0.0), |b| b.column((x as f64 + 0.5) / scale))).collect();
-    for row in rows {
-        let y = (row as f64 + 0.5) / scale - MARGIN;
-        let (inside, normal) = outline.at(width / 2.0, y);
-        let is_rim = is_deep && (-1.0..2.0).contains(&inside);
-        let dark = finish(inside, normal, (width / 2.0, y), [0.0; 3]);
-        let bright = finish(inside, normal, (width / 2.0, y), [1.0; 3]);
-        let gain: [f64; 4] = std::array::from_fn(|i| bright[i] - dark[i]);
-        let behind: Vec<[f64; 3]> = backdrop.map_or(Vec::new(), |b| {
-            let (top, bottom, share) = b.line(y + MARGIN - normal.1 * bend(inside));
-            (0..b.width).map(|x| mix(b.cell(x, top), b.cell(x, bottom), share)).collect()
-        });
-        let line = &mut canvas.pixels[row * canvas.width..][..canvas.width];
-        for (column, pixel) in line.iter_mut().enumerate() {
-            if straight(column) && !is_rim {
-                *pixel = if behind.is_empty() {
-                    bytes(dark)
-                } else {
-                    let (left, right, share) = columns[column];
-                    let [r, g, b] = mix(behind[left], behind[right], share);
-                    bytes([dark[0] + gain[0] * r, dark[1] + gain[1] * g, dark[2] + gain[2] * b, dark[3]])
-                };
-                continue;
-            }
-            let x = (column as f64 + 0.5) / scale - MARGIN;
-            let (inside, normal) = outline.at(x, y);
-            let behind = match backdrop {
-                Some(b) if inside > -1.0 => {
-                    let bend = bend(inside);
-                    b.sample(x + MARGIN - normal.0 * bend, y + MARGIN - normal.1 * bend)
-                }
-                _ => [0.0; 3],
-            };
-            *pixel = bytes(finish(inside, normal, (x, y), behind));
-        }
-    }
 }
 
 /// What moves a dial away from its resting look.
@@ -1299,30 +731,6 @@ enum Part {
     Corner(f64),
 }
 
-/// Pixels, from the window's corner.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Area {
-    pub left: usize,
-    pub top: usize,
-    pub right: usize,
-    pub bottom: usize,
-}
-
-impl Area {
-    fn overlaps(self, other: Area) -> bool {
-        self.left < other.right && other.left < self.right && self.top < other.bottom && other.top < self.bottom
-    }
-
-    fn around(self, other: Area) -> Area {
-        Area {
-            left: self.left.min(other.left),
-            top: self.top.min(other.top),
-            right: self.right.max(other.right),
-            bottom: self.bottom.max(other.bottom),
-        }
-    }
-}
-
 /// The bare glass, and what was last drawn on it.
 pub struct Sheet {
     glass: Canvas,
@@ -1375,10 +783,13 @@ impl Sheet {
             return lit.piece(area);
         }
         let mut piece = self.glass.piece(area);
-        for light in &self.lights {
-            let (x, y) = ((MARGIN + light.x) * scale - area.left as f64, (MARGIN + light.y) * scale - area.top as f64);
-            piece.shine((x as f32, y as f32), ((light.reach.0 * scale) as f32, (light.reach.1 * scale) as f32), light.color.map(|c| c as f32), light.strength as f32);
-        }
+        let lights: Vec<Shine> = self.lights.iter().map(|light| Shine {
+            at: (((MARGIN + light.x) * scale - area.left as f64) as f32, ((MARGIN + light.y) * scale - area.top as f64) as f32),
+            reach: ((light.reach.0 * scale) as f32, (light.reach.1 * scale) as f32),
+            color: light.color.map(|c| c as f32),
+            strength: light.strength as f32,
+        }).collect();
+        piece.shine(&lights);
         piece
     }
 }
@@ -2415,9 +1826,9 @@ mod tests {
     #[test]
     fn deep_glass_uses_mac_navy_and_keeps_three_distinct_transmission_levels() {
         let regular = Tinge { clear: 1, mood: Mood::Deep };
-        assert_eq!(regular.at(0.0, 180.0, false), (DEEP_TOP, 0.79));
+        assert_eq!(regular.at(0.0, 180.0, false), (quotaglass_glass::DEEP_TOP, 0.79));
         let (bottom, share) = regular.at(180.0, 180.0, false);
-        assert_eq!(bottom, DEEP_BOTTOM);
+        assert_eq!(bottom, quotaglass_glass::DEEP_BOTTOM);
         assert!((share - 0.85).abs() < 1e-12);
         for y in [0.0, 60.0, 164.0, 320.0] {
             let transmission = [0, 1, 2].map(|clear| Tinge { clear, mood: Mood::Deep }.at(y, 320.0, false).1);
@@ -2455,8 +1866,7 @@ mod tests {
             assert!(contrast >= 4.5, "{wall:?}: footer contrast {contrast}");
             bodies.push(body);
             for (id, x) in [("codex", 88), ("claude", 262), ("antigravity", 436)] {
-                canvas.shine((x as f32 + MARGIN as f32, 61.0 + MARGIN as f32),
-                    (156.0, 171.6), tints(id)[0].map(|c| c as f32), 0.46);
+                canvas.shine(&[Shine { at: (x as f32 + MARGIN as f32, 61.0 + MARGIN as f32), reach: (156.0, 171.6), color: tints(id)[0].map(|c| c as f32), strength: 0.46 }]);
                 // Main quota number is white, even where one provider's light is strongest.
                 let contrast = 1.05 / (luminance(sample(&canvas, x, 61)) + 0.05);
                 assert!(contrast >= 4.5, "{wall:?} {id}: contrast {contrast}");
@@ -2474,7 +1884,7 @@ mod tests {
     fn light_does_not_overflow_premultiplied_edge_pixels() {
         let mut canvas = Canvas::new(1, 1);
         canvas.pixels[0] = [140, 140, 140, 160];
-        canvas.shine((0.5, 0.5), (1.0, 1.0), [1.0; 3], 0.8);
+        canvas.shine(&[Shine { at: (0.5, 0.5), reach: (1.0, 1.0), color: [1.0; 3], strength: 0.8 }]);
         assert_eq!(canvas.pixels[0][3], 160);
         assert!(canvas.pixels[0][..3].iter().all(|&c| c <= 160));
     }
@@ -2585,7 +1995,7 @@ mod tests {
         // The same corner cut as a circle, but the edge starts to bend earlier.
         let cut = RADIUS * (1.0 - 0.5f64.sqrt());
         assert!(panel.at(cut, cut).0.abs() < 1e-6);
-        assert!(panel.at(RADIUS + 5.0, 0.0).0 < -0.01 && panel.at(RADIUS * REACH + 1.0, 0.0).0 == 0.0);
+        assert!(panel.at(RADIUS + 5.0, 0.0).0 < -0.01 && panel.at(RADIUS * quotaglass_glass::REACH + 1.0, 0.0).0 == 0.0);
         // A capsule has no room for that and stays round.
         assert!((Outline::new((200.0, 34.0), 17.0).power - 2.0).abs() < 1e-6);
     }

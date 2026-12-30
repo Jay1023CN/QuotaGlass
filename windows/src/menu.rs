@@ -521,56 +521,9 @@ fn glow(mood: Mood) -> [[f64; 3]; 2] {
 /// Real per-pixel rounded opacity and soft shadow, using the same continuous
 /// outline and premultiplied BGRA composition as the quota card.
 fn surface(p: Placement, frost: Option<&Frost>, mood: Mood) -> Canvas {
-    let (w, h) = p.size();
-    let mut canvas = Canvas::new(w, h);
-    let outline = Outline::new((p.width, p.height), RADIUS);
-    let margin = p.margin() as f64;
     let (left, top) = p.outer();
-    let [above, below] = shade(mood);
-    let [first, second] = glow(mood);
-    for row in 0..h {
-        let y = (row as f64 + 0.5 - margin) / p.scale;
-        for col in 0..w {
-            let x = (col as f64 + 0.5 - margin) / p.scale;
-            let (inside, normal) = outline.at(x, y);
-            let cover = (inside * p.scale + 0.5).clamp(0.0, 1.0);
-            if cover < 1.0 {
-                // A wide one that lifts the glass, and a narrow one that sets it down.
-                let wide = (1.0 + outline.at(x, y - 7.0).0 / 17.0).clamp(0.0, 1.0);
-                let near = (1.0 + outline.at(x, y - 1.5).0 / 5.0).clamp(0.0, 1.0);
-                let shadow = (0.30 * wide * wide + 0.12 * near * near) * (1.0 - cover);
-                if shadow > 0.0 { canvas.blend(col, row, [0.008, 0.010, 0.035], shadow); }
-            }
-            if cover <= 0.0 { continue }
-            // Thick glass bends what lies behind it at its edge, and there it is clearest.
-            let turn = (1.0 - inside / 13.0).clamp(0.0, 1.0).powi(2);
-            let (sx, sy) = (x - normal.0 * 26.0 * turn, y - normal.1 * 26.0 * turn);
-            let behind = frost.and_then(|f| f.picture.as_ref().map(|b| {
-                b.sample((left - f.origin.0) as f64 / p.scale + sx + margin / p.scale,
-                         (top - f.origin.1) as f64 / p.scale + sy + margin / p.scale)
-            })).unwrap_or([0.20, 0.24, 0.36]);
-            let down = (0.82 * y / p.height.max(1.0) + 0.18 * x / p.width.max(1.0)).clamp(0.0, 1.0);
-            let body = std::array::from_fn(|i| {
-                let own = above[i] + (below[i] - above[i]) * down;
-                own + (behind[i] - own) * (0.15 + 0.22 * turn)
-            });
-            canvas.blend(col, row, body, cover);
-            // Light falls in from the top and thins out over a few rows.
-            // One light close to the upper left corner and one close to the lower right, as on the card.
-            let near = |cx: f64, cy: f64, reach: f64| (1.0 - ((x - cx).powi(2) + (y - cy).powi(2)) / (reach * reach)).max(0.0).powi(2);
-            canvas.blend(col, row, first, 0.34 * near(0.0, 0.0, 230.0) * cover);
-            canvas.blend(col, row, second, 0.30 * near(p.width, p.height, 260.0) * cover);
-            canvas.blend(col, row, WHITE, 0.055 * (1.0 - y / 90.0).clamp(0.0, 1.0).powi(2) * cover);
-            // One soft line of light around it, brightest at the upper left and answered at the lower right,
-            // and a wider one inside where the glass turns away.
-            let facing = -normal.0 * 0.55 - normal.1 * 0.84;
-            let shine = if facing > 0.0 { 0.30 + 0.70 * facing.powi(2) } else { 0.30 + 0.32 * facing * facing };
-            canvas.blend(col, row, [0.86, 0.93, 1.0], 0.15 * turn.powi(2) * shine * cover);
-            let rim = 0.62 * shine * (1.0 - (inside * p.scale - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0) * cover;
-            canvas.blend(col, row, [0.92, 0.96, 1.0], rim);
-        }
-    }
-    canvas
+    let behind = frost.and_then(|f| Some((f.picture.as_ref()?, ((left - f.origin.0) as f64, (top - f.origin.1) as f64))));
+    quotaglass_glass::sheet((p.width, p.height), RADIUS, p.scale, p.margin() as f64, p.size(), shade(mood), glow(mood), behind)
 }
 
 struct Typography {
@@ -604,38 +557,14 @@ impl Typography {
 }
 
 /// A shape with the corners of the card, lit a little from above.
-fn rounded(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f64, f64, f64, f64), radius: f64, color: [f64; 3], (above, below): (f64, f64)) {
-    let outline = Outline::new((right - left, bottom - top), radius);
-    let m = p.margin() as f64;
-    let scale = p.scale;
-    let range = |a: f64, b: f64, max: usize| ((a * scale + m - 1.0).floor().max(0.0) as usize)..((b * scale + m + 1.0).ceil() as usize).min(max);
-    for y in range(top, bottom, canvas.height) {
-        for x in range(left, right, canvas.width) {
-            let (px, py) = ((x as f64 + 0.5 - m) / scale - left, (y as f64 + 0.5 - m) / scale - top);
-            let cover = (outline.at(px, py).0 * scale + 0.5).clamp(0.0, 1.0);
-            let alpha = above + (below - above) * (py / (bottom - top)).clamp(0.0, 1.0);
-            if cover > 0.0 { canvas.blend(x, y, color, cover * alpha); }
-        }
-    }
+fn rounded(canvas: &mut Canvas, p: Placement, area: (f64, f64, f64, f64), radius: f64, color: [f64; 3], alpha: (f64, f64)) {
+    canvas.plate((p.margin() as f64, p.scale), area, radius, color, alpha);
 }
 
 /// Where the pointer or the keyboard is.
 fn highlight(canvas: &mut Canvas, p: Placement, area: (f64, f64, f64, f64), share: f64) {
     rounded(canvas, p, area, HIGHLIGHT, WHITE, (0.18 * share, 0.11 * share));
-    edge(canvas, p, area, 0.36 * share);
-}
-
-/// Light caught by the upper edge of a raised shape.
-fn edge(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f64, f64, f64, f64), alpha: f64) {
-    let outline = Outline::new((right - left, bottom - top), HIGHLIGHT);
-    let m = p.margin() as f64;
-    for y in ((top * p.scale + m) as usize)..((bottom * p.scale + m).ceil() as usize).min(canvas.height) {
-        for x in ((left * p.scale + m) as usize)..((right * p.scale + m).ceil() as usize).min(canvas.width) {
-            let (inside, normal) = outline.at((x as f64 + 0.5 - m) / p.scale - left, (y as f64 + 0.5 - m) / p.scale - top);
-            let cover = (1.0 - (inside * p.scale - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0);
-            if cover > 0.0 { canvas.blend(x, y, WHITE, alpha * cover * (0.25 + 0.75 * (-normal.1).max(0.0))); }
-        }
-    }
+    canvas.ridge((p.margin() as f64, p.scale), area, HIGHLIGHT, 0.36 * share);
 }
 
 fn line(canvas: &mut Canvas, p: Placement, a: (f64, f64), b: (f64, f64), weight: f64, color: [f64; 3], alpha: f64) {
@@ -753,7 +682,7 @@ fn glass_piece(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f
     let m = p.margin() as f64;
     let ([above, below], [first, second]) = (shade(mood), glow(mood));
     let (wide, high) = (right - left, bottom - top);
-    for y in ((top * p.scale + m).floor() as usize)..((bottom * p.scale + m).ceil() as usize).min(canvas.height) {
+    for y in canvas.within(((top * p.scale + m).floor() as usize)..((bottom * p.scale + m).ceil() as usize).min(canvas.height)) {
         for x in ((left * p.scale + m).floor() as usize)..((right * p.scale + m).ceil() as usize).min(canvas.width) {
             let (px, py) = ((x as f64 + 0.5 - m) / p.scale - left, (y as f64 + 0.5 - m) / p.scale - top);
             let (inside, normal) = outline.at(px, py);
@@ -776,7 +705,7 @@ fn glass_piece(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f
 fn bead(canvas: &mut Canvas, p: Placement, (x, y): (f64, f64), radius: f64, [deep, light]: [[f64; 3]; 2], chosen: bool) {
     let m = p.margin() as f64;
     let (cx, cy, r) = (x * p.scale + m, y * p.scale + m, radius * p.scale);
-    for row in ((cy - r - 1.0).max(0.0) as usize)..((cy + r + 2.0) as usize).min(canvas.height) {
+    for row in canvas.within(((cy - r - 1.0).max(0.0) as usize)..((cy + r + 2.0) as usize).min(canvas.height)) {
         for column in ((cx - r - 1.0).max(0.0) as usize)..((cx + r + 2.0) as usize).min(canvas.width) {
             let (dx, dy) = ((column as f64 + 0.5 - cx) / r, (row as f64 + 0.5 - cy) / r);
             let far = dx.hypot(dy);
@@ -841,6 +770,30 @@ fn chosen_area(nav: &Navigation, p: Placement, hovered: Hit) -> Option<(f64, f64
 
 fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, light: Option<(f64, f64, f64, f64)>, look: &Look, base: &Canvas) -> Canvas {
     let mut canvas = base.clone();
+    draw(&mut canvas, nav, p, typeface, light, look);
+    canvas
+}
+
+/// The same picture again after nothing but the light went from one place to another. Only the rows under it are painted.
+fn relight(canvas: &mut Canvas, from: Option<(f64, f64, f64, f64)>, nav: &Navigation, p: Placement, typeface: &mut Typography, light: Option<(f64, f64, f64, f64)>, look: &Look, base: &Canvas) {
+    let rows = |area: (f64, f64, f64, f64)| {
+        let row = |y: f64| (p.margin() as f64 + y * p.scale).max(0.0) as usize;
+        row(area.1 - 2.0).min(canvas.height)..row(area.3 + 3.0).min(canvas.height)
+    };
+    let mut parts: Vec<_> = [from, light].into_iter().flatten().map(rows).collect();
+    if let [a, b] = &parts[..] {
+        if a.start < b.end && b.start < a.end { parts = vec![a.start.min(b.start)..a.end.max(b.end)]; }
+    }
+    for rows in parts {
+        let pixels = rows.start * canvas.width..rows.end * canvas.width;
+        canvas.pixels[pixels.clone()].copy_from_slice(&base.pixels[pixels]);
+        canvas.rows = rows;
+        draw(canvas, nav, p, typeface, light, look);
+    }
+    canvas.rows = 0..canvas.height;
+}
+
+fn draw(canvas: &mut Canvas, nav: &Navigation, p: Placement, typeface: &mut Typography, light: Option<(f64, f64, f64, f64)>, look: &Look) {
     let page = nav.current();
     let root = page.header() == 0.0;
     let at = |x, y| (p.margin() as f64 + x * p.scale, p.margin() as f64 + y * p.scale);
@@ -854,32 +807,35 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, light: Optio
         }
     }
     for (top, bottom) in beds {
-        rounded(&mut canvas, p, (PADDING, top, p.width - PADDING, bottom), HIGHLIGHT, [0.0, 0.01, 0.10], (0.19, 0.13));
+        rounded(canvas, p, (PADDING, top, p.width - PADDING, bottom), HIGHLIGHT, [0.0, 0.01, 0.10], (0.19, 0.13));
     }
-    if let Some(area) = light { highlight(&mut canvas, p, area, 1.0); }
+    if let Some(area) = light { highlight(canvas, p, area, 1.0); }
     if !root {
         let y = PADDING + (HEADER - 4.0) / 2.0;
-        chevron(&mut canvas, p, (22.0, y), -1.0, SECONDARY, 1.0);
-        typeface.text(&mut canvas, &page.title, true, 14.5 * p.scale, at(37.0, y), false, (p.width - 54.0) * p.scale, TEXT);
+        chevron(canvas, p, (22.0, y), -1.0, SECONDARY, 1.0);
+        typeface.text(canvas, &page.title, true, 14.5 * p.scale, at(37.0, y), false, (p.width - 54.0) * p.scale, TEXT);
         // Colors have no names of their own below. The one under the pointer is told here, or else the one in use.
         let nameless = |i: &&Item| i.tile.is_some_and(|t| t.art.is_nameless());
         let told = nav.cursor().focus.map(|f| &page.items[f]).filter(nameless).or_else(|| page.items.iter().find(|i| nameless(i) && i.checked));
         if let Some(item) = told {
-            typeface.text(&mut canvas, &item.label, false, 12.5 * p.scale, at(p.width - 18.0, y), true, 110.0 * p.scale, QUIET);
+            typeface.text(canvas, &item.label, false, 12.5 * p.scale, at(p.width - 18.0, y), true, 110.0 * p.scale, QUIET);
         }
     }
     for (i, top, bottom) in shown {
+        // Nothing reaches further than this beyond its own row.
+        let row = |y: f64| p.margin() as f64 + y * p.scale;
+        if row(bottom + 6.0) < canvas.rows.start as f64 || row(top - 6.0) > canvas.rows.end as f64 { continue }
         let item = &page.items[i];
         let y = (top + bottom) / 2.0;
         if item.separator {
             if !item.label.is_empty() {
-                typeface.text(&mut canvas, &item.label, false, 11.5 * p.scale, at(18.0, y + 3.0), false, (p.width - 36.0) * p.scale, QUIET);
+                typeface.text(canvas, &item.label, false, 11.5 * p.scale, at(18.0, y + 3.0), false, (p.width - 36.0) * p.scale, QUIET);
                 continue;
             }
             // The bed of the pictures already sets them apart.
             let beside = |i: usize| page.items.get(i).is_some_and(|i| i.tile.is_some_and(|t| t.art == Art::Layout));
             if beside(i + 1) || i > 0 && beside(i - 1) { continue }
-            line(&mut canvas, p, (18.0, y), (p.width - 18.0, y), 1.0, WHITE, 0.09);
+            line(canvas, p, (18.0, y), (p.width - 18.0, y), 1.0, WHITE, 0.09);
             continue;
         }
         let selected = nav.cursor().focus == Some(i);
@@ -887,66 +843,66 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, light: Optio
             let (left, right) = page.across(i, p.width);
             let middle = (left + right) / 2.0;
             let marks_itself = matches!(tile.art, Art::Dot | Art::Theme);
-            if item.checked && !marks_itself { highlight(&mut canvas, p, (left, top, right, bottom), if selected { 0.6 } else { 0.9 }); }
+            if item.checked && !marks_itself { highlight(canvas, p, (left, top, right, bottom), if selected { 0.6 } else { 0.9 }); }
             let alpha = if !item.enabled { 0.35 } else if item.checked || selected { 1.0 } else { 0.80 };
             let ink = if !item.enabled { DISABLED } else if item.checked || selected { TEXT } else { SECONDARY };
             let swatch = look.swatches.get(&item.command).cloned().unwrap_or_default();
             let art = top + (bottom - top - if tile.art.is_nameless() { 0.0 } else { 17.0 }) / 2.0 + if tile.art.is_nameless() { 0.0 } else { 1.5 };
             match tile.art {
-                Art::Layout => layout_art(&mut canvas, p, item.command, (middle, art), &look.dials, alpha),
+                Art::Layout => layout_art(canvas, p, item.command, (middle, art), &look.dials, alpha),
                 Art::Theme => {
                     let piece = (left + 6.0, top + 6.0, right - 6.0, bottom - 22.0);
                     let mood = swatch.mood.unwrap_or_default();
                     if swatch.bare {
                         let paper = mixed(glow(mood)[0], WHITE, 0.86);
-                        rounded(&mut canvas, p, piece, 10.0, paper, (0.95, 0.86));
+                        rounded(canvas, p, piece, 10.0, paper, (0.95, 0.86));
                     } else {
-                        glass_piece(&mut canvas, p, piece, 10.0, mood, 1.0);
+                        glass_piece(canvas, p, piece, 10.0, mood, 1.0);
                     }
                     for (n, colors) in swatch.colors.iter().enumerate() {
                         let level = look.dials.get(n).map_or(0.7, |d| d.1.max(0.3));
-                        dial(&mut canvas, p, (middle + 27.0 * (n as f64 - 1.0), (piece.1 + piece.3) / 2.0), 8.8, (-90.0, 360.0), 2.9, (*colors, level), if swatch.bare { INK } else { WHITE }, 1.0);
+                        dial(canvas, p, (middle + 27.0 * (n as f64 - 1.0), (piece.1 + piece.3) / 2.0), 8.8, (-90.0, 360.0), 2.9, (*colors, level), if swatch.bare { INK } else { WHITE }, 1.0);
                     }
-                    if item.checked { frame_line(&mut canvas, p, (piece.0 - 2.6, piece.1 - 2.6, piece.2 + 2.6, piece.3 + 2.6), 12.6); }
+                    if item.checked { frame_line(canvas, p, (piece.0 - 2.6, piece.1 - 2.6, piece.2 + 2.6, piece.3 + 2.6), 12.6); }
                 }
                 Art::Slot => {
                     if swatch.colors.is_empty() {
-                        trace(&mut canvas, p, (middle, art), &[vec![(-4.5, 0.0), (4.5, 0.0)], vec![(0.0, -4.5), (0.0, 4.5)]], 1.5, QUIET, 0.6);
+                        trace(canvas, p, (middle, art), &[vec![(-4.5, 0.0), (4.5, 0.0)], vec![(0.0, -4.5), (0.0, 4.5)]], 1.5, QUIET, 0.6);
                     }
                     for (n, colors) in swatch.colors.iter().enumerate() {
-                        dial(&mut canvas, p, (middle + 18.0 * (n as f64 - 1.0), art), 6.0, (-90.0, 360.0), 2.3, (*colors, 0.75), WHITE, alpha);
+                        dial(canvas, p, (middle + 18.0 * (n as f64 - 1.0), art), 6.0, (-90.0, 360.0), 2.3, (*colors, 0.75), WHITE, alpha);
                     }
                 }
-                Art::Orb => glass_piece(&mut canvas, p, (middle - 11.5, art - 11.5, middle + 11.5, art + 11.5), 11.5, swatch.mood.unwrap_or_default(), if item.enabled { 1.0 } else { 0.4 }),
+                Art::Orb => glass_piece(canvas, p, (middle - 11.5, art - 11.5, middle + 11.5, art + 11.5), 11.5, swatch.mood.unwrap_or_default(), if item.enabled { 1.0 } else { 0.4 }),
                 Art::Size => {
                     let grow = 0.62 + 0.20 * tile.column as f64;
                     let (w, h) = (13.0 * grow, 7.6 * grow);
-                    rounded(&mut canvas, p, (middle - w, art - h, middle + w, art + h), 4.4 * grow, WHITE, (0.20 * alpha, 0.10 * alpha));
-                    trace(&mut canvas, p, (middle, art), &[frame((-w, -h, w, h), 4.0 * grow)], 1.4, ink, alpha);
+                    rounded(canvas, p, (middle - w, art - h, middle + w, art + h), 4.4 * grow, WHITE, (0.20 * alpha, 0.10 * alpha));
+                    trace(canvas, p, (middle, art), &[frame((-w, -h, w, h), 4.0 * grow)], 1.4, ink, alpha);
                 }
                 Art::Glass => {
                     // The same bright round behind each, seen through ever more glass.
                     let round = (middle - 6.5, art - 2.5);
-                    bead(&mut canvas, p, round, 7.0, [[0.98, 0.45, 0.30], [1.0, 0.74, 0.46]], false);
+                    bead(canvas, p, round, 7.0, [[0.98, 0.45, 0.30], [1.0, 0.74, 0.46]], false);
                     let cover = [0.12, 0.58, 0.94][tile.column.min(2)];
                     let area = (middle - 9.0, art - 5.5, middle + 14.0, art + 8.5);
-                    glass_piece(&mut canvas, p, area, 5.5, look.mood, cover);
+                    glass_piece(canvas, p, area, 5.5, look.mood, cover);
                     let (w, h) = ((area.2 - area.0) / 2.0, (area.3 - area.1) / 2.0);
-                    trace(&mut canvas, p, (area.0 + w, area.1 + h), &[frame((-w, -h, w, h), 5.2)], 1.1, WHITE, 0.62 * alpha);
+                    trace(canvas, p, (area.0 + w, area.1 + h), &[frame((-w, -h, w, h), 5.2)], 1.1, WHITE, 0.62 * alpha);
                 }
                 Art::Letter => {
                     let size = (12.0 + 2.6 * tile.column as f64) * p.scale;
                     let width = typeface.mask("字", false, size).width as f64;
                     let (x, y) = at(middle, art);
-                    typeface.text(&mut canvas, "字", false, size, (x - width / 2.0, y), false, 40.0 * p.scale, ink);
+                    typeface.text(canvas, "字", false, size, (x - width / 2.0, y), false, 40.0 * p.scale, ink);
                 }
                 Art::Dot => {
                     let radius = if tile.columns > 5 { 7.8 } else { 9.6 } + if selected { 0.9 } else { 0.0 };
                     match swatch.colors.first() {
-                        Some(colors) => bead(&mut canvas, p, (middle, art), radius, *colors, item.checked),
+                        Some(colors) => bead(canvas, p, (middle, art), radius, *colors, item.checked),
                         None => {
-                            trace(&mut canvas, p, (middle, art), &[arc((0.0, 0.0), radius - 0.7, 0.0, 360.0), vec![(-4.6, 4.6), (4.6, -4.6)]], 1.4, SECONDARY, 0.9);
-                            if item.checked { trace(&mut canvas, p, (middle, art), &[arc((0.0, 0.0), radius + 3.2, 0.0, 360.0)], 1.7, WHITE, 0.95); }
+                            trace(canvas, p, (middle, art), &[arc((0.0, 0.0), radius - 0.7, 0.0, 360.0), vec![(-4.6, 4.6), (4.6, -4.6)]], 1.4, SECONDARY, 0.9);
+                            if item.checked { trace(canvas, p, (middle, art), &[arc((0.0, 0.0), radius + 3.2, 0.0, 360.0)], 1.7, WHITE, 0.95); }
                         }
                     }
                 }
@@ -956,40 +912,40 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, light: Optio
                 let room = (right - left - 6.0) * p.scale;
                 let width = (typeface.mask(short(&item.label), false, size).width as f64).min(room * 0.99);
                 let (x, y) = at(middle, bottom - if tile.art == Art::Theme { 11.0 } else { 12.0 });
-                typeface.text(&mut canvas, short(&item.label), false, size, (x - width / 2.0, y), false, room, ink);
+                typeface.text(canvas, short(&item.label), false, size, (x - width / 2.0, y), false, room, ink);
             }
             continue;
         }
         let is_news = item.command == 17;
         let color = if !item.enabled { DISABLED } else if is_news { ACCENT } else { TEXT };
         let icon = if !item.enabled { DISABLED } else if is_news { ACCENT } else if selected { TEXT } else { SECONDARY };
-        if root { root_icon(&mut canvas, p, item, (25.0, y), icon); }
+        if root { root_icon(canvas, p, item, (25.0, y), icon); }
         let x = if root { 43.0 } else { 18.0 };
         let end = p.width - 18.0;
         let mut free = end;
         if !item.shortcut.is_empty() {
             let size = 11.0 * p.scale;
             let width = typeface.mask(&item.shortcut, false, size).width as f64 / p.scale;
-            rounded(&mut canvas, p, (end - width - 11.0, y - 8.5, end + 1.0, y + 8.5), 5.5, WHITE, (0.15, 0.11));
-            typeface.text(&mut canvas, &item.shortcut, false, size, at(end - 5.0, y), true, 40.0 * p.scale, icon);
+            rounded(canvas, p, (end - width - 11.0, y - 8.5, end + 1.0, y + 8.5), 5.5, WHITE, (0.15, 0.11));
+            typeface.text(canvas, &item.shortcut, false, size, at(end - 5.0, y), true, 40.0 * p.scale, icon);
             free -= width + 18.0;
         } else if item.child.is_some() {
-            chevron(&mut canvas, p, (end - 3.0, y), 1.0, icon, if selected { 0.95 } else { 0.6 });
+            chevron(canvas, p, (end - 3.0, y), 1.0, icon, if selected { 0.95 } else { 0.6 });
             free -= 14.0;
             if !item.value.is_empty() {
                 let size = 12.5 * p.scale;
                 let width = typeface.mask(&item.value, false, size).width as f64 / p.scale;
-                typeface.text(&mut canvas, &item.value, false, size, at(free, y), true, 112.0 * p.scale, QUIET);
+                typeface.text(canvas, &item.value, false, size, at(free, y), true, 112.0 * p.scale, QUIET);
                 free -= width.min(112.0) + 10.0;
             }
         } else if is_switch(item.command) {
-            switch(&mut canvas, p, (end + 1.0, y), item.checked, item.enabled);
+            switch(canvas, p, (end + 1.0, y), item.checked, item.enabled);
             free -= 38.0;
         } else if item.checked {
-            tick(&mut canvas, p, (end - 6.0, y), if item.enabled { ACCENT } else { DISABLED });
+            tick(canvas, p, (end - 6.0, y), if item.enabled { ACCENT } else { DISABLED });
             free -= 20.0;
         }
-        typeface.text(&mut canvas, &item.label, false, 14.0 * p.scale, at(x, y), false, (free - x).max(12.0) * p.scale, color);
+        typeface.text(canvas, &item.label, false, 14.0 * p.scale, at(x, y), false, (free - x).max(12.0) * p.scale, color);
     }
     let room = page.room(p.height);
     let max_scroll = page.last_scroll(room);
@@ -999,9 +955,8 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, light: Optio
         let travel = (room - 6.0).max(1.0);
         let thumb = (travel * room / page.total()).clamp(16.0_f64.min(travel), travel);
         let y = top + (travel - thumb) * nav.cursor().scroll as f64 / max_scroll as f64;
-        line(&mut canvas, p, (p.width - 3.6, y), (p.width - 3.6, y + thumb), 2.4, WHITE, 0.34);
+        line(canvas, p, (p.width - 3.6, y), (p.width - 3.6, y + thumb), 2.4, WHITE, 0.34);
     }
-    canvas
 }
 
 /// What is written on the glass, `shift` pixels to the side and only partly there yet.
@@ -1213,13 +1168,14 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
             if let Some((start, from)) = glided {
                 let t = since(start, GLIDING);
                 let to = chosen_area(&nav, placement, hovered);
+                let before = light;
                 light = to.map(|to| {
                     let e = eased(t);
                     let mid = |a: f64, b: f64| a + (b - a) * e;
                     (mid(from.0, to.0), mid(from.1, to.1), mid(from.2, to.2), mid(from.3, to.3))
                 });
                 if t >= 1.0 || to.is_none() { glided = None; light = to; }
-                full = paint(&nav, placement, typeface, light, look, &base);
+                relight(&mut full, before, &nav, placement, typeface, light, look, &base);
             }
             let ok = if let Some((start, side)) = turned {
                 let t = since(start, TURNING);
@@ -1499,6 +1455,31 @@ mod tests {
         assert_eq!(nav.cursor().scroll % 5, 0);
         nav.focus(Some(0));
         assert!(!nav.sideways(true), "left of the first leads back to the page before");
+    }
+
+    #[test]
+    fn moving_the_light_paints_the_same_picture_as_starting_over() {
+        let tile = |i: usize| Item { tile: Some(Tile { column: i % 4, columns: 4, height: 52.0, art: Art::Size }), ..action("大", 20 + i as u32, true) };
+        let mut items: Vec<Item> = (0..8).map(tile).collect();
+        items.extend((0..6).map(|i| action("刷新额度", 200 + i, true)));
+        items[2].checked = true;
+        items[9].checked = true;
+        let page = Page { title: "外观".into(), items };
+        for scale in [1.0, 1.25, 2.0] {
+            let p = Placement { left: 0, top: 0, width: 262.0, height: page.height(900.0), scale };
+            let mut typeface = Typography::new(std::slice::from_ref(&page));
+            let mut nav = Navigation::new(vec![Page { title: page.title.clone(), items: page.items.clone() }]);
+            nav.focus(Some(12));
+            let (look, base) = (Look::default(), surface(p, None, Mood::Blue));
+            let area = |t: f64| Some((7.0 + 60.0 * t, 40.0 + 260.0 * t * t, 255.0, 92.0 + 243.0 * t * t));
+            let mut light = area(0.0);
+            let mut picture = paint(&nav, p, &mut typeface, light, &look, &base);
+            for i in 1..=20 {
+                let before = std::mem::replace(&mut light, area(i as f64 / 20.0));
+                relight(&mut picture, before, &nav, p, &mut typeface, light, &look, &base);
+                assert!(picture.pixels == paint(&nav, p, &mut typeface, light, &look, &base).pixels, "{scale}, step {i}");
+            }
+        }
     }
 
     #[test]

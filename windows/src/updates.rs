@@ -190,7 +190,7 @@ fn public_version(internal: &str) -> String {
 
 /// The notes of this very version, which it carries along.
 pub fn own_notes() -> &'static str {
-    notes_for_version(include_str!("../../CHANGELOG.md"), &public_version(env!("CARGO_PKG_VERSION")))
+    notes_for_version(include_str!(concat!(env!("OUT_DIR"), "/changes.md")), &public_version(env!("CARGO_PKG_VERSION")))
 }
 
 fn notes_for_version<'a>(all: &'a str, version: &str) -> &'a str {
