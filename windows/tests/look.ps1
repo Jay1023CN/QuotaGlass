@@ -565,7 +565,7 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
     $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
     Same 'asked for an update without the API' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
     Start-Sleep 12; Same 'the released file is installed once more' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
-    $env:QUOTAGLASS_VERSION = '99.0.0'; $old = Start-Process $Program -PassThru; Start-Sleep 4; Same 'nothing newer' (Ask $old) '正在检查更新 / 已经是最新版 99.0.0'; Stop $old
+    $env:QUOTAGLASS_VERSION = '9999.1231.1'; $old = Start-Process $Program -PassThru; Start-Sleep 4; Same 'nothing newer' (Ask $old) '正在检查更新 / 已经是最新版 9999.1231.1'; Stop $old
     $env:QUOTAGLASS_VERSION = $null; $env:QUOTAGLASS_WITHOUT_API = $null
 }
 
