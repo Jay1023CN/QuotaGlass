@@ -1,1 +1,1 @@
-{"name":"quotaglass","version":"2026.1230.3","private":true,"type":"module","engines":{"node":">=20"},"scripts":{"lint:version":"node scripts/lint-version.mjs","test":"node --test tests/*.test.mjs","refresh":"node src/refresh.mjs","demo":"node src/refresh.mjs --demo"}}
+{"name":"quotaglass","version":"2026.1230.4","private":true,"type":"module","engines":{"node":">=20"},"scripts":{"lint:version":"node scripts/lint-version.mjs","test":"node --test tests/*.test.mjs","refresh":"node src/refresh.mjs","demo":"node src/refresh.mjs --demo"}}
