@@ -25,8 +25,8 @@ const PADDING: f64 = 7.0;
 const ROW: f64 = 34.0;
 const GAP: f64 = 13.0;
 const HEADER: f64 = 38.0;
-const TILE: f64 = 58.0;
-const WIDTH: f64 = 248.0;
+const HEADING: f64 = 29.0;
+const WIDTH: f64 = 262.0;
 /// The highlight sits this far inside the glass, so both corners share one center.
 const HIGHLIGHT: f64 = RADIUS - PADDING;
 
@@ -36,6 +36,8 @@ const QUIET: [f64; 3] = [0.70, 0.75, 0.88];
 const DISABLED: [f64; 3] = [0.53, 0.58, 0.72];
 const ACCENT: [f64; 3] = [0.62, 0.86, 1.0];
 const SWITCH: [f64; 3] = [0.25, 0.62, 1.0];
+/// The quiet part of a dial on light paper.
+const INK: [f64; 3] = [0.12, 0.14, 0.26];
 const WHITE: [f64; 3] = [1.0; 3];
 
 /// Pages slide this far, and everything that moves takes this long, in milliseconds.
@@ -48,7 +50,19 @@ const GLIDING: f64 = 90.0;
 #[derive(Default)]
 pub struct Look {
     pub mood: Mood,
-    pub swatches: HashMap<u32, Vec<[f64; 3]>>,
+    pub swatches: HashMap<u32, Swatch>,
+    /// The dials on the card from left to right: their colors, and how much is left from 0 to 1.
+    pub dials: Vec<([[f64; 3]; 2], f64)>,
+}
+
+#[derive(Clone, Default)]
+pub struct Swatch {
+    /// From deep to light. A theme has a pair for each of its three dials.
+    pub colors: Vec<[[f64; 3]; 2]>,
+    /// The glass it comes with.
+    pub mood: Option<Mood>,
+    /// Bare dials made for a light desktop, so they are shown on one.
+    pub bare: bool,
 }
 
 /// These change how the card looks or behaves and nothing else, so the menu stays open and the result shows at once.
@@ -76,15 +90,37 @@ struct Item {
     separator: bool,
     /// What a page is set to now, next to its name.
     value: String,
-    /// Which of how many tiles in one row.
-    tile: Option<(usize, usize)>,
+    tile: Option<Tile>,
+}
+
+/// A choice shown as a picture, next to others in the same row.
+#[derive(Clone, Copy, Debug)]
+struct Tile { column: usize, columns: usize, height: f64, art: Art }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Art { Layout, Theme, Slot, Orb, Size, Glass, Letter, Dot }
+
+impl Art {
+    /// How many stand next to each other, and how high they are.
+    fn grid(self, count: usize) -> (usize, f64) {
+        match self {
+            Art::Layout => (count, 60.0),
+            Art::Theme => (2, 77.0),
+            Art::Slot | Art::Glass => (count, 54.0),
+            Art::Orb | Art::Size | Art::Letter => (count, 52.0),
+            Art::Dot => (if count > 16 { 5 } else { 8 }, if count > 16 { 38.0 } else { 33.0 }),
+        }
+    }
+    /// Only a small round color. Its name stands in the header while it is chosen.
+    fn is_nameless(self) -> bool { self == Art::Dot }
 }
 
 impl Item {
     fn height(&self) -> f64 {
         match self.tile {
-            Some((0, _)) => TILE,
+            Some(t) if t.column == 0 => t.height,
             Some(_) => 0.0,
+            None if self.separator && !self.label.is_empty() => HEADING,
             None if self.separator => GAP,
             None => ROW,
         }
@@ -135,20 +171,78 @@ unsafe fn read_page(menu: HMENU, title: String, pages: &mut Vec<Page>) -> Option
     Some(page)
 }
 
-/// The layouts stand in the first page itself, one click away, and each page says what it is set to.
+/// What can be seen is shown as pictures, and as few pages deep as there is room for. Each remaining page says what it is set to.
 fn arrange(pages: &mut [Page]) {
     let set: Vec<String> = pages.iter().map(|p| {
         let chosen = p.items.iter().find(|i| i.checked && !is_switch(i.command)).map_or("", |i| &i.label);
-        chosen.split('（').next().unwrap_or_default().split(" · ").next().unwrap_or_default().to_owned()
+        short(chosen).to_owned()
     }).collect();
     for item in pages.iter_mut().flat_map(|p| &mut p.items) {
         if let Some(child) = item.child { item.value = set[child].clone(); }
     }
-    let Some(at) = pages[0].items.iter().position(|i| i.child.is_some() && i.label == "布局") else { return };
-    let mut tiles = std::mem::take(&mut pages[pages[0].items[at].child.unwrap()].items);
-    let count = tiles.len();
-    for (i, tile) in tiles.iter_mut().enumerate() { tile.tile = Some((i, count)); }
-    pages[0].items.splice(at..=at, tiles);
+    for page in pages.iter_mut() {
+        let mut art = match page.items.first().map_or(0, |i| i.command) {
+            80 => Art::Theme,
+            c if c >= 100 => Art::Dot,
+            _ => continue,
+        };
+        // Colors are one field, without lines through it.
+        if art == Art::Dot { page.items.retain(|i| !i.separator); }
+        let commands: Vec<u32> = page.items.iter().map(|i| i.command).collect();
+        let part = |range: std::ops::RangeInclusive<u32>| commands.iter().filter(|c| range.contains(c)).count();
+        let (themes, slots) = (part(80..=89), part(90..=92));
+        let (mut index, count) = (0, commands.len());
+        for item in &mut page.items {
+            if item.separator || item.child.is_some() { continue }
+            if item.command == 90 { (art, index) = (Art::Slot, 0); }
+            let count = match art { Art::Theme => themes, Art::Slot => slots, _ => count };
+            lay(item, art, index, count);
+            index += 1;
+        }
+    }
+    hoist(pages, 0, "布局", Art::Layout, false);
+    for (name, art) in [("组件大小", Art::Size), ("背景", Art::Orb), ("玻璃", Art::Glass)] {
+        if let Some(page) = pages.iter().position(|p| p.title == "外观") { hoist(pages, page, name, art, true); }
+    }
+    if let Some(page) = pages.iter().position(|p| p.title == "字体") {
+        hoist(pages, page, "字体大小", Art::Letter, true);
+        hoist(pages, page, "字体颜色", Art::Dot, true);
+    }
+    // What is seen goes first, then the pages that lead further.
+    if let Some(page) = pages.iter_mut().find(|p| p.title == "外观") {
+        let (mut further, mut here): (Vec<Item>, Vec<Item>) = std::mem::take(&mut page.items).into_iter().partition(|i| i.child.is_some());
+        if !further.is_empty() && !here.is_empty() { here.push(Item { separator: true, ..Default::default() }); }
+        here.append(&mut further);
+        page.items = here;
+    }
+}
+
+/// Without what a name adds in brackets or behind a point.
+fn short(name: &str) -> &str {
+    let name = name.split('（').next().unwrap_or_default();
+    name.split(" · ").next().unwrap_or_default()
+}
+
+fn lay(item: &mut Item, art: Art, index: usize, count: usize) {
+    let (columns, height) = art.grid(count);
+    item.tile = Some(Tile { column: index % columns, columns, height, art });
+}
+
+/// Put the choices of a page where the way to it was.
+fn hoist(pages: &mut [Page], page: usize, name: &str, art: Art, titled: bool) {
+    let Some(at) = pages[page].items.iter().position(|i| i.child.is_some() && i.label == name) else { return };
+    let mut items = std::mem::take(&mut pages[pages[page].items[at].child.unwrap()].items);
+    if art == Art::Dot { items.retain(|i| !i.separator); }
+    let count = items.iter().filter(|i| !i.separator && !is_switch(i.command)).count();
+    let mut index = 0;
+    for item in items.iter_mut().filter(|i| !i.separator && !is_switch(i.command)) {
+        lay(item, art, index, count);
+        index += 1;
+    }
+    // A line between pictures and the switch that belongs to them would only part them.
+    items.retain(|i| !i.separator);
+    if titled { items.insert(0, Item { separator: true, label: name.to_owned(), ..Default::default() }); }
+    pages[page].items.splice(at..=at, items);
 }
 
 impl Page {
@@ -172,15 +266,32 @@ impl Page {
             first -= 1;
             used += self.items[first].height();
         }
+        // Never in the middle of a row.
+        while self.items.get(first).is_some_and(|i| i.tile.is_some_and(|t| t.column > 0)) { first += 1; }
         first.min(self.items.len().saturating_sub(1))
+    }
+    /// The first item in the row of this one.
+    fn row_start(&self, index: usize) -> usize {
+        index - self.items[index].tile.map_or(0, |t| t.column)
+    }
+    /// Every row that can be chosen from.
+    fn rows(&self) -> Vec<std::ops::Range<usize>> {
+        let mut rows: Vec<std::ops::Range<usize>> = Vec::new();
+        for (i, item) in self.items.iter().enumerate().filter(|(_, i)| !i.separator) {
+            match rows.last_mut() {
+                Some(row) if item.tile.is_some_and(|t| t.column > 0) => row.end = i + 1,
+                _ => rows.push(i..i + 1),
+            }
+        }
+        rows
     }
     /// From left to right, inside the highlight.
     fn across(&self, index: usize, width: f64) -> (f64, f64) {
         let whole = width - 2.0 * PADDING;
         match self.items[index].tile {
-            Some((i, count)) => {
-                let each = whole / count as f64;
-                (PADDING + each * i as f64, PADDING + each * (i + 1) as f64)
+            Some(t) => {
+                let each = whole / t.columns as f64;
+                (PADDING + each * t.column as f64, PADDING + each * (t.column + 1) as f64)
             }
             None => (PADDING, PADDING + whole),
         }
@@ -192,8 +303,8 @@ impl Page {
         for (index, item) in self.items.iter().enumerate().skip(from) {
             let bottom = y + item.height();
             if bottom > end { break }
-            if item.tile.is_some_and(|(i, _)| i > 0) {
-                shown.push((index, y - TILE, y));
+            if let Some(t) = item.tile.filter(|t| t.column > 0) {
+                shown.push((index, y - t.height, y));
                 continue;
             }
             shown.push((index, y, bottom));
@@ -227,29 +338,33 @@ impl Navigation {
     fn focus(&mut self, focus: Option<usize>) { self.stack.last_mut().unwrap().focus = focus; }
     fn moved(&mut self, backwards: bool, edge: bool, height: f64) {
         let current = self.cursor();
-        // A row of tiles is one step: the one in use, or else the first.
-        let items = &self.current().items;
-        let used = items.iter().position(|i| i.tile.is_some() && i.checked).or_else(|| items.iter().position(|i| i.tile.is_some()));
-        let options: Vec<_> = items.iter().enumerate()
-            .filter(|(i, row)| !row.separator && (row.tile.is_none() || Some(*i) == used)).map(|(i, _)| i).collect();
-        if options.is_empty() { return }
-        let from = current.focus.map(|f| if items[f].tile.is_some() { used.unwrap() } else { f });
-        let at = from.and_then(|f| options.iter().position(|i| *i == f));
+        let page = self.current();
+        let rows = page.rows();
+        if rows.is_empty() { return }
+        let at = current.focus.and_then(|f| rows.iter().position(|row| row.contains(&f)));
         let next = if edge || at.is_none() {
-            if backwards { options.len() - 1 } else { 0 }
+            if backwards { rows.len() - 1 } else { 0 }
         } else {
-            (at.unwrap() + if backwards { options.len() - 1 } else { 1 }) % options.len()
+            (at.unwrap() + if backwards { rows.len() - 1 } else { 1 }) % rows.len()
         };
-        self.focus(Some(options[next]));
+        let row = rows[next].clone();
+        // Straight on within a field of pictures. Coming from outside, to the one in use.
+        let within = at.is_some_and(|a| rows[a].start.abs_diff(row.start) > 0 && page.items[row.start].tile.is_some()
+            && page.items[rows[a].start].tile.is_some() && (rows[a].end == row.start || row.end == rows[a].start));
+        let column = current.focus.filter(|_| within).map_or(0, |f| f - page.row_start(f));
+        let used = row.clone().find(|i| !within && page.items[*i].tile.is_some() && page.items[*i].checked);
+        self.focus(Some(used.unwrap_or((row.start + column).min(row.end - 1))));
         self.reveal(height);
     }
-    /// Along a row of tiles. False when the focus is somewhere else.
+    /// Through a field of tiles, on into its next row. False where that leads nowhere, or the focus is somewhere else.
     fn sideways(&mut self, backwards: bool) -> bool {
         let Some(focus) = self.cursor().focus else { return false };
-        let Some((i, count)) = self.current().items[focus].tile else { return false };
-        if backwards && i > 0 { self.focus(Some(focus - 1)) }
-        if !backwards && i + 1 < count { self.focus(Some(focus + 1)) }
-        true
+        let items = &self.current().items;
+        if items[focus].tile.is_none() { return false }
+        let next = if backwards { focus.checked_sub(1) } else { Some(focus + 1) };
+        let next = next.filter(|n| items.get(*n).is_some_and(|i| i.tile.is_some()));
+        if next.is_some() { self.focus(next); }
+        next.is_some() || !backwards
     }
     /// Back to the page that was open before the menu was read again.
     fn resume(&mut self, path: &[(String, Cursor)]) {
@@ -272,15 +387,19 @@ impl Navigation {
         let Some(focus) = current.focus else { return };
         let page = self.current();
         let room = page.room(height);
-        let mut scroll = current.scroll.min(focus);
+        let mut scroll = page.row_start(current.scroll.min(focus));
         while scroll < focus && page.shown(scroll, room).last().is_none_or(|(i, _, _)| *i < focus) {
             scroll += 1;
+            while page.items[scroll].tile.is_some_and(|t| t.column > 0) && scroll < focus { scroll += 1; }
         }
+        scroll = page.row_start(scroll);
+        // The name above the first row comes into sight with it.
+        if scroll == 1 && page.items[0].separator { scroll = 0; }
         self.stack.last_mut().unwrap().scroll = scroll.min(page.last_scroll(room));
     }
     fn scroll(&mut self, steps: i32, height: f64) {
         let max = self.current().last_scroll(self.current().room(height));
-        let next = (self.cursor().scroll as i32 + steps).clamp(0, max as i32) as usize;
+        let next = self.current().row_start((self.cursor().scroll as i32 + steps).clamp(0, max as i32) as usize);
         if next != self.cursor().scroll {
             let current = self.stack.last_mut().unwrap();
             current.scroll = next;
@@ -292,7 +411,10 @@ impl Navigation {
         if item.separator || !item.enabled { return Selection::None }
         if let Some(child) = item.child {
             self.focus(Some(index));
-            self.stack.push(Cursor { page: child, focus: self.pages[child].first(), scroll: 0 });
+            let page = &self.pages[child];
+            // On a field of pictures it starts with the one in use, if that is in the first row.
+            let used = page.rows().first().and_then(|row| row.clone().find(|i| page.items[*i].tile.is_some() && page.items[*i].checked));
+            self.stack.push(Cursor { page: child, focus: used.or(page.first()), scroll: 0 });
             Selection::Page
         } else if !child_only && item.command > 0 {
             Selection::Command(item.command)
@@ -396,17 +518,6 @@ fn glow(mood: Mood) -> [[f64; 3]; 2] {
     }
 }
 
-/// A mood as one color, light enough to tell from the others on the menu itself.
-pub fn swatch(mood: Mood) -> [f64; 3] {
-    match mood {
-        Mood::Blue => [0.24, 0.55, 1.0],
-        Mood::Purple => [0.60, 0.40, 1.0],
-        Mood::Orange => [1.0, 0.52, 0.28],
-        Mood::Deep => [0.13, 0.22, 0.55],
-        Mood::Sakura => [0.95, 0.62, 0.78],
-    }
-}
-
 /// Real per-pixel rounded opacity and soft shadow, using the same continuous
 /// outline and premultiplied BGRA composition as the quota card.
 fn surface(p: Placement, frost: Option<&Frost>, mood: Mood) -> Canvas {
@@ -431,14 +542,17 @@ fn surface(p: Placement, frost: Option<&Frost>, mood: Mood) -> Canvas {
                 if shadow > 0.0 { canvas.blend(col, row, [0.008, 0.010, 0.035], shadow); }
             }
             if cover <= 0.0 { continue }
+            // Thick glass bends what lies behind it at its edge, and there it is clearest.
+            let turn = (1.0 - inside / 13.0).clamp(0.0, 1.0).powi(2);
+            let (sx, sy) = (x - normal.0 * 26.0 * turn, y - normal.1 * 26.0 * turn);
             let behind = frost.and_then(|f| f.picture.as_ref().map(|b| {
-                b.sample((left - f.origin.0) as f64 / p.scale + x + margin / p.scale,
-                         (top - f.origin.1) as f64 / p.scale + y + margin / p.scale)
+                b.sample((left - f.origin.0) as f64 / p.scale + sx + margin / p.scale,
+                         (top - f.origin.1) as f64 / p.scale + sy + margin / p.scale)
             })).unwrap_or([0.20, 0.24, 0.36]);
             let down = (0.82 * y / p.height.max(1.0) + 0.18 * x / p.width.max(1.0)).clamp(0.0, 1.0);
             let body = std::array::from_fn(|i| {
                 let own = above[i] + (below[i] - above[i]) * down;
-                own + (behind[i] - own) * 0.14
+                own + (behind[i] - own) * (0.15 + 0.22 * turn)
             });
             canvas.blend(col, row, body, cover);
             // Light falls in from the top and thins out over a few rows.
@@ -447,11 +561,13 @@ fn surface(p: Placement, frost: Option<&Frost>, mood: Mood) -> Canvas {
             canvas.blend(col, row, first, 0.34 * near(0.0, 0.0, 230.0) * cover);
             canvas.blend(col, row, second, 0.30 * near(p.width, p.height, 260.0) * cover);
             canvas.blend(col, row, WHITE, 0.055 * (1.0 - y / 90.0).clamp(0.0, 1.0).powi(2) * cover);
-            // One soft line of light around it, brightest at the upper left and answered at the lower right.
+            // One soft line of light around it, brightest at the upper left and answered at the lower right,
+            // and a wider one inside where the glass turns away.
             let facing = -normal.0 * 0.55 - normal.1 * 0.84;
-            let shine = if facing > 0.0 { 0.35 + 0.65 * facing } else { 0.35 - 0.25 * facing };
-            let rim = 0.46 * shine * (1.0 - (inside * p.scale - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0) * cover;
-            canvas.blend(col, row, [0.90, 0.94, 1.0], rim);
+            let shine = if facing > 0.0 { 0.30 + 0.70 * facing.powi(2) } else { 0.30 + 0.32 * facing * facing };
+            canvas.blend(col, row, [0.86, 0.93, 1.0], 0.15 * turn.powi(2) * shine * cover);
+            let rim = 0.62 * shine * (1.0 - (inside * p.scale - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0) * cover;
+            canvas.blend(col, row, [0.92, 0.96, 1.0], rim);
         }
     }
     canvas
@@ -592,20 +708,88 @@ fn root_icon(canvas: &mut Canvas, p: Placement, item: &Item, center: (f64, f64),
         (9, _) => vec![vec![(0.0, -6.8), (0.0, -0.6)], arc((0.0, 0.4), 6.0, -52.0, 232.0)],
         _ => return,
     };
+    // A closed shape has a little body, so the drawings carry as much weight as the words beside them.
+    for path in paths.iter().filter(|path| path.len() > 8 && path.first().zip(path.last()).is_some_and(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < 0.01)) {
+        let point = |(x, y): &(f64, f64)| (p.margin() as f64 + (center.0 + x) * p.scale, p.margin() as f64 + (center.1 + y) * p.scale);
+        canvas.fill(&path.iter().map(point).collect::<Vec<_>>(), color, 0.20);
+    }
     trace(canvas, p, center, &paths, 1.4, color, 1.0);
 }
 
-/// A layout as it looks on the desktop, small.
-fn layout_icon(canvas: &mut Canvas, p: Placement, command: u32, center: (f64, f64), color: [f64; 3], alpha: f64) {
-    let ring = |x: f64, y: f64, radius: f64| arc((x, y), radius, 0.0, 360.0);
-    let paths = match command {
-        10 => vec![ring(-16.0, 0.0, 5.8), ring(0.0, 0.0, 5.8), ring(16.0, 0.0, 5.8)],
-        11 => [-16.0, 0.0, 16.0].map(|x| arc((x, 2.0), 6.2, 170.0, 370.0)).to_vec(),
-        _ => vec![ring(-8.0, 0.0, 8.6), ring(11.0, -5.0, 3.4), ring(11.0, 5.0, 3.4)],
-    };
-    for (path, own) in paths.iter().zip([[0.38, 0.74, 1.0], [1.0, 0.62, 0.40], [0.75, 0.60, 1.0]]) {
-        trace(canvas, p, center, std::slice::from_ref(path), 2.0, if color == DISABLED { color } else { own }, alpha);
+fn mixed(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) }
+
+/// A dial, small: the whole way round it quiet, and what is left of it lit, from deep to light like the real one.
+fn dial(canvas: &mut Canvas, p: Placement, center: (f64, f64), radius: f64, (from, sweep): (f64, f64), weight: f64,
+    ([deep, light], left): ([[f64; 3]; 2], f64), quiet: [f64; 3], alpha: f64) {
+    trace(canvas, p, center, &[arc((0.0, 0.0), radius, from, from + sweep)], weight, quiet, 0.17 * alpha);
+    let lit = sweep * left.clamp(0.0, 1.0);
+    if lit < 1.0 { return }
+    // It shines on dark glass. On paper that would only be a smudge.
+    if quiet == WHITE { trace(canvas, p, center, &[arc((0.0, 0.0), radius, from, from + lit)], weight * 2.6, deep, 0.17 * alpha); }
+    let steps = (lit / 24.0).ceil();
+    for i in 0..steps as usize {
+        let at = |i: f64| from + lit * i / steps;
+        let color = mixed(deep, light, (i as f64 + 0.5) / steps * 0.85 + 0.15);
+        trace(canvas, p, center, &[arc((0.0, 0.0), radius, at(i as f64), at(i as f64 + 1.0))], weight, color, alpha);
     }
+}
+
+/// A layout as it looks on the desktop, with as much left on each dial as there is now.
+fn layout_art(canvas: &mut Canvas, p: Placement, command: u32, (x, y): (f64, f64), dials: &[([[f64; 3]; 2], f64)], alpha: f64) {
+    const ROUND: (f64, f64) = (-90.0, 360.0);
+    let places: [(f64, f64, f64, (f64, f64)); 3] = match command {
+        10 => [-20.0, 0.0, 20.0].map(|dx| (dx, 0.0, 7.2, ROUND)),
+        11 => [-20.0, 0.0, 20.0].map(|dx| (dx, 3.0, 7.6, (170.0, 200.0))),
+        _ => [(-9.0, 0.0, 10.4, ROUND), (14.0, -6.0, 4.2, ROUND), (14.0, 6.0, 4.2, ROUND)],
+    };
+    for ((dx, dy, radius, turn), dial_) in places.into_iter().zip(dials) {
+        dial(canvas, p, (x + dx, y + dy), radius, turn, if radius < 5.0 { 2.0 } else { 2.5 }, *dial_, WHITE, alpha);
+    }
+}
+
+/// A piece of the glass itself in one of its moods.
+fn glass_piece(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f64, f64, f64, f64), radius: f64, mood: Mood, alpha: f64) {
+    let outline = Outline::new((right - left, bottom - top), radius);
+    let m = p.margin() as f64;
+    let ([above, below], [first, second]) = (shade(mood), glow(mood));
+    let (wide, high) = (right - left, bottom - top);
+    for y in ((top * p.scale + m).floor() as usize)..((bottom * p.scale + m).ceil() as usize).min(canvas.height) {
+        for x in ((left * p.scale + m).floor() as usize)..((right * p.scale + m).ceil() as usize).min(canvas.width) {
+            let (px, py) = ((x as f64 + 0.5 - m) / p.scale - left, (y as f64 + 0.5 - m) / p.scale - top);
+            let (inside, normal) = outline.at(px, py);
+            let cover = (inside * p.scale + 0.5).clamp(0.0, 1.0) * alpha;
+            if cover <= 0.0 { continue }
+            let (u, v) = (px / wide, py / high);
+            let body = mixed(above, below, 0.6 * v + 0.4 * u);
+            let near = |a: f64, b: f64| (1.0 - ((u - a).powi(2) + (v - b).powi(2)) / 1.1).max(0.0).powi(2);
+            let body = mixed(mixed(body, first, 0.72 * near(0.05, 0.0)), second, 0.60 * near(1.0, 1.0));
+            canvas.blend(x, y, body, cover);
+            let facing = -normal.0 * 0.55 - normal.1 * 0.84;
+            let shine = if facing > 0.0 { 0.28 + 0.6 * facing * facing } else { 0.28 };
+            let rim = (1.0 - (inside * p.scale - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0);
+            canvas.blend(x, y, WHITE, shine * rim * cover);
+        }
+    }
+}
+
+/// A round of color with light on its upper left. In use, it wears a ring.
+fn bead(canvas: &mut Canvas, p: Placement, (x, y): (f64, f64), radius: f64, [deep, light]: [[f64; 3]; 2], chosen: bool) {
+    let m = p.margin() as f64;
+    let (cx, cy, r) = (x * p.scale + m, y * p.scale + m, radius * p.scale);
+    for row in ((cy - r - 1.0).max(0.0) as usize)..((cy + r + 2.0) as usize).min(canvas.height) {
+        for column in ((cx - r - 1.0).max(0.0) as usize)..((cx + r + 2.0) as usize).min(canvas.width) {
+            let (dx, dy) = ((column as f64 + 0.5 - cx) / r, (row as f64 + 0.5 - cy) / r);
+            let far = dx.hypot(dy);
+            let cover = ((1.0 - far) * r + 0.5).clamp(0.0, 1.0);
+            if cover <= 0.0 { continue }
+            canvas.blend(column, row, mixed(light, deep, ((dx * 0.55 + dy * 0.84) * 0.5 + 0.5).clamp(0.0, 1.0)), cover);
+            let spot = (1.0 - ((dx + 0.34).powi(2) + (dy + 0.44).powi(2)) / 0.42).max(0.0).powi(2);
+            canvas.blend(column, row, WHITE, 0.34 * spot * cover);
+            let rim = (1.0 - ((1.0 - far) * r - 0.5).abs() / p.scale.max(1.0)).clamp(0.0, 1.0);
+            canvas.blend(column, row, WHITE, 0.30 * rim * cover);
+        }
+    }
+    if chosen { trace(canvas, p, (x, y), &[arc((0.0, 0.0), radius + 3.2, 0.0, 360.0)], 1.7, WHITE, 0.95); }
 }
 
 fn chevron(canvas: &mut Canvas, p: Placement, center: (f64, f64), direction: f64, color: [f64; 3], alpha: f64) {
@@ -626,17 +810,10 @@ fn switch(canvas: &mut Canvas, p: Placement, (right, y): (f64, f64), on: bool, e
     line(canvas, p, (knob, y), (knob, y), 14.0, WHITE, if on { share } else { 0.92 * share });
 }
 
-/// The colors a choice brings, overlapping a little. A choice without its own has an empty ring.
-fn dots(canvas: &mut Canvas, p: Placement, (left, y): (f64, f64), colors: &[[f64; 3]], around: [f64; 3]) {
-    if colors.is_empty() {
-        trace(canvas, p, (left + 6.5, y), &[arc((0.0, 0.0), 5.8, 0.0, 360.0)], 1.3, QUIET, 0.8);
-    }
-    for (i, color) in colors.iter().enumerate() {
-        let x = left + 6.5 + 8.5 * i as f64;
-        if i > 0 { line(canvas, p, (x, y), (x, y), 16.0, around, 1.0); }
-        line(canvas, p, (x, y), (x, y), 13.0, WHITE, 0.40);
-        line(canvas, p, (x, y), (x, y), 11.6, *color, 1.0);
-    }
+/// The one in use wears a frame.
+fn frame_line(canvas: &mut Canvas, p: Placement, (left, top, right, bottom): (f64, f64, f64, f64), radius: f64) {
+    let (w, h) = ((right - left) / 2.0, (bottom - top) / 2.0);
+    trace(canvas, p, (left + w, top + h), &[frame((-w, -h, w, h), radius)], 1.6, WHITE, 0.95);
 }
 
 fn hit(nav: &Navigation, p: Placement, at: POINT) -> Hit {
@@ -668,51 +845,126 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, light: Optio
     let root = page.header() == 0.0;
     let at = |x, y| (p.margin() as f64 + x * p.scale, p.margin() as f64 + y * p.scale);
     let shown = page.shown(nav.cursor().scroll, page.room(p.height));
-    // The tiles lie together in a shallow bed.
-    if let Some((_, top, bottom)) = shown.iter().find(|(i, _, _)| page.items[*i].tile.is_some()) {
-        rounded(&mut canvas, p, (PADDING, *top, p.width - PADDING, *bottom), HIGHLIGHT, [0.0, 0.01, 0.10], (0.17, 0.12));
+    // Pictures that belong together lie in one shallow bed.
+    let mut beds: Vec<(f64, f64)> = Vec::new();
+    for (_, top, bottom) in shown.iter().filter(|(i, _, _)| page.items[*i].tile.is_some_and(|t| t.column == 0 && t.art != Art::Theme)) {
+        match beds.last_mut() {
+            Some(bed) if (bed.1 - top).abs() < 0.01 => bed.1 = *bottom,
+            _ => beds.push((*top, *bottom)),
+        }
+    }
+    for (top, bottom) in beds {
+        rounded(&mut canvas, p, (PADDING, top, p.width - PADDING, bottom), HIGHLIGHT, [0.0, 0.01, 0.10], (0.19, 0.13));
     }
     if let Some(area) = light { highlight(&mut canvas, p, area, 1.0); }
     if !root {
         let y = PADDING + (HEADER - 4.0) / 2.0;
         chevron(&mut canvas, p, (22.0, y), -1.0, SECONDARY, 1.0);
         typeface.text(&mut canvas, &page.title, true, 14.5 * p.scale, at(37.0, y), false, (p.width - 54.0) * p.scale, TEXT);
+        // Colors have no names of their own below. The one under the pointer is told here, or else the one in use.
+        let nameless = |i: &&Item| i.tile.is_some_and(|t| t.art.is_nameless());
+        let told = nav.cursor().focus.map(|f| &page.items[f]).filter(nameless).or_else(|| page.items.iter().find(|i| nameless(i) && i.checked));
+        if let Some(item) = told {
+            typeface.text(&mut canvas, &item.label, false, 12.5 * p.scale, at(p.width - 18.0, y), true, 110.0 * p.scale, QUIET);
+        }
     }
-    // Names stand in one column, behind the widest row of colors on the page.
-    let colors = |item: &Item| look.swatches.get(&item.command).filter(|_| item.child.is_none());
-    let most = page.items.iter().filter_map(colors).map(Vec::len).max();
-    let indent = most.map_or(0.0, |n| 13.0 + 8.5 * n.saturating_sub(1) as f64 + 11.0);
-    let around = { let [a, b] = shade(look.mood); std::array::from_fn(|i| (a[i] + b[i]) / 2.0) };
     for (i, top, bottom) in shown {
         let item = &page.items[i];
         let y = (top + bottom) / 2.0;
         if item.separator {
-            // The bed of the tiles already sets them apart.
-            let beside = |i: usize| page.items.get(i).is_some_and(|i| i.tile.is_some());
+            if !item.label.is_empty() {
+                typeface.text(&mut canvas, &item.label, false, 11.5 * p.scale, at(18.0, y + 3.0), false, (p.width - 36.0) * p.scale, QUIET);
+                continue;
+            }
+            // The bed of the pictures already sets them apart.
+            let beside = |i: usize| page.items.get(i).is_some_and(|i| i.tile.is_some_and(|t| t.art == Art::Layout));
             if beside(i + 1) || i > 0 && beside(i - 1) { continue }
             line(&mut canvas, p, (18.0, y), (p.width - 18.0, y), 1.0, WHITE, 0.09);
             continue;
         }
         let selected = nav.cursor().focus == Some(i);
-        if item.tile.is_some() {
+        if let Some(tile) = item.tile {
             let (left, right) = page.across(i, p.width);
             let middle = (left + right) / 2.0;
-            let (color, alpha) = if !item.enabled { (DISABLED, 0.6) } else if item.checked { (ACCENT, 1.0) } else { (SECONDARY, if selected { 0.95 } else { 0.76 }) };
-            if item.checked { highlight(&mut canvas, p, (left, top, right, bottom), if selected { 0.6 } else { 0.9 }); }
-            layout_icon(&mut canvas, p, item.command, (middle, top + 22.0), color, alpha);
-            let size = 11.5 * p.scale;
-            let width = typeface.mask(&item.label, false, size).width as f64;
-            let color = if !item.enabled { DISABLED } else if item.checked || selected { TEXT } else { SECONDARY };
-            let (x, y) = at(middle, top + 44.0);
-            typeface.text(&mut canvas, &item.label, false, size, (x - width / 2.0, y), false, (right - left - 4.0) * p.scale, color);
+            let marks_itself = matches!(tile.art, Art::Dot | Art::Theme);
+            if item.checked && !marks_itself { highlight(&mut canvas, p, (left, top, right, bottom), if selected { 0.6 } else { 0.9 }); }
+            let alpha = if !item.enabled { 0.35 } else if item.checked || selected { 1.0 } else { 0.80 };
+            let ink = if !item.enabled { DISABLED } else if item.checked || selected { TEXT } else { SECONDARY };
+            let swatch = look.swatches.get(&item.command).cloned().unwrap_or_default();
+            let art = top + (bottom - top - if tile.art.is_nameless() { 0.0 } else { 17.0 }) / 2.0 + if tile.art.is_nameless() { 0.0 } else { 1.5 };
+            match tile.art {
+                Art::Layout => layout_art(&mut canvas, p, item.command, (middle, art), &look.dials, alpha),
+                Art::Theme => {
+                    let piece = (left + 6.0, top + 6.0, right - 6.0, bottom - 22.0);
+                    let mood = swatch.mood.unwrap_or_default();
+                    if swatch.bare {
+                        let paper = mixed(glow(mood)[0], WHITE, 0.86);
+                        rounded(&mut canvas, p, piece, 10.0, paper, (0.95, 0.86));
+                    } else {
+                        glass_piece(&mut canvas, p, piece, 10.0, mood, 1.0);
+                    }
+                    for (n, colors) in swatch.colors.iter().enumerate() {
+                        let level = look.dials.get(n).map_or(0.7, |d| d.1.max(0.3));
+                        dial(&mut canvas, p, (middle + 27.0 * (n as f64 - 1.0), (piece.1 + piece.3) / 2.0), 8.8, (-90.0, 360.0), 2.9, (*colors, level), if swatch.bare { INK } else { WHITE }, 1.0);
+                    }
+                    if item.checked { frame_line(&mut canvas, p, (piece.0 - 2.6, piece.1 - 2.6, piece.2 + 2.6, piece.3 + 2.6), 12.6); }
+                }
+                Art::Slot => {
+                    if swatch.colors.is_empty() {
+                        trace(&mut canvas, p, (middle, art), &[vec![(-4.5, 0.0), (4.5, 0.0)], vec![(0.0, -4.5), (0.0, 4.5)]], 1.5, QUIET, 0.6);
+                    }
+                    for (n, colors) in swatch.colors.iter().enumerate() {
+                        dial(&mut canvas, p, (middle + 18.0 * (n as f64 - 1.0), art), 6.0, (-90.0, 360.0), 2.3, (*colors, 0.75), WHITE, alpha);
+                    }
+                }
+                Art::Orb => glass_piece(&mut canvas, p, (middle - 11.5, art - 11.5, middle + 11.5, art + 11.5), 11.5, swatch.mood.unwrap_or_default(), if item.enabled { 1.0 } else { 0.4 }),
+                Art::Size => {
+                    let grow = 0.62 + 0.20 * tile.column as f64;
+                    let (w, h) = (13.0 * grow, 7.6 * grow);
+                    rounded(&mut canvas, p, (middle - w, art - h, middle + w, art + h), 4.4 * grow, WHITE, (0.20 * alpha, 0.10 * alpha));
+                    trace(&mut canvas, p, (middle, art), &[frame((-w, -h, w, h), 4.0 * grow)], 1.4, ink, alpha);
+                }
+                Art::Glass => {
+                    // The same bright round behind each, seen through ever more glass.
+                    let round = (middle - 6.5, art - 2.5);
+                    bead(&mut canvas, p, round, 7.0, [[0.98, 0.45, 0.30], [1.0, 0.74, 0.46]], false);
+                    let cover = [0.12, 0.58, 0.94][tile.column.min(2)];
+                    let area = (middle - 9.0, art - 5.5, middle + 14.0, art + 8.5);
+                    glass_piece(&mut canvas, p, area, 5.5, look.mood, cover);
+                    let (w, h) = ((area.2 - area.0) / 2.0, (area.3 - area.1) / 2.0);
+                    trace(&mut canvas, p, (area.0 + w, area.1 + h), &[frame((-w, -h, w, h), 5.2)], 1.1, WHITE, 0.62 * alpha);
+                }
+                Art::Letter => {
+                    let size = (12.0 + 2.6 * tile.column as f64) * p.scale;
+                    let width = typeface.mask("字", false, size).width as f64;
+                    let (x, y) = at(middle, art);
+                    typeface.text(&mut canvas, "字", false, size, (x - width / 2.0, y), false, 40.0 * p.scale, ink);
+                }
+                Art::Dot => {
+                    let radius = if tile.columns > 5 { 7.8 } else { 9.6 } + if selected { 0.9 } else { 0.0 };
+                    match swatch.colors.first() {
+                        Some(colors) => bead(&mut canvas, p, (middle, art), radius, *colors, item.checked),
+                        None => {
+                            trace(&mut canvas, p, (middle, art), &[arc((0.0, 0.0), radius - 0.7, 0.0, 360.0), vec![(-4.6, 4.6), (4.6, -4.6)]], 1.4, SECONDARY, 0.9);
+                            if item.checked { trace(&mut canvas, p, (middle, art), &[arc((0.0, 0.0), radius + 3.2, 0.0, 360.0)], 1.7, WHITE, 0.95); }
+                        }
+                    }
+                }
+            }
+            if !tile.art.is_nameless() {
+                let size = 11.5 * p.scale;
+                let room = (right - left - 6.0) * p.scale;
+                let width = (typeface.mask(short(&item.label), false, size).width as f64).min(room * 0.99);
+                let (x, y) = at(middle, bottom - if tile.art == Art::Theme { 11.0 } else { 12.0 });
+                typeface.text(&mut canvas, short(&item.label), false, size, (x - width / 2.0, y), false, room, ink);
+            }
             continue;
         }
         let is_news = item.command == 17;
         let color = if !item.enabled { DISABLED } else if is_news { ACCENT } else { TEXT };
         let icon = if !item.enabled { DISABLED } else if is_news { ACCENT } else if selected { TEXT } else { SECONDARY };
         if root { root_icon(&mut canvas, p, item, (25.0, y), icon); }
-        if let Some(colors) = colors(item) { dots(&mut canvas, p, (18.0, y), colors, around); }
-        let x = if root { 43.0 } else { 18.0 + indent };
+        let x = if root { 43.0 } else { 18.0 };
         let end = p.width - 18.0;
         let mut free = end;
         if !item.shortcut.is_empty() {
@@ -1137,7 +1389,8 @@ pub unsafe fn preview(menu: HMENU, look: &Look, scale: f64, behind: impl Fn(f64,
     let mut nav = Navigation::new(pages);
     (0..nav.pages.len()).filter_map(|page| {
         if nav.pages[page].items.is_empty() { return None }
-        nav.stack = vec![Cursor { page, focus: Some(if page == 0 { 0 } else { 1 }), scroll: 0 }];
+        nav.stack = vec![Cursor { page, focus: None, scroll: 0 }];
+        nav.moved(false, false, 9999.0);
         let current = nav.current();
         let p = Placement { left: 0, top: 0, width: current.width(400.0), height: current.height(760.0), scale };
         let (w, h) = Backdrop::size(p.width, p.height);
@@ -1198,10 +1451,10 @@ mod tests {
         };
         let mut nav = Navigation::new(build());
         assert_eq!(nav.current().items.len(), 5);
-        assert_eq!(nav.current().total(), 2.0 * ROW + TILE);
+        assert_eq!(nav.current().total(), 2.0 * ROW + 60.0);
         let p = Placement { left: 0, top: 0, width: WIDTH, height: nav.current().height(900.0), scale: 1.0 };
         let y = (PADDING + ROW + 20.0) as i32;
-        assert_eq!([30, 124, 220].map(|x| hit(&nav, p, POINT { x, y })), [Hit::Row(1), Hit::Row(2), Hit::Row(3)]);
+        assert_eq!([30, 131, 230].map(|x| hit(&nav, p, POINT { x, y })), [Hit::Row(1), Hit::Row(2), Hit::Row(3)]);
         nav.moved(false, false, 900.0);
         nav.moved(false, false, 900.0);
         assert_eq!(nav.cursor().focus, Some(2), "the layout in use");
@@ -1211,21 +1464,48 @@ mod tests {
         assert_eq!(nav.cursor().focus, Some(4), "past the whole row of tiles");
         assert!(!nav.sideways(false));
         nav.enter(4, false);
-        assert_eq!(nav.current().items[0].value, "标准");
-        nav.enter(0, false);
-        nav.focus(Some(1));
+        assert_eq!((nav.current().items[0].separator, nav.current().items[0].label.as_str()), (true, "组件大小"), "its choices stand here themselves");
+        assert_eq!(nav.cursor().focus, Some(2), "the size in use");
         let path = nav.path();
         let mut again = Navigation::new(build());
         again.resume(&path);
-        assert_eq!((again.stack.len(), again.current().title.as_str(), again.cursor().focus), (3, "组件大小", Some(1)));
+        assert_eq!((again.stack.len(), again.current().title.as_str(), again.cursor().focus), (2, "外观", Some(2)));
         assert!(stays(21) && stays(100) && !stays(1) && !stays(9) && !stays(17) && !stays(93));
+    }
+
+    #[test]
+    fn colors_are_a_field_to_walk_through_in_every_direction() {
+        let mut items: Vec<Item> = (0..20).map(|i| action("颜色", 100 + i, true)).collect();
+        items[7].checked = true;
+        items.insert(1, Item { separator: true, ..Default::default() });
+        let mut pages = vec![page(vec![action("刷新额度", 1, true)]), Page { title: "Codex".into(), items }];
+        arrange(&mut pages);
+        let mut nav = Navigation::new(pages);
+        nav.stack.push(Cursor { page: 1, focus: None, scroll: 0 });
+        assert_eq!(nav.current().rows().len(), 4);
+        nav.moved(false, false, 900.0);
+        assert!(nav.sideways(false) && nav.sideways(false));
+        nav.moved(false, false, 900.0);
+        assert_eq!(nav.cursor().focus, Some(7), "straight down");
+        for _ in 0..3 { nav.sideways(false); }
+        assert_eq!(nav.cursor().focus, Some(10), "on into the next row");
+        // In a window too low for all rows, a row is never cut or entered in its middle.
+        let low = 2.0 * PADDING + HEADER + 80.0;
+        nav.moved(true, true, low);
+        let scroll = nav.cursor().scroll;
+        assert_eq!(scroll % 5, 0);
+        assert!(nav.current().shown(scroll, nav.current().room(low)).iter().any(|(i, _, _)| Some(*i) == nav.cursor().focus));
+        nav.scroll(-3, low);
+        assert_eq!(nav.cursor().scroll % 5, 0);
+        nav.focus(Some(0));
+        assert!(!nav.sideways(true), "left of the first leads back to the page before");
     }
 
     #[test]
     fn tall_pages_scroll_to_each_focused_command_without_clipping() {
         let mut nav = Navigation::new(vec![Page {
             title: "轮盘颜色".into(),
-            items: (0..24).map(|i| action("颜色", 100 + i, true)).collect(),
+            items: (0..24).map(|i| action("颜色", 200 + i, true)).collect(),
         }]);
         let height = 200.0;
         nav.moved(true, true, height);

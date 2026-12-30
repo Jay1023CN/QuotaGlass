@@ -1658,7 +1658,14 @@ fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
             part
         };
 
-        let look = crate::menu::Look { mood, swatches: swatches(&dials) };
+        let levels = with_app(|app| app.readings.iter().map(|r| {
+            let color = app.settings.ring_colors.get(&r.id).copied().unwrap_or_default();
+            let left = r.dial.hands.get(r.dial.tightest()).and_then(|h| h.remaining).unwrap_or(0.0);
+            (ring_palette(&r.id, color), left / 100.0)
+        }).collect::<Vec<_>>()).unwrap_or_default();
+        // Fewer dials than places: the usual colors, unlit.
+        let spare = PROVIDERS.iter().filter(|id| dials.iter().all(|d| d.0 != **id)).map(|id| (ring_palette(id, 0), 0.0));
+        let look = crate::menu::Look { mood, swatches: swatches(&dials), dials: levels.into_iter().chain(spare).collect() };
 
         // The first two commands are the glance-and-go actions. Everything else is grouped
         // by intent, not by how many settings the card happens to support.
@@ -1824,28 +1831,29 @@ fn choose(chosen: u32, owner: HWND, dials: &[(String, &str, usize)]) {
     }
 }
 
-/// The colors behind each choice in the menu.
-fn swatches(dials: &[(String, &str, usize)]) -> HashMap<u32, Vec<[f64; 3]>> {
+/// What each choice in the menu looks like.
+fn swatches(dials: &[(String, &str, usize)]) -> HashMap<u32, crate::menu::Swatch> {
+    use crate::menu::Swatch;
     let shown = ["codex", "claude", "antigravity"];
     let mut all = HashMap::new();
     for (i, theme) in THEMES.iter().enumerate() {
         let color = |id: &str| theme.ring_colors.iter().find(|c| c.0 == id).map_or(0, |c| c.1);
-        all.insert(80 + i as u32, shown.map(|id| ring_palette(id, color(id))[0]).to_vec());
+        all.insert(80 + i as u32, Swatch { colors: shown.map(|id| ring_palette(id, color(id))).to_vec(), mood: Some(theme.mood), bare: theme.rings_only });
     }
-    let personal = with_app(|app| app.settings.personal_themes.clone()).unwrap_or_default();
-    for (i, theme) in personal.iter().enumerate() {
-        let colors = theme.as_ref().map(|t| shown.map(|id| ring_palette(id, t.ring_colors.get(id).copied().unwrap_or(0))[0]).to_vec());
-        all.insert(90 + i as u32, colors.unwrap_or_default());
+    for (i, theme) in with_app(|app| app.settings.personal_themes.clone()).unwrap_or_default().iter().enumerate() {
+        let colors = theme.as_ref().map(|t| shown.map(|id| ring_palette(id, t.ring_colors.get(id).copied().unwrap_or(0))).to_vec());
+        all.insert(90 + i as u32, Swatch { colors: colors.unwrap_or_default(), ..Default::default() });
     }
     for (i, (mood, _)) in MOODS.iter().enumerate() {
-        all.insert(40 + i as u32, vec![crate::menu::swatch(*mood)]);
+        all.insert(40 + i as u32, Swatch { colors: Vec::new(), mood: Some(*mood), ..Default::default() });
     }
     for i in 0..FONT_COLORS.len() {
-        all.insert(60 + i as u32, TextStyle { color: i, ..Default::default() }.rgb().into_iter().collect());
+        let color = TextStyle { color: i, ..Default::default() }.rgb();
+        all.insert(60 + i as u32, Swatch { colors: color.map(|c| [c, c]).into_iter().collect(), ..Default::default() });
     }
     for (index, (id, _, _)) in dials.iter().enumerate() {
         for color in 0..RING_COLORS.len() {
-            all.insert((FIRST_COLOR + index * RING_COLORS.len() + color) as u32, vec![ring_palette(id, color)[0]]);
+            all.insert((FIRST_COLOR + index * RING_COLORS.len() + color) as u32, Swatch { colors: vec![ring_palette(id, color)], ..Default::default() });
         }
     }
     all

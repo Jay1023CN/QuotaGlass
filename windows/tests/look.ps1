@@ -347,23 +347,26 @@ Same 'menus close without selecting' @(MenuFrames).Count 0; Expect 'layout escap
 # What changes the look keeps the menu open, with the result in sight.
 function Choose { Key 0x0D; Start-Sleep 1; Same 'menu stays open after a choice' @(MenuFrames).Count 1; Key 0x1B; Start-Sleep 1; Same 'menu closes on escape' @(MenuFrames).Count 0 }
 OpenMenu; Down 3; Key 0x27; Key 0x27; Key 0x0D; Start-Sleep 1; Picture 'menu, still open'; Key 0x1B; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-# Fourth root item is Appearance. Background is the third choice inside it.
+# Sizes, backgrounds and glass are pictures in the Appearance page itself. Down reaches the one in use, Left and Right go on from there.
+function Along($from, $to) { for ($i = $from; $i -lt $to; $i++) { Key 0x27 }; for ($i = $from; $i -gt $to; $i--) { Key 0x25 } }
 function Background([ValidateSet('blue', 'purple', 'follow')] $choice) {
-    OpenMenu; Down 4; EnterSubmenu; Down 2; EnterSubmenu
-    Down (@{ blue = 0; purple = 1; follow = 5 }[$choice])
+    OpenMenu; Down 4; EnterSubmenu
+    if ($choice -eq 'follow') { Down 2 } else { Down 1; Along ([int]((Saved).background -eq 'warm')) ([int]($choice -eq 'purple')) }
     Picture "menu, background $choice"; Choose
 }
 # Font options live together, not as separate top-level rows. Verify selection and reset.
 function FontSize($index) {
-    OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; EnterSubmenu
-    Down $index; Choose
+    $now = (Saved).textStyle.size; if ($null -eq $now) { $now = 2 }
+    OpenMenu; Down 4; EnterSubmenu; Down 5; EnterSubmenu; Along $now $index
+    Picture "menu, font size $index"; Choose
 }
 FontSize 3; Same 'menu, font size through Appearance > Font' (Saved).textStyle.size 3
 FontSize 2; Same 'menu, normal font size restored' (Saved).textStyle.size 2
 function FontColor($index) {
-    OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; Down 1; EnterSubmenu
-    Down $index; Choose
+    $now = (Saved).textStyle.color; if ($null -eq $now) { $now = 0 }
+    OpenMenu; Down 4; EnterSubmenu; Down 5; EnterSubmenu; Down 1; Along $now $index; Choose
 }
+OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; Picture 'menu, themes'; Key 0x1B; Start-Sleep 1
 FontColor 1; Same 'menu, font color through Appearance > Font' (Saved).textStyle.color 1
 FontColor 0; Same 'menu, default font color restored' (Saved).textStyle.color 0
 Background purple; Same 'menu, purple' (Saved).background 'warm'

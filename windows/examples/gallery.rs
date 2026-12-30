@@ -271,10 +271,11 @@ fn main() -> std::io::Result<()> {
 /// The pages of the menu, with choices like those the program offers.
 #[cfg(windows)]
 fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpaper: impl Fn(f64, f64) -> [f64; 3]) -> std::io::Result<()> {
-    use quotaglass::menu::{preview, swatch, Look};
-    use quotaglass::paint::{ring_palette, MOODS, THEMES};
+    use quotaglass::menu::{preview, Look, Swatch};
+    use quotaglass::paint::{ring_palette, TextStyle, FONT_COLORS, FONT_COLOR_MENU, FONT_SIZES, MOODS, RING_COLORS, THEMES};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let mut look = Look { mood, ..Default::default() };
+    let dials = [("codex", 0.62), ("claude", 0.48), ("antigravity", 0.74)].map(|(id, left)| (ring_palette(id, 0), left)).to_vec();
+    let mut look = Look { mood, dials, ..Default::default() };
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let add = |menu: HMENU, id: usize, name: &str, on: bool, enabled: bool| unsafe {
         AppendMenuW(menu, MF_STRING | if on { MF_CHECKED } else { 0 } | if enabled { 0 } else { MF_GRAYED }, id, wide(name).as_ptr());
@@ -299,21 +300,37 @@ fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpa
     for (i, theme) in THEMES.iter().enumerate() {
         add(themes, 80 + i, theme.name, i == 0, true);
         let color = |id: &str| theme.ring_colors.iter().find(|c| c.0 == id).map_or(0, |c| c.1);
-        look.swatches.insert(80 + i as u32, ["codex", "claude", "antigravity"].map(|id| ring_palette(id, color(id))[0]).to_vec());
+        look.swatches.insert(80 + i as u32, Swatch { colors: ["codex", "claude", "antigravity"].map(|id| ring_palette(id, color(id))).to_vec(), mood: Some(theme.mood), bare: theme.rings_only });
     }
     line(themes);
     for i in 0..3 {
         add(themes, 90 + i, &format!("个人主题 {}（空）", i + 1), false, false);
-        look.swatches.insert(90 + i as u32, Vec::new());
     }
     group(themes, "保存当前外观到");
     let moods = group(part, "背景");
     for (i, (mood, name)) in MOODS.iter().enumerate() {
         add(moods, 40 + i, name, i == 0, true);
-        look.swatches.insert(40 + i as u32, vec![swatch(*mood)]);
+        look.swatches.insert(40 + i as u32, Swatch { colors: Vec::new(), mood: Some(*mood), ..Default::default() });
     }
     line(moods);
     add(moods, 49, "点开时换颜色", true, true);
+    let glass = group(part, "玻璃");
+    for (i, name) in ["透一点", "适中", "实一点"].into_iter().enumerate() { add(glass, 30 + i, name, i == 1, true); }
+    let fonts = group(part, "字体");
+    let sizes = group(fonts, "字体大小");
+    for (i, (name, _)) in FONT_SIZES.iter().enumerate() { add(sizes, 50 + i, name, i == 2, true); }
+    let colors = group(fonts, "字体颜色");
+    for (i, _) in FONT_COLOR_MENU {
+        add(colors, 60 + i, FONT_COLORS[i].0, i == 0, true);
+        let color = TextStyle { color: i, ..Default::default() }.rgb();
+        look.swatches.insert(60 + i as u32, Swatch { colors: color.map(|c| [c, c]).into_iter().collect(), ..Default::default() });
+    }
+    let rings = group(part, "轮盘颜色");
+    let codex = group(rings, "Codex");
+    for (i, (name, _)) in RING_COLORS.iter().enumerate() {
+        add(codex, 100 + i, name, i == 3, true);
+        look.swatches.insert(100 + i as u32, Swatch { colors: vec![ring_palette("codex", i)], ..Default::default() });
+    }
     let part = group(root, "显示");
     add(part, 2, "放在桌面上", true, true);
     add(part, 3, "保持在其他窗口前面", false, true);
