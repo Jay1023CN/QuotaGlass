@@ -42,32 +42,39 @@ function hasBy(text){return /\b(by|before|no later than|end of (the )?day|eod)\b
 const approximate=text=>/\b(around|approximately|about|aim|sometime)\b/i.test(text);
 const otherClock=text=>/\b(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})\b/i.test(text)||/\b(morning|afternoon|evening|night|noon|midnight|not|cancelled|canceled)\b|won.t/i.test(text);
 // A post can take a reset back while the feed still lists it, with its old time, as announced.
-const DENY=new Set('not no never won isn aren cannot wont cancel cancelling canceling cancels scrap scrapping'.split(' '));
+const DENY=new Set('not no never won isn aren cannot wont'.split(' '));
+const CANCEL=new Set('cancel cancelling canceling cancels cancelled canceled scrap scrapping scrapped withdraw withdrawing withdraws withdrawn revoke revoking revoked abort aborting aborted'.split(' '));
 const BETWEEN=new Set('t be been going to a an any the do doing does planning plan have having longer another further more issue issuing perform performing run running get getting able s this that tomorrow today tonight planned scheduled upcoming next codex usage rate limit limits quota weekly your our global regular extra additional again'.split(' '));
 const RESET=new Set('reset resets resetting'.split(' '));
 const HAPPEN=new Set('happen happening occur occurring proceed proceeding ahead place coming planned scheduled'.split(' '));
-const GONE=new Set('cancelled canceled scrapped'.split(' '));
-const OFF=new Set('is called call calling hold holding held'.split(' '));
+const AFTER=new Set('a the this next regular weekly global again today tomorrow tonight morning afternoon evening night noon midnight at on by for to pt pst pdt utc gmt am pm monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december is are was were has have had been being be will would due expected scheduled set planned originally previously announced slated definitely'.split(' '));
 const DENIED_ZH='取消重置 重置取消 重置已取消 重置已经取消 不重置 不会重置 不再重置'.split(' ');
 function deniesReset(text){
  if(DENIED_ZH.some(x=>text.includes(x)))return true;
  const split=x=>x.toLowerCase().match(/[a-z0-9]+/g)??[];
- if(!split(text).some(t=>RESET.has(t)))return false;
  return text.split(/[.!?;,\n]/).some(clause=>{
   const t=split(clause);
-  // "Not resetting until tomorrow at 4pm" still promises one.
-  if(t.some((x,i)=>(x==='until'||x==='till')&&/^(tomorrow|today|tonight|at|\d.*)$/.test(t[i+1]??'')))return false;
+  // A dated postponement is still a promise, as is "not resetting until tomorrow".
+  const delayed=t.some((x,i)=>(x==='until'||x==='till')&&/^(tomorrow|today|tonight|at|\d.*)$/.test(t[i+1]??''));
+  // Historical failure is not withdrawal of a future promise.
+  const past=t.includes('yesterday')&&!t.some(x=>['tomorrow','today','tonight','next','will'].includes(x));
+  if(past)return false;
+  const forward=(i,targets)=>t.slice(i+1).find(x=>targets.has(x)||!BETWEEN.has(x));
+  const negated=i=>{
+   while(i>0&&BETWEEN.has(t[i-1]))i--;
+   return DENY.has(t[i-1]);
+  };
   return t.some((x,i)=>{
-   if(GONE.has(x))return !['not','never','t'].includes(t[i-1]);
-   if(x==='postponed')return !['to','until','till'].includes(t[i+1]);
-   if(OFF.has(x)&&t[i+1]==='off')return true;
-   // "Did not reset" is about the past.
-   if(!DENY.has(x)||t[i-1]==='did')return false;
-   for(let j=i+1;j<t.length;j++){
-    if(RESET.has(t[j])||HAPPEN.has(t[j]))return true;
-    if(!BETWEEN.has(t[j]))return false;
-   }
-   return false;
+   // Link denial to the actual reset, not an arbitrary cancellation in another clause.
+   if(DENY.has(x)&&!delayed&&t[i-1]!=='did'&&RESET.has(forward(i,RESET)))return true;
+   if(CANCEL.has(x)&&!negated(i)&&RESET.has(forward(i,RESET)))return true;
+   if(!RESET.has(x))return false;
+   let j=i+1;
+   while(j<t.length&&(AFTER.has(t[j])||/^\d+(?:am|pm)?$/.test(t[j])))j++;
+   if(CANCEL.has(t[j]))return true;
+   if(t[j]==='postponed')return !['to','until','till'].includes(t[j+1]);
+   if(t[j]==='called'&&t[j+1]==='off')return true;
+   return !delayed&&DENY.has(t[j])&&HAPPEN.has(forward(j,HAPPEN));
   });
  });
 }

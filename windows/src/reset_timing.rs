@@ -74,31 +74,44 @@ fn clocks(text:&str)->Vec<Clock>{
     out
 }
 // A post can take a reset back while the feed still lists it, with its old time, as announced.
-const DENY: &[&str] = &["not","no","never","won","isn","aren","cannot","wont","cancel","cancelling","canceling","cancels","scrap","scrapping"];
+const DENY: &[&str] = &["not","no","never","won","isn","aren","cannot","wont"];
+const CANCEL: &[&str] = &["cancel","cancelling","canceling","cancels","cancelled","canceled","scrap","scrapping","scrapped","withdraw","withdrawing","withdraws","withdrawn","revoke","revoking","revoked","abort","aborting","aborted"];
 const BETWEEN: &[&str] = &["t","be","been","going","to","a","an","any","the","do","doing","does","planning","plan","have","having","longer","another","further","more","issue","issuing","perform","performing","run","running","get","getting","able","s","this","that","tomorrow","today","tonight","planned","scheduled","upcoming","next","codex","usage","rate","limit","limits","quota","weekly","your","our","global","regular","extra","additional","again"];
 const RESET: &[&str] = &["reset","resets","resetting"];
 const HAPPEN: &[&str] = &["happen","happening","occur","occurring","proceed","proceeding","ahead","place","coming","planned","scheduled"];
-const GONE: &[&str] = &["cancelled","canceled","scrapped"];
-const OFF: &[&str] = &["is","called","call","calling","hold","holding","held"];
+const AFTER: &str = "a the this next regular weekly global again today tomorrow tonight morning afternoon evening night noon midnight at on by for to pt pst pdt utc gmt am pm monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december is are was were has have had been being be will would due expected scheduled set planned originally previously announced slated definitely";
 const DENIED_ZH: &[&str] = &["取消重置","重置取消","重置已取消","重置已经取消","不重置","不会重置","不再重置"];
 fn denies_reset(text:&str)->bool {
     if DENIED_ZH.iter().any(|x|text.contains(x)){return true;}
     let lower=text.to_ascii_lowercase();
-    if !words(&lower).iter().any(|t|RESET.contains(t)){return false;}
     lower.split(['.','!','?',';',',','\n']).any(|clause|{
         let t=words(clause);
         let near=|i:usize,list:&[&str]|t.get(i).is_some_and(|x|list.contains(x));
-        // "Not resetting until tomorrow at 4pm" still promises one.
-        if t.windows(2).any(|w|(w[0]=="until"||w[0]=="till")&&(["tomorrow","today","tonight","at"].contains(&w[1])||w[1].as_bytes()[0].is_ascii_digit())){return false;}
+        // Dated postponement and "not resetting until tomorrow" still promise one.
+        let delayed=t.windows(2).any(|w|(w[0]=="until"||w[0]=="till")&&(["tomorrow","today","tonight","at"].contains(&w[1])||w[1].as_bytes()[0].is_ascii_digit()));
+        let past=t.contains(&"yesterday")&&!t.iter().any(|x|["tomorrow","today","tonight","next","will"].contains(x));
+        if past{return false;}
+        let forward=|i:usize,targets:&[&str]|t[i+1..].iter().find(|w|targets.contains(w)||!BETWEEN.contains(w)).is_some_and(|w|targets.contains(w));
+        let negated=|mut i:usize|{
+            while i>0&&BETWEEN.contains(&t[i-1]){i-=1;}
+            i>0&&DENY.contains(&t[i-1])
+        };
         t.iter().enumerate().any(|(i,x)|{
-            let after=|list:&[&str]|i>0&&near(i-1,list);
-            if GONE.contains(x){return !after(&["not","never","t"]);}
-            if *x=="postponed"{return !near(i+1,&["to","until","till"]);}
-            if OFF.contains(x)&&near(i+1,&["off"]){return true;}
-            // "Did not reset" is about the past.
-            if !DENY.contains(x)||after(&["did"]){return false;}
-            t[i+1..].iter().find(|w|RESET.contains(w)||HAPPEN.contains(w)||!BETWEEN.contains(w))
-                .is_some_and(|w|RESET.contains(w)||HAPPEN.contains(w))
+            // Link denial to the actual reset, not an arbitrary cancellation in another clause.
+            if DENY.contains(x)&&!delayed&&!(i>0&&t[i-1]=="did")&&forward(i,RESET){return true;}
+            if CANCEL.contains(x)&&!negated(i)&&forward(i,RESET){return true;}
+            if !RESET.contains(x){return false;}
+            let mut j=i+1;
+            while j<t.len(){
+                let w=t[j];
+                let digits=w.strip_suffix("am").or_else(||w.strip_suffix("pm")).unwrap_or(w);
+                if !AFTER.split_ascii_whitespace().any(|x|x==w)&&!(!digits.is_empty()&&digits.bytes().all(|b|b.is_ascii_digit())){break;}
+                j+=1;
+            }
+            if near(j,CANCEL){return true;}
+            if near(j,&["postponed"]){return !near(j+1,&["to","until","till"]);}
+            if near(j,&["called"])&&near(j+1,&["off"]){return true;}
+            !delayed&&near(j,DENY)&&forward(j,HAPPEN)
         })
     })
 }

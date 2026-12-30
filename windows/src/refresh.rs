@@ -339,6 +339,107 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_codex_range_cannot_recover_through_forecast_or_cached_revision() {
+        fn reply(host:&str,path:&str,revision:&str,text:&str)->Option<Vec<u8>> {
+            let body=match (host,path) {
+                ("aihot.news","/api/v1/codex-resets/status")=>serde_json::json!({"product":"codex","revision":revision}),
+                ("aihot.news","/api/v1/codex-resets/recent")=>serde_json::json!({"revision":revision,"events":[{
+                    "type":"direct_reset","status":"announced","createdAt":"2026-12-29T00:58:05Z",
+                    "schedule":{"precision":"date","from":"2026-12-29T08:00:00Z","through":"2026-12-30T08:00:00Z"},
+                    "estimate":{"from":"2026-12-30T00:00:00Z","through":"2026-12-30T05:30:00Z"},
+                    "posts":[{"url":"https://x.com/thsottiaux/status/7","originalText":text}]
+                }]}),
+                ("codex-reset.com","/api/forecast")=>serde_json::json!({"mode":"announced","official_signal":{"url":"https://x.com/thsottiaux/status/7"}}),
+                _=>return None,
+            };
+            Some(body.to_string().into_bytes())
+        }
+        fn valid(host:&str,path:&str)->Option<Vec<u8>>{reply(host,path,"a","We will reset again tomorrow")}
+        fn cancelled(host:&str,path:&str)->Option<Vec<u8>>{reply(host,path,"b","We will not reset again tomorrow")}
+        fn same_revision(host:&str,path:&str)->Option<Vec<u8>>{
+            assert!(!path.ends_with("recent"));
+            cancelled(host,path)
+        }
+        let t=|s|crate::when::parse_iso(s).unwrap();
+        let now=t("2026-12-29T04:48:13.692Z");
+        let window=Quota::new("codex:10080".into(),"7d",Some(4.),Some(t("2027-01-05T00:10:45Z")),Some(10080),now).unwrap();
+        let p=provider("codex","live",vec![window.clone()]);
+        let mut feeds=ask_pages(valid,Feeds::new(),now,PAGES_WAIT)();
+        let schedule=feeds["codex"].scheduled.as_ref().unwrap().as_ref().unwrap();
+        assert!(schedule.scenario_eligible);
+        let mut previous=p.clone();
+        previous.scheduled_reset=Some(schedule.at);
+        previous.announcement_scenario=announcement_scenario(&p,Some(schedule),None,now);
+        assert!(daily_pace(&window,None,&[],now,previous.announcement_scenario.as_ref(),true).unwrap().early);
+        for (fetch,time) in [(cancelled as Fetch,now+5.*MINUTE),(same_revision as Fetch,now+10.*MINUTE)] {
+            feeds=ask_pages(fetch,feeds,time,PAGES_WAIT)();
+            let schedule=feeds["codex"].scheduled.as_ref().unwrap().as_ref();
+            assert!(schedule.is_none());
+            let mut live=p.clone();
+            live.windows[0].observed_at=time;
+            let hint=announcement_scenario(&live,schedule,Some(&previous),time);
+            assert!(hint.as_ref().is_none_or(|s|s.valid_until==0.));
+            let pace=daily_pace(&live.windows[0],None,&[],time,hint.as_ref(),true).unwrap();
+            let normal=daily_pace(&live.windows[0],None,&[],time,None,true).unwrap();
+            assert!(!pace.early);
+            assert_eq!((pace.horizon,pace.target_reserve),(window.reset_at,normal.target_reserve));
+            assert_eq!(live.windows[0].remaining,96.);
+        }
+    }
+
+    fn check_withdrawal_scope(fetch:Fetch, denied:bool) {
+        let t=|s|crate::when::parse_iso(s).unwrap();
+        let now=t("2026-12-29T04:48:13.692Z");
+        let w=Quota::new("codex:10080".into(),"7d",Some(4.),Some(t("2027-01-05T00:10:45Z")),Some(10080),now).unwrap();
+        let p=provider("codex","live",vec![w.clone()]);
+        let feeds=ask_pages(fetch,Feeds::new(),now,PAGES_WAIT)();
+        let schedule=feeds["codex"].scheduled.as_ref().unwrap().as_ref();
+        let scenario=announcement_scenario(&p,schedule,None,now);
+        let pace=daily_pace(&w,None,&[],now,scenario.as_ref(),true).unwrap();
+        assert_eq!(schedule.is_some(),!denied);
+        assert_eq!(pace.early,!denied);
+        if denied{assert_eq!(pace.target_reserve,daily_pace(&w,None,&[],now,None,true).unwrap().target_reserve);}
+        assert_eq!(w.remaining,96.);
+    }
+
+    macro_rules! withdrawal_case {
+        ($name:ident,$text:literal,$denied:literal) => {
+            #[test]
+            fn $name(){
+                fn fetch(host:&str,path:&str)->Option<Vec<u8>>{
+                    let body=match(host,path){
+                        ("aihot.news","/api/v1/codex-resets/status")=>serde_json::json!({"product":"codex","revision":"a"}),
+                        ("aihot.news","/api/v1/codex-resets/recent")=>serde_json::json!({"revision":"a","events":[{
+                            "type":"direct_reset","status":"announced","createdAt":"2026-12-29T00:58:05Z",
+                            "schedule":{"precision":"date","from":"2026-12-29T08:00:00Z","through":"2026-12-30T08:00:00Z"},
+                            "estimate":{"from":"2026-12-30T00:00:00Z","through":"2026-12-30T05:30:00Z"},
+                            "posts":[{"url":"https://x.com/thsottiaux/status/7","originalText":$text}]
+                        }]}),
+                        ("codex-reset.com","/api/forecast")=>serde_json::json!({"mode":"announced","official_signal":{"url":"https://x.com/thsottiaux/status/7"}}),
+                        _=>return None,
+                    };
+                    Some(body.to_string().into_bytes())
+                }
+                check_withdrawal_scope(fetch,$denied);
+            }
+        };
+    }
+    withdrawal_case!(withdrawal_withdrawn_adjective,"Tomorrow’s reset is withdrawn.",true);
+    withdrawal_case!(withdrawal_withdraw_verb,"We withdraw the reset tomorrow.",true);
+    withdrawal_case!(withdrawal_unrelated_flight,"My flight was cancelled. We will reset tomorrow at 4pm PST.",false);
+    withdrawal_case!(withdrawal_negative_cancellation,"The reset is not going to be cancelled tomorrow.",false);
+    withdrawal_case!(withdrawal_unrelated_event,"We will reset tomorrow at 4pm PST; the event was cancelled.",false);
+    withdrawal_case!(withdrawal_until_further_notice,"We will not reset tomorrow until further notice.",true);
+    withdrawal_case!(withdrawal_normal_promise,"We will reset tomorrow at 4pm PST.",false);
+    withdrawal_case!(withdrawal_historical,"No reset was needed yesterday; tomorrow we will reset at 4pm PST.",false);
+    withdrawal_case!(withdrawal_past_meeting,"We cancelled the meeting. Tomorrow we will reset at 4pm PST.",false);
+    withdrawal_case!(withdrawal_no_longer,"The reset tomorrow is definitely not going ahead.",true);
+    withdrawal_case!(withdrawal_postponement,"The reset is postponed to tomorrow at 4pm PST.",false);
+    withdrawal_case!(withdrawal_postponed_indefinitely,"The reset is postponed indefinitely.",true);
+    withdrawal_case!(withdrawal_delayed_promise,"We will not reset until tomorrow at 4pm PST.",false);
+    withdrawal_case!(withdrawal_chinese,"取消重置，原定 tomorrow at 4pm PST。",true);
+
+    #[test]
     fn slow_and_broken_pages_hold_nothing_up() {
         fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
             if host=="codex-reset.com" {return None;}

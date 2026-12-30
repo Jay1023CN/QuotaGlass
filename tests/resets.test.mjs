@@ -218,3 +218,150 @@ test('Codex date-only post retains the estimate range separately from the Pacifi
   }
   assert.equal(reads,1);
 });
+
+test('withdrawn date-only announcement cannot recover estimate via structured feed or forecast', async t => {
+  const {readAnnouncements, announcementScenario} = await import('../src/resets.mjs');
+  const {dailyPace} = await import('../src/core.mjs');
+  const now = Date.parse('2026-12-29T04:48:13.692Z');
+  const url = 'https://x.com/thsottiaux/status/2137714741552595054';
+  const event = {status:'announced',type:'direct_reset',createdAt:'2026-12-29T00:58:05Z',
+    posts:[{url, originalText:'We will reset again tomorrow'}],
+    schedule:{precision:'date',from:'2026-12-29T08:00:00Z',through:'2026-12-30T08:00:00Z'},
+    estimate:{from:'2026-12-30T00:00:00Z',through:'2026-12-30T05:30:00Z'}};
+  const real=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=real;});
+  let revision='a';
+  globalThis.fetch=async endpoint=>{
+    if(!endpoint.includes('codex')) throw Error('offline');
+    return {ok:true,json:async()=>endpoint.endsWith('/forecast') ? {mode:'announced',official_signal:{url}}
+      : endpoint.endsWith('/status') ? {product:'codex',revision}
+      : {revision,events:[event]}};
+  };
+  const window={id:'codex:10080',durationMinutes:10080,remaining:96,used:4,resetAt:Date.parse('2027-01-05T00:10:45Z'),observedAt:now};
+  const p={id:'codex',status:'live',windows:[window]};
+  let state=await readAnnouncements({},0,now);
+  const previousSchedule=state.announcements.codex.scheduled;
+  const oldScenario=announcementScenario(p,previousSchedule,null,now);
+  assert.equal(previousSchedule.scenarioEligible,true);
+  assert.equal(dailyPace(window,null,[],now,oldScenario,true).early,true);
+
+  revision='b';
+  event.posts[0].originalText='We will not reset again tomorrow';
+  for(const step of [300000,600000]){
+    const time=now+step;
+    state=await readAnnouncements(state.announcements,state.announcedAt,time);
+    const schedule=state.announcements.codex.scheduled;
+    assert.equal(schedule,null);
+    const liveWindow={...window,observedAt:time};
+    const current={...p,windows:[liveWindow]};
+    const previous={...p,scheduledReset:previousSchedule.at,announcementScenario:oldScenario};
+    const scenario=announcementScenario(current,schedule,previous,time);
+    assert.ok(!scenario || scenario.validUntil===0);
+    const pace=dailyPace(liveWindow,null,[],time,scenario,true);
+    assert.equal(pace.early,false);
+    assert.equal(pace.horizon,window.resetAt);
+    assert.equal(pace.targetReserve,dailyPace(liveWindow,null,[],time,null,true).targetReserve);
+    assert.equal(liveWindow.remaining,96);
+  }
+});
+
+test('withdrawal is scoped to the promised reset through the actual forecast feed', async t => {
+  const {readAnnouncements, announcementScenario} = await import('../src/resets.mjs');
+  const {dailyPace} = await import('../src/core.mjs');
+  const now = Date.parse('2026-12-29T04:48:13.692Z');
+  const url = 'https://x.com/thsottiaux/status/2137714741552595054';
+  const w={id:'codex:10080',durationMinutes:10080,remaining:96,used:4,resetAt:Date.parse('2027-01-05T00:10:45Z'),observedAt:now};
+  const cases = [
+  [
+    "withdrawn_adjective",
+    "Tomorrow’s reset is withdrawn.",
+    true
+  ],
+  [
+    "withdraw_verb",
+    "We withdraw the reset tomorrow.",
+    true
+  ],
+  [
+    "unrelated_flight",
+    "My flight was cancelled. We will reset tomorrow at 4pm PST.",
+    false
+  ],
+  [
+    "negative_cancellation",
+    "The reset is not going to be cancelled tomorrow.",
+    false
+  ],
+  [
+    "unrelated_event",
+    "We will reset tomorrow at 4pm PST; the event was cancelled.",
+    false
+  ],
+  [
+    "until_further_notice",
+    "We will not reset tomorrow until further notice.",
+    true
+  ],
+  [
+    "normal_promise",
+    "We will reset tomorrow at 4pm PST.",
+    false
+  ],
+  [
+    "historical",
+    "No reset was needed yesterday; tomorrow we will reset at 4pm PST.",
+    false
+  ],
+  [
+    "past_meeting",
+    "We cancelled the meeting. Tomorrow we will reset at 4pm PST.",
+    false
+  ],
+  [
+    "no_longer",
+    "The reset tomorrow is definitely not going ahead.",
+    true
+  ],
+  [
+    "postponement",
+    "The reset is postponed to tomorrow at 4pm PST.",
+    false
+  ],
+  [
+    "postponed_indefinitely",
+    "The reset is postponed indefinitely.",
+    true
+  ],
+  [
+    "delayed_promise",
+    "We will not reset until tomorrow at 4pm PST.",
+    false
+  ],
+  [
+    "chinese",
+    "取消重置，原定 tomorrow at 4pm PST。",
+    true
+  ]
+];
+  const original=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=original;});
+  for(const [name,text,denied] of cases){
+    await t.test(name,async()=>{
+      const event={status:'announced',type:'direct_reset',createdAt:'2026-12-29T00:58:05Z',
+        posts:[{url,originalText:text}],schedule:{precision:'date',from:'2026-12-29T08:00:00Z',through:'2026-12-30T08:00:00Z'},
+        estimate:{from:'2026-12-30T00:00:00Z',through:'2026-12-30T05:30:00Z'}};
+      globalThis.fetch=async endpoint=>{
+        if(!endpoint.includes('codex'))throw Error('offline');
+        return {ok:true,json:async()=>endpoint.endsWith('/forecast')?{mode:'announced',official_signal:{url}}:
+          endpoint.endsWith('/status')?{product:'codex',revision:'a'}:{revision:'a',events:[event]}};
+      };
+      const schedule=(await readAnnouncements({},0,now)).announcements.codex.scheduled;
+      const scenario=announcementScenario({id:'codex',status:'live',windows:[w]},schedule,null,now);
+      const pace=dailyPace(w,null,[],now,scenario,true);
+      assert.equal(Boolean(schedule),!denied,text);
+      assert.equal(pace.early,!denied,text);
+      if(denied)assert.equal(pace.targetReserve,dailyPace(w,null,[],now,null,true).targetReserve);
+      assert.equal(w.remaining,96);
+    });
+  }
+});
