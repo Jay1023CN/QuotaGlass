@@ -75,7 +75,7 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 
 Mac aligns with system widgets and screen edges; Windows only snaps near work-area edges. Hold Command (Ctrl on Windows) to bypass alignment. If the active provider is constrained, details may suggest another provider with sufficient fresh readings; nothing switches automatically.
 
-The right-click menu opens beside the card, not on top of it, wherever the screen has room. Layout, background, size, keeping the card on the desktop and keeping it in front are all on its first page. A click takes effect at once and the menu stays open. Glass is under More settings (更多设置), or on Windows under More looks (更多外观) with color schemes and typography.
+The right-click menu opens beside the card, not on top of it, wherever the screen has room. Layout, background, size, keeping the card on the desktop and keeping it in front are all on its first page. A click takes effect at once, and the menu stays open while you try looks. Glass is under More settings (更多设置), or on Windows under More looks (更多外观) with color schemes and typography.
 
 ![Half-circle and large/small layouts](docs/layouts.webp)
 
