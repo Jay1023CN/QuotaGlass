@@ -211,7 +211,9 @@ final class TitleRow: NSView {
         autoresizingMask = [.width]
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        label.textColor = .labelColor.withAlphaComponent(0.78)
+        // Fading the color itself would fix it to the look the app has now, not the menu's.
+        label.textColor = .labelColor
+        label.alphaValue = 0.8
         label.sizeToFit()
         label.setFrameOrigin(NSPoint(x: PictureRow.inset + 6, y: 3))
         addSubview(label)
