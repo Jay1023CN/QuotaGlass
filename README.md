@@ -11,6 +11,8 @@
 
 读取 Codex、Claude Code 和 Antigravity 的 5 小时与 7 天额度，Windows 版还支持 Gemini。点开表盘看明细，用完收起，不必切换各家客户端。只显示实际读到的额度，预测用量与供应商给出的额度分开。
 
+<p align="center"><img src="docs/readme/poster.webp" width="720" alt="QuotaGlass 宣传图：点开的卡片，今天能用多少，撑不撑得到重置，Codex 重置有预告；Mac 安装包 0.3 MB，Windows 安装包 1.4 MB，Windows 内存占用 5 MB"><br><sub>v2026.1231.6 绘图代码渲染，示例额度；字体为宣传图专用</sub></p>
+
 <a name="install"></a>
 
 <p><img src="docs/readme/section-1.webp" width="100%" alt="1 下载安装"></p>
