@@ -53,7 +53,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }} # Read-only expectation, not provided to app
   look:
-    runs-on: macos-26
+    # The image called xcode-27 is macOS 27, whose glass looks different.
+    runs-on: ${{ matrix.part == 'places' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
