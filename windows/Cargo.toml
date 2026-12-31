@@ -1,6 +1,6 @@
 [package]
 name = "quotaglass"
-version = "2026.1231.4"
+version = "2026.1231.5"
 edition = "2021"
 publish = false
 
