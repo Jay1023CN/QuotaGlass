@@ -311,7 +311,7 @@ func drawSmallCard(_ backdrop: Backdrop, in rect: NSRect, radius: Double, opacit
         NSPoint(x: rect.minX + rect.width * (Double(ids.firstIndex(of: id)!) + 0.6) / 3.2, y: rect.midY)
     }
     func shine(_ id: String, _ strength: Double, reach: Double) {
-        let color = Tint.of(id).color(0), center = place(id)
+        let color = Tint.light(id), center = place(id)
         NSGradient(colors: [1, 0.65, 0.22, 0].map { color.withAlphaComponent($0 * strength * opacity) }, atLocations: [0, 0.4, 0.75, 1], colorSpace: .sRGB)!
             .draw(fromCenter: center, radius: 0, toCenter: center, radius: reach, options: [])
     }

@@ -17,14 +17,23 @@ struct Tint {
         return Tint(from: light, to: light)
     }
 
+    /// What a provider throws on the glass: deeper than its marks, or they would sink into their own light.
+    static func light(_ id: String) -> NSColor {
+        switch id {
+        case "codex": return NSColor(srgbRed: 0.18, green: 0.55, blue: 1, alpha: 1)
+        case "claude": return NSColor(srgbRed: 1, green: 0.35, blue: 0.18, alpha: 1)
+        default: return NSColor(srgbRed: 0.54, green: 0.30, blue: 1, alpha: 1)
+        }
+    }
+
     static let red = Tint(from: (1, 0.15, 0.22), to: (1, 0.5, 0.48))
 
     /// Each provider runs from its deep color to a lighter one at the leading mark.
     static func of(_ id: String) -> Tint {
         switch id {
-        case "codex": return Tint(from: (0.18, 0.55, 1), to: (0.56, 0.89, 1))
-        case "claude": return Tint(from: (1, 0.35, 0.18), to: (1, 0.75, 0.54))
-        default: return Tint(from: (0.54, 0.30, 1), to: (0.88, 0.72, 1))
+        case "codex": return Tint(from: (0.42, 0.76, 1), to: (0.68, 0.96, 1))
+        case "claude": return Tint(from: (1, 0.45, 0.24), to: (1, 0.79, 0.56))
+        default: return Tint(from: (0.70, 0.50, 1), to: (0.93, 0.80, 1))
         }
     }
 }
@@ -102,7 +111,7 @@ func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .pa
 
 /// `lit` may end between two marks: the leading one then fades in, which keeps a moving ring smooth.
 func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint: Tint, isLow: Bool, look: Festival, glow: Glow) {
-    let count = 72, unlit = NSBezierPath(), clear = 0.25
+    let count = 72, unlit = NSBezierPath(), clear = 0.25, isOuter = ring.radius == Ring.outer.radius
     // What is used up stays in the provider's light color, or the ring turns gray on a gray background.
     let pale = tint.inner.color(0).paler(0.35)
     unlit.lineWidth = 1.5
@@ -133,8 +142,14 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
         let path = NSBezierPath()
         path.move(to: start)
         path.line(to: end)
-        path.lineWidth = 1.5 + 0.55 * share
         path.lineCapStyle = .round
+        if share > 0, isOuter {
+            // A close glow. The inner ring's marks stand too near each other for one.
+            path.lineWidth = 5.2
+            color.withAlphaComponent(0.16 * share * mark.opacity).setStroke()
+            path.stroke()
+        }
+        path.lineWidth = 1.5 + (isOuter ? 0.9 : 0.7) * share
         color.withAlphaComponent(opacity * mark.opacity).setStroke()
         path.stroke()
     }
@@ -453,10 +468,10 @@ final class LightView: NSView {
             }
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
-        for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }
+        for (id, light) in lights { Self.shine(light, Tint.light(id), strength: strength) }
     }
 
-    private var strength: Double { backdrop != .deep ? 0.46 : water == .none ? 0.52 : 0.8 }
+    private var strength: Double { backdrop != .deep ? 0.46 : water == .none ? 0.52 : 0.45 }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -502,7 +517,7 @@ final class LightView: NSView {
                     }
                 }
                 poolColor = lit
-                Self.shine(pool, Tint.of(lit).color(0), strength: 0.85)
+                Self.shine(pool, Tint.light(lit), strength: 0.85)
             }
             // Wide, brightest under its dial, or on the right without one, and high enough to reach behind the dials of a
             // closed card too.
@@ -523,7 +538,7 @@ final class LightView: NSView {
 
     private func add(_ provider: String) -> CAGradientLayer {
         let light = CAGradientLayer()
-        Self.shine(light, Tint.of(provider).color(0), strength: strength)
+        Self.shine(light, Tint.light(provider), strength: strength)
         layer?.addSublayer(light)
         lights[provider] = light
         return light
