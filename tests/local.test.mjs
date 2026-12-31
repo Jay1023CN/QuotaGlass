@@ -436,3 +436,27 @@ test('malformed individual Antigravity cache flags fail closed independently, no
  assert.deepEqual(run(raw),['live',[75]]);
  assert.deepEqual(run({...raw,carried_groups:[],groups:[{...group,unknown_periods:[]}]}),['live',[75]]);
 });
+
+test('fractional future mtime or a live owner never evicts an active desktop cache lock',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-agy-live-lock-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const code=`import fs from 'node:fs';
+ import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs',import.meta.url).href)};
+ const now=Date.now(),file=${JSON.stringify(path.join(home,'antigravity-desktop.json'))};
+ Date.now=()=>now;
+ const account=async()=>({windows:[]});let marked=0;
+ const read=()=>readProviders(now,[],account,async(_hub,mark)=>{if(mark())marked++;return null;});
+ fs.writeFileSync(file+'.lock','');
+ fs.utimesSync(file+'.lock',(now+.5)/1000,(now+.5)/1000);
+ await read();const fractionalExists=fs.existsSync(file+'.lock');
+ fs.writeFileSync(file+'.lock',String(process.pid));
+ fs.utimesSync(file+'.lock',(now+60000)/1000,(now+60000)/1000);
+ await read();const activeExists=fs.existsSync(file+'.lock');
+ fs.writeFileSync(file+'.lock','');
+ fs.utimesSync(file+'.lock',(now+60000)/1000,(now+60000)/1000);
+ await read();const orphanExists=fs.existsSync(file+'.lock');
+ console.log(JSON.stringify({marked,fractionalExists,activeExists,orphanExists}));`;
+ const r=spawnSync(process.execPath,['--input-type=module','-e',code],{env:{HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''},encoding:'utf8'});
+ assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{marked:1,fractionalExists:true,activeExists:true,orphanExists:false});
+});

@@ -64,13 +64,20 @@ function withDesktopLock(file,action){
  fs.mkdirSync(dataDir(),{recursive:true,mode:0o700});
  try{
   const st=fs.statSync(lock),age=Date.now()-st.mtimeMs;
-  if(age<0||age>=desktopPause){
+  // mtime can have sub-millisecond precision while Date.now() does not.
+  // Never evict a fresh lock that merely rounds into the future.
+  if(age< -5||age>=desktopPause){
+   const owner=Number(fs.readFileSync(lock,'utf8'));
+   let alive=false;
+   if(Number.isSafeInteger(owner)&&owner>0){
+    try{process.kill(owner,0);alive=true;}catch(e){alive=e.code!=='ESRCH';}
+   }
    const latest=fs.statSync(lock);
-   if(latest.dev===st.dev&&latest.ino===st.ino&&latest.mtimeMs===st.mtimeMs)fs.unlinkSync(lock);
+   if(!alive&&latest.dev===st.dev&&latest.ino===st.ino&&latest.mtimeMs===st.mtimeMs)fs.unlinkSync(lock);
   }
  }catch(e){if(e.code!=='ENOENT')throw e;}
  const fd=fs.openSync(lock,'wx',0o600);
- try{return action();}
+ try{fs.writeFileSync(fd,String(process.pid));return action();}
  finally{
   try{
    const held=fs.fstatSync(fd),latest=fs.statSync(lock);
