@@ -448,15 +448,15 @@ final class LightView: NSView {
         } else {
             switch water {
             case .none: fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
-            case .shallow: fill(depth, [(NSColor(hex: 0x2440C0), 0.5), (NSColor(hex: 0x121A60), 0.64)], at: [0, 1])
-            case .full: fill(depth, [(NSColor(hex: 0x2440C0), 0.68), (NSColor(hex: 0x121A60), 0.8)], at: [0, 1])
+            case .shallow: fill(depth, [(NSColor(hex: 0x335EE6), 0.56), (NSColor(hex: 0x2C38B4), 0.68)], at: [0, 1])
+            case .full: fill(depth, [(NSColor(hex: 0x335EE6), 0.76), (NSColor(hex: 0x2C38B4), 0.84)], at: [0, 1])
             }
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
         for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }
     }
 
-    private var strength: Double { backdrop != .deep ? 0.46 : water == .none ? 0.52 : 0.68 }
+    private var strength: Double { backdrop != .deep ? 0.46 : water == .none ? 0.52 : 0.8 }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 

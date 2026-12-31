@@ -802,7 +802,7 @@ final class PanelView: NSView {
                 var spot = spot
                 // The light grows a little under the pointer.
                 spot.scale *= 1 + 0.06 * max(0, springs["lift " + dial.provider]?.value ?? 0)
-                return (spot, dial.provider, (dial.isStale ? 0.5 : 1) * (springs["glow " + dial.provider]?.value ?? 1))
+                return (spot, dial.provider, (dial.isStale ? 0.85 : 1) * (springs["glow " + dial.provider]?.value ?? 1))
             }
         }, lit: lit, size: size, zoom: zoom)
         let scale = (window?.backingScaleFactor ?? 2) * zoom
@@ -885,7 +885,7 @@ final class PanelView: NSView {
     private func draw(_ dial: Dial, in outdated: NSRect, time: Double) {
         let id = dial.provider, area = dialArea(id), wordsRect = wordsArea(id)
         guard outdated.intersects(area) || outdated.intersects(wordsRect), let spot = spot(id) else { return }
-        let alpha = (dial.isStale ? 0.84 : 1) * (springs["focus " + id]?.value ?? 1)
+        let alpha = (dial.isStale ? 0.92 : 1) * (springs["focus " + id]?.value ?? 1)
         let center = NSPoint(x: spot.x, y: spot.y), scale = spot.scale * (1 + 0.03 * (springs["lift " + id]?.value ?? 0))
         let context = NSGraphicsContext.current?.cgContext
 
