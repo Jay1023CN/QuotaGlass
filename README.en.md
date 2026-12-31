@@ -142,7 +142,7 @@ For the most reliable reading, open 设置 → 用量限额 in Gemini, then choo
 
 | Platform | Package | Memory | Idle CPU |
 | --- | --- | --- | --- |
-| macOS | Around 0.30 MB | Around 19 MB | Near 0% |
+| macOS | Around 0.41 MB | Around 19 MB | Near 0% |
 | Windows | Around 1.42 MB | 3–6 MB | 0% |
 
 Package sizes are from the current releases (decimal MB). Runtime figures are historical measurements on a Mac mini and an older build on GitHub Windows Server 2025; they are not guarantees for every machine. Animation may use more resources. Intel Mac has no package. Pre-macOS 26 falls back to ordinary blur; its appearance on real hardware has not been verified. Windows Server 2025 was tested with sample quotas, and the signed-in Codex account read has been verified on real Windows and Mac desktops. More Windows 10/11 configurations, multi-monitor setups and signed-in Antigravity still need broader validation.

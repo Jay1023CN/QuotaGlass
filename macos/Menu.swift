@@ -229,39 +229,63 @@ protocol MenuLine: NSView { func update() }
 final class SwitchRow: NSView, MenuLine {
     private let control = NSSwitch(), label: NSTextField
     private let isOn: () -> Bool, isEnabled: () -> Bool, toggle: () -> Void
+    /// Under the pointer, or where the arrow keys are.
+    private var isLit = false { didSet { if isLit != oldValue { needsDisplay = true } } }
 
-    init(_ title: String, isOn: @escaping () -> Bool, isEnabled: @escaping () -> Bool, toggle: @escaping () -> Void) {
+    init(_ title: String, isOn: @escaping () -> Bool, isEnabled: @escaping () -> Bool = { true }, toggle: @escaping () -> Void) {
         label = NSTextField(labelWithString: title)
         (self.isOn, self.isEnabled, self.toggle) = (isOn, isEnabled, toggle)
-        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: 30))
+        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: 28))
         autoresizingMask = [.width]
         label.font = .menuFont(ofSize: 0)
         label.sizeToFit()
-        label.setFrameOrigin(NSPoint(x: PictureRow.inset + 6, y: (30 - label.frame.height) / 2))
+        label.setFrameOrigin(NSPoint(x: PictureRow.inset + 6, y: (28 - label.frame.height) / 2))
         control.controlSize = .mini
         control.sizeToFit()
-        control.setFrameOrigin(NSPoint(x: bounds.width - PictureRow.inset - 6 - control.frame.width, y: (30 - control.frame.height) / 2))
+        control.setFrameOrigin(NSPoint(x: bounds.width - PictureRow.inset - 6 - control.frame.width, y: (28 - control.frame.height) / 2))
         control.autoresizingMask = [.minXMargin]
+        control.refusesFirstResponder = true
         control.target = self
         control.action = #selector(flip)
         control.setAccessibilityLabel(title)
         addSubview(label)
         addSubview(control)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         update()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override var acceptsFirstResponder: Bool { isEnabled() }
+    override func becomeFirstResponder() -> Bool { isLit = true; return true }
+    override func resignFirstResponder() -> Bool { isLit = false; return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    /// The words belong to the switch.
+    override func mouseEntered(with event: NSEvent) { isLit = isEnabled() }
+    override func mouseExited(with event: NSEvent) { isLit = false }
+    /// The whole line is the switch, not only its small end.
     override func mouseUp(with event: NSEvent) {
-        guard isEnabled() else { return }
+        guard isEnabled(), bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         flip()
+    }
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode), isEnabled() { flip() } else { super.keyDown(with: event) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isLit else { return }
+        NSColor.labelColor.withAlphaComponent(0.1).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: PictureRow.inset - 4, dy: 1), xRadius: 8, yRadius: 8).fill()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { isLit = false }
     }
 
     @objc private func flip() {
         toggle()
-        update()
+        // One switch can decide whether another one means anything.
+        for item in enclosingMenuItem?.menu?.items ?? [] { (item.view as? MenuLine)?.update() }
     }
 
     func update() {
@@ -269,6 +293,24 @@ final class SwitchRow: NSView, MenuLine {
         control.isEnabled = isEnabled()
         label.textColor = isEnabled() ? .labelColor : .disabledControlTextColor
     }
+}
+
+/// Where the menu goes so the card stays in sight while its look is chosen: beside it, on whichever side is nearest to the pointer.
+/// Returns the menu's top left corner, or nothing if there is no room anywhere.
+func menuPlace(_ size: NSSize, beside card: NSRect, pointer: NSPoint, in room: NSRect) -> NSPoint? {
+    let gap = 8.0
+    guard size.height <= room.height, size.width <= room.width else { return nil }
+    let x = max(room.minX, min(pointer.x - size.width / 2, room.maxX - size.width))
+    let top = max(room.minY + size.height, min(card.maxY, room.maxY))
+    let places = [
+        NSPoint(x: x, y: card.minY - gap), NSPoint(x: card.maxX + gap, y: top),
+        NSPoint(x: card.minX - gap - size.width, y: top), NSPoint(x: x, y: card.maxY + gap + size.height),
+    ].filter { room.insetBy(dx: -1, dy: -1).contains(NSRect(x: $0.x, y: $0.y - size.height, width: size.width, height: size.height)) }
+    func far(_ place: NSPoint) -> Double {
+        let across = max(0, place.x - pointer.x, pointer.x - place.x - size.width)
+        return hypot(across, max(0, pointer.y - place.y, place.y - size.height - pointer.y))
+    }
+    return places.min { far($0) < far($1) }
 }
 
 // MARK: Pictures

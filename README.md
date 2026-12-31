@@ -9,7 +9,7 @@
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
-<p align="center"><img src="docs/readme/poster.webp" width="720" alt="QuotaGlass 宣传图：点开的卡片，今天能用多少，撑不撑得到重置，Codex 重置有预告；Mac 安装包 0.3 MB，Windows 安装包 1.4 MB，Windows 内存占用 5 MB"><br><sub>v2026.1231.6 绘图代码渲染，示例额度；字体为宣传图专用</sub></p>
+<p align="center"><img src="docs/readme/poster.webp" width="720" alt="QuotaGlass 宣传图：点开的卡片，今天能用多少，撑不撑得到重置，Codex 重置有预告；Mac 安装包 0.4 MB，Windows 安装包 1.4 MB，Windows 内存占用 5 MB"><br><sub>v2026.1231.6 绘图代码渲染，示例额度；字体为宣传图专用</sub></p>
 
 读取 Codex、Claude Code 和 Antigravity 的 5 小时与 7 天额度，Windows 版还支持 Gemini。点开表盘看明细，用完收起，不必切换各家客户端。只显示实际读到的额度，预测用量与供应商给出的额度分开。
 
@@ -153,7 +153,7 @@ Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里
 
 | | 安装包 | 内存 | 静止时的 CPU |
 |---|---|---|---|
-| **Mac** | 约 0.30 MB | 约 19 MB | 接近 0% |
+| **Mac** | 约 0.41 MB | 约 19 MB | 接近 0% |
 | **Windows** | 约 1.42 MB | 3 到 6 MB | 0% |
 
 安装包大小取当前发布文件（十进制 MB）；运行占用为历史测量值，Mac 来自一台 Mac mini，Windows 来自旧版在 Windows Server 2025 上的测试。动画时可能更高，不代表所有设备。
