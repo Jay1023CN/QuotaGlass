@@ -1688,7 +1688,7 @@ fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
 
         let appearance = group(menu, "更多外观", true);
         choices(appearance, "玻璃", 30, &GLASS, Some(glass));
-        add(appearance, 49, "点开哪家，就换成哪家的颜色", follows, mood.provider().is_some());
+        add(appearance, 49, "点开哪家换哪家的颜色", follows, mood.provider().is_some());
         add(appearance, 18, "桌面只显示圆环和数字", rings_only, true);
         let themes = choices(appearance, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
         let slots = with_app(|app| {

@@ -493,7 +493,7 @@ final class PagedMenu {
 /// Where the menu goes so the card stays in sight while its look is chosen: beside it, on whichever side is nearest to the pointer.
 /// Returns the menu's top left corner, or nothing if there is no room anywhere.
 func menuPlace(_ size: NSSize, beside card: NSRect, pointer: NSPoint, in room: NSRect) -> NSPoint? {
-    let gap = 8.0
+    let gap = 12.0
     guard size.height <= room.height, size.width <= room.width else { return nil }
     let x = max(room.minX, min(pointer.x - size.width / 2, room.maxX - size.width))
     let top = max(room.minY + size.height, min(card.maxY, room.maxY))

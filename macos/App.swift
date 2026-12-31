@@ -196,6 +196,9 @@ final class GlassPanel: NSPanel {
         return NSRect(x: corner.x, y: corner.y - size.height, width: size.width, height: size.height)
     }
 
+    /// Where the menu below begins, while it is open. A card that is made larger grows up from there, and comes back afterwards.
+    var floor: Double? { didSet { if floor != oldValue { fit() } } }
+
     /// Gives the glass the view's size, keeping the top left corner where it is.
     private func fit() {
         let zoom = view.zoom, room = view.room * zoom, margin = Self.margin
@@ -215,7 +218,7 @@ final class GlassPanel: NSPanel {
         // A card that opens past the bottom of the screen moves up for as long as it is open.
         let corner = Self.corner(of: self), wanted = home ?? corner.y
         let x = max(bounds.minX, min(corner.x, bounds.maxX - size.width))
-        let top = min(bounds.maxY, max(wanted, bounds.minY + size.height))
+        let top = min(bounds.maxY, max(wanted, (floor ?? bounds.minY) + size.height))
         if x != corner.x || top != corner.y { self.place(at: NSPoint(x: x, y: top)) }
         home = top == wanted ? nil : wanted
     }
@@ -701,7 +704,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Asked for at the menu bar, it hangs from the icon like any other.
         if card == nil, let anchor = icon.anchor { place = NSPoint(x: panelX(under: anchor, width: size.width), y: anchor.minY - 6) }
         isInMenu = true
+        if let card, let place, place.y < card.visibleFrame.minY { card.floor = card.visibleFrame.minY }
         open.open(at: place ?? pointer)
+        card?.floor = nil
         isInMenu = false
         book = nil
     }
@@ -742,7 +747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ActionRow("更多设置", .back, action: back),
             TitleRow("玻璃"), glasses(),
             SwitchRow(
-                "点开哪家，就换成哪家的颜色", isOn: { [weak self] in self?.backdropFollows == true }, isEnabled: { [weak self] in self?.backdrop != .deep },
+                "点开哪家换哪家的颜色", isOn: { [weak self] in self?.backdropFollows == true }, isEnabled: { [weak self] in self?.backdrop != .deep },
                 toggle: { [weak self] in self?.toggleBackdropFollows() }
             ),
         ]

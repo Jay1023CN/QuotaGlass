@@ -306,7 +306,7 @@ fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpa
     let part = group(root, "更多外观");
     let glass = group(part, "玻璃");
     for (i, name) in ["透一点", "适中", "实一点"].into_iter().enumerate() { add(glass, 30 + i, name, i == 1, true); }
-    add(part, 49, "点开哪家，就换成哪家的颜色", true, true);
+    add(part, 49, "点开哪家换哪家的颜色", true, true);
     add(part, 18, "桌面只显示圆环和数字", false, true);
     let themes = group(part, "配色方案");
     for (i, theme) in THEMES.iter().enumerate() {

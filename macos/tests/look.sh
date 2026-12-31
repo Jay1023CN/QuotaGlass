@@ -119,14 +119,15 @@ for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
 done
 start 平时; at right 180 100; sleep 1.5; screencapture -x "$out/menu.png"
 # Everything in the menu that keeps it open, one after the other. It stands under the card, with the pointer over its middle.
-under=$((164 + footer + 8))
+under=$((164 + footer + 12))
 menu() { mouse "$1" $((left + 180 - 128 + $2)) $((top + under + $3)); sleep 1; }
 menu click 128 64; screencapture -x "$out/menu-gauges.png"
 menu click 99 152; menu click 157 243; screencapture -x "$out/menu-chosen.png"
 menu click 60 329; screencapture -x "$out/menu-floating.png"; menu click 99 243
 menu click 60 368; screencapture -x "$out/menu-refresh.png"
 menu down 60 396; screencapture -x "$out/menu-pressed.png"; menu up 60 396; screencapture -x "$out/menu-more.png"
-menu click 60 19; screencapture -x "$out/menu-back.png"; stop
+menu click 60 19; screencapture -x "$out/menu-back.png"
+menu click 157 243; mouse key 53 0; sleep 1; screencapture -x "$out/menu-closed.png"; stop
 # The same without a pointer.
 start 平时; at right 180 100; sleep 1; for key in 125 124 124 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys.png"
 for key in 125 125 125 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
