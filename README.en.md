@@ -171,6 +171,8 @@ See the [product scope](docs/PRODUCT.md), [design guidelines](docs/DESIGN.md), [
 - [usage-planner](https://github.com/ItsOdeLeo/usage-planner), [RunoutBar](https://github.com/RobinVivant/RunoutBar), [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) (prior art; no source transplanted)
 
 MIT for the original QuotaGlass code. Provider logos belong to their owners. The SVG files come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Third-party tools retain their separate licenses.
+
+If QuotaGlass is useful to you, you can voluntarily [support its maintenance on Afdian](https://afdian.com/a/JAY1023). QuotaGlass remains free and open source. Thank you to everyone who uses or contributes to it.
 ---
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a></p>

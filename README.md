@@ -189,6 +189,8 @@ npm test                                                 # 额度规则的测试
 - 参考过思路、没有使用代码：[usage-planner](https://github.com/ItsOdeLeo/usage-planner)、[RunoutBar](https://github.com/RobinVivant/RunoutBar)、[Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor)
 
 QuotaGlass 的代码用 MIT 许可。这是个人项目，和 OpenAI、Anthropic、Google 没有关系，各家标志归各自所有。标志的 SVG 来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT）。
+
+如果 QuotaGlass 对你有帮助，欢迎在 [爱发电](https://afdian.com/a/JAY1023) 自愿支持后续维护。软件保持免费开源，感谢每一位使用者和贡献者。
 ---
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a></p>
