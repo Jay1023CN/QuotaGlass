@@ -303,7 +303,7 @@ test('malformed agy_quota_cache metadata cannot break refresh or coerce Gemini p
  assert.equal(run.status,0,run.stderr);
  const state=JSON.parse(fs.readFileSync(path.join(home,'state.json'),'utf8'));
  assert.deepEqual(state.providers.map(p=>[p.id,p.status,p.windows.map(w=>w.remaining)]),
-  [['codex','live',[60]],['claude','live',[80]],['antigravity','live',[75]]]);
+  [['codex','live',[60]],['claude','live',[80]],['antigravity','unavailable',[]]]);
 });
 
 test('Antigravity desktop pause recovers from future clock skew and preserves concurrent cache updates', t=>{
@@ -361,4 +361,78 @@ test('claude-status recovers from missing/future observedAt, malformed cache, an
  assert.equal(res.status,0,res.stderr);
  saved=JSON.parse(fs.readFileSync(target,'utf8'));
  assert.ok(saved.observedAt<=Date.now()+1000);
+});
+
+test('late Antigravity desktop response cannot overwrite or display a superseded attempt and future orphan lock recovers', t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-agy-late-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const now=Date.now();
+ const file=path.join(home,'antigravity-desktop.json');
+ const code=`import fs from 'node:fs';
+ import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs',import.meta.url).href)};
+ const now=${now},file=${JSON.stringify(file)};
+ const raw=remainingFraction=>({response:{groups:[{name:'Gemini Models',buckets:[{window:'5h',remainingFraction,resetAt:now+3600000}]}]}});
+ const account=async()=>({windows:[]});
+ fs.writeFileSync(file+'.lock','');
+ fs.utimesSync(file+'.lock',(now+60000)/1000,(now+60000)/1000);
+ let entered=false;
+ const first=await readProviders(now,[],account,async(_hub,mark)=>{
+  if(!mark())return;
+  entered=true;
+  const next=await readProviders(now+6000,[],account,async(_hub,mark)=>{
+   if(!mark())throw Error('second attempt was unexpectedly blocked');
+   return raw(.85);
+  });
+  if(next[2].windows[0]?.remaining!==85)throw Error('new reading missing');
+  return raw(.5);
+ });
+ const disk=JSON.parse(fs.readFileSync(file,'utf8'));
+ console.log(JSON.stringify({entered,disk:disk.windows[0]?.remaining,at:disk.observedAt,view:first[2].windows[0]?.remaining}));`;
+ const run=spawnSync(process.execPath,['--input-type=module','-e',code],{
+  env:{HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,QUOTAGLASS_DISABLE_CODEX_RPC:'1',PATH:''},encoding:'utf8'
+ });
+ assert.equal(run.status,0,run.stderr);
+ assert.deepEqual(JSON.parse(run.stdout),{entered:true,disk:85,at:now+6000,view:85});
+});
+
+test('claude-status rewrites malformed fresh individual windows and preserves good input', t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-fresh-malformed-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const script=fileURLToPath(new URL('../src/claude-status.mjs',import.meta.url));
+ const target=path.join(home,'claude-status.json');
+ const now=Date.now(),reset=Math.floor(now/1000)+3600;
+ const good={id:'claude:five_hour',label:'5h',used:24,remaining:76,resetAt:reset*1000,observedAt:now,durationMinutes:300};
+ const payload=JSON.stringify({rate_limits:{five_hour:{used_percentage:24,resets_at:reset}}});
+ for(const bad of [{...good,resetAt:{valueOf:null,toString:null}},{...good,label:undefined},{...good,remaining:50},{...good,observedAt:now+600000},null]){
+  fs.writeFileSync(target,JSON.stringify({observedAt:now,windows:[bad]}));
+  const run=spawnSync(process.execPath,[script],{env:{HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''},encoding:'utf8',input:payload});
+  assert.equal(run.status,0,run.stderr);
+  assert.match(run.stdout,/5h 76% left/);
+  const saved=JSON.parse(fs.readFileSync(target,'utf8')).windows[0];
+  assert.equal(saved.remaining,76);assert.equal(saved.label,'5h');assert.equal(saved.resetAt,reset*1000);
+  assert.ok(saved.observedAt<=Date.now());
+ }
+});
+
+test('malformed individual Antigravity cache flags fail closed independently, not for valid missing or empty flags',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-agy-flags-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const now=Date.now(),file=path.join(home,'.usage','agy_quota_cache.json');
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ const code=`import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs',import.meta.url).href)};
+ const now=${now};const p=(await readProviders(now,[],async()=>({windows:[]}),async()=>null))[2];
+ console.log(JSON.stringify([p.status,p.windows.map(w=>w.remaining)]));`;
+ const run=raw=>{
+  fs.writeFileSync(file,JSON.stringify(raw));
+  const r=spawnSync(process.execPath,['--input-type=module','-e',code],{env:{HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''},encoding:'utf8'});
+  assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);
+ };
+ const group={name:'Gemini Models',five_hour:{remaining_percent:75,resets_at:now+3600000}};
+ const raw={fetched_at:now,groups:[group]};
+ for(const invalid of ['session',true,{},[1],null]){
+  assert.deepEqual(run({...raw,carried_groups:invalid}),['unavailable',[]]);
+  assert.deepEqual(run({...raw,groups:[{...group,unknown_periods:invalid}]}),['unavailable',[]]);
+ }
+ assert.deepEqual(run(raw),['live',[75]]);
+ assert.deepEqual(run({...raw,carried_groups:[],groups:[{...group,unknown_periods:[]}]}),['live',[75]]);
 });

@@ -1,6 +1,7 @@
 import {primaryAntigravityWindows,antigravityQuotaResponse} from './antigravity-pool.mjs';
 import {desktopPause,desktopQuota} from './antigravity.mjs';
 import {readCodexAccount,accountBanked} from './codex.mjs';
+import {randomUUID} from 'node:crypto';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';import {readJSON,atomicJSON,dataDir,parseCodex,parseBanked,parseAntigravity,parseClaude,parseUsageStatus,recentCodexHistory} from './adapters.mjs';
 const home=os.homedir();
 // Chromium Simple Cache filenames are the low 64 bits of the cache key hash.
@@ -31,13 +32,15 @@ async function claudeDesktop(){
  return readings;
 }
 
+// Missing optional flags are fine; malformed flags cannot establish a known quota.
+const validFlags=(obj,key)=>!Object.hasOwn(obj,key)||Array.isArray(obj[key])&&obj[key].every(x=>typeof x==='string'&&x.trim());
 function agyCache(cache){
  const at=epochMs(cache?.fetched_at);
- if(!at||!Array.isArray(cache.groups))return [];
+ if(!at||!Array.isArray(cache.groups)||!validFlags(cache,'carried_groups'))return [];
  const carried=Array.isArray(cache.carried_groups)?cache.carried_groups:[];
  return cache.groups.flatMap(g=>{
   const name=g&&typeof g==='object'&&!Array.isArray(g)&&typeof g.name==='string'&&g.name.trim()?g.name:null;
-  if(!name||carried.includes(name))return [];
+  if(!name||carried.includes(name)||!validFlags(g,'unknown_periods'))return [];
   const unknown=Array.isArray(g.unknown_periods)?g.unknown_periods:[];
   return [['five_hour','session',300,'5h'],['weekly','weekly',10080,'7d']].flatMap(([k,period,n,label])=>{
    const w=g[k];
@@ -54,35 +57,57 @@ function cacheSource(cache){
  return Array.isArray(cache?.groups)?{windows:agyCache(cache),observedAt:epochMs(cache.fetched_at)}:null;
 }
 
+// The lock protects only synchronous cache transactions, not network requests.
+// A future-dated orphan (clock rollback) must not block the next attempt.
+function withDesktopLock(file,action){
+ const lock=file+'.lock';
+ fs.mkdirSync(dataDir(),{recursive:true,mode:0o700});
+ try{
+  const st=fs.statSync(lock),age=Date.now()-st.mtimeMs;
+  if(age<0||age>=desktopPause){
+   const latest=fs.statSync(lock);
+   if(latest.dev===st.dev&&latest.ino===st.ino&&latest.mtimeMs===st.mtimeMs)fs.unlinkSync(lock);
+  }
+ }catch(e){if(e.code!=='ENOENT')throw e;}
+ const fd=fs.openSync(lock,'wx',0o600);
+ try{return action();}
+ finally{
+  try{
+   const held=fs.fstatSync(fd),latest=fs.statSync(lock);
+   if(held.dev===latest.dev&&held.ino===latest.ino)fs.unlinkSync(lock);
+  }catch(e){if(e.code!=='ENOENT')throw e;}
+  finally{fs.closeSync(fd);}
+ }
+}
+
 async function readAntigravity(now,select,cli,cache,readDesktop=desktopQuota){
  const file=path.join(dataDir(),'antigravity-desktop.json');
- const saved=readJSON(file)??{};
- const pick=(windows,observedAt)=>select('antigravity','Antigravity',cli,cache,{windows,observedAt});
- const current=pick(saved.windows,saved.observedAt);
+ const pick=saved=>select('antigravity','Antigravity',cli,cache,{windows:saved.windows,observedAt:saved.observedAt});
+ const latest=()=>readJSON(file)??{};
  const paused=at=>Number.isFinite(at)&&at<=now&&now-at<desktopPause;
- if(paused(saved.attemptedAt))return current;
- // Save the attempt before touching the hub. Failures and restarts share the same pause.
+ if(paused(latest().attemptedAt))return pick(latest());
+ // The attempt ID is persisted before asking the hub. The callback cannot
+ // commit an answer unless it still owns that generation, even after a rollback.
+ const attemptId=randomUUID();
+ let marked=false;
  try{
   const hub=path.join(home,'.gemini','antigravity','daemon');
-  const raw=await readDesktop(hub,()=>{
-   const lock=file+'.lock';
-   fs.mkdirSync(dataDir(),{recursive:true,mode:0o700});
-   if(fs.existsSync(lock)&&Date.now()-fs.statSync(lock).mtimeMs>=desktopPause)fs.unlinkSync(lock);
-   fs.closeSync(fs.openSync(lock,'wx',0o600));
-   try{
-    const latest=readJSON(file)??{};
-    if(paused(latest.attemptedAt))return false;
-    atomicJSON(file,{attemptedAt:now,windows:latest.windows??[],observedAt:latest.observedAt});
-    return true;
-   }finally{fs.unlinkSync(lock);}
-  });
-  const windows=parseAntigravity(raw,now).filter(w=>w.resetAt>now);
-  if(antigravityQuotaResponse(raw)){
-   atomicJSON(file,{attemptedAt:now,windows,observedAt:now});
-   return pick(windows,now);
+  const raw=await readDesktop(hub,()=>withDesktopLock(file,()=>{
+   const saved=latest();
+   if(marked||paused(saved.attemptedAt))return false;
+   atomicJSON(file,{attemptedAt:now,attemptId,windows:saved.windows??[],observedAt:saved.observedAt});
+   marked=true;
+   return true;
+  }));
+  if(marked&&antigravityQuotaResponse(raw)){
+   const windows=parseAntigravity(raw,now).filter(w=>w.resetAt>now);
+   withDesktopLock(file,()=>{
+    if(latest().attemptId===attemptId)atomicJSON(file,{attemptedAt:now,attemptId,windows,observedAt:now});
+   });
   }
  }catch{}
- return current;
+ // A concurrent writer may have replaced the reading while we waited.
+ return pick(latest());
 }
 
 export async function readProviders(now=Date.now(),recent=recentCodexHistory(now),readAccount=readCodexAccount,readDesktop=desktopQuota){

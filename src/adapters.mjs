@@ -8,6 +8,14 @@ export function parseBanked(raw){const c=raw?.rateLimitResetCredits;if(!c||!Numb
 export function parseClaude(obj,at=Date.now()){return Object.entries({five_hour:[300,'5h'],seven_day:[10080,'7d']}).map(([k,[n,label]])=>{const w=obj?.rate_limits?.[k];if(!w)return null;return windowOf({id:`claude:${k}`,label,used:w.used_percentage,reset:w.resets_at,duration:n,at});}).filter(Boolean);}
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const text=x=>typeof x==='string'&&x.trim()?x.trim():null;
+const normalizedGroup=x=>{const n=x.trim().replace(/\s+/g,' ').toLowerCase();return n==='gemini'?'gemini models':n;};
+const rowGroups=x=>['modelGroup','group','model_group'].map(k=>text(x[k])).filter(Boolean);
+const windowMinutes=x=>{
+ const name=text(x)?.toLowerCase().replace(/[-_\s]+/g,' ');
+ if(['5h','five hour','five hours','5 hour','5 hours'].includes(name))return 300;
+ if(['weekly','7d','seven day','seven days','7 day','7 days'].includes(name))return 10080;
+ return null;
+};
 export function parseAntigravity(obj,at=Date.now()){
  if(plain(obj?.quota)){
   const groups={gemini:'Gemini Models','3p':'Claude and GPT Models',argon:'Argon'};
@@ -16,15 +24,39 @@ export function parseAntigravity(obj,at=Date.now()){
    const parts=key.split('-');
    if(parts.length!==2)continue;
    const [pool,window]=parts;
-   if(!Object.hasOwn(groups,pool)||!['5h','weekly'].includes(window)||!(w?.reset_in_seconds>0)||!Number.isFinite(w.reset_in_seconds))continue;
+   if(!Object.hasOwn(groups,pool)||!['5h','weekly'].includes(window)||!Number.isFinite(w?.reset_in_seconds)||w.reset_in_seconds<=0)continue;
    quotas.push({group:groups[pool],window,remainingFraction:w.remaining_fraction,resetAt:at+w.reset_in_seconds*1000});
   }
   obj={quotas};
  }
  // Google CLI JSON may wrap /usage in `result`; parse only provider quota records, never token/cost counters.
  let raw=obj?.command?.name==='usage'?obj.command.data:(obj?.response??obj?.result??obj);if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return []}}
- const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>{if(!plain(g)||!Array.isArray(g.buckets))return [];const name=text(g.name)??text(g.displayName);return g.buckets.filter(plain).map(b=>({...b,group:name??b.group}));}):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
- const found=[];for(const x of rows){if(!plain(x))continue;const group=text(x.modelGroup)??text(x.group)??text(x.model_group);const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);const windowName=(typeof x.window==='string'?x.window:'').toLowerCase();const duration=[x.windowDurationMins,x.windowMinutes,x.window_minutes].find(v=>Number.isInteger(v)&&v>0)??(windowName==='weekly'?10080:windowName.includes('hour')||windowName==='5h'?300:null);const label=(duration===10080?'7d':duration===300?'5h':null)??text(x.window)??text(x.limitName);const end=epochMs(reset);if(!group||typeof remaining!=='number'||!label||!(end>0))continue;const w=windowOf({id:`antigravity:${group}:${label}`,label,used:100-remaining,reset,duration,at});if(w)found.push({...w,group});}return found;
+ // In a grouped response the parent is the authority. A missing parent
+ // cannot borrow a bucket's pool, and contradictory child labels are ambiguous.
+ const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>{
+  if(!plain(g)||!Array.isArray(g.buckets))return [];
+  const name=text(g.name)??text(g.displayName);
+  if(!name)return [];
+  return g.buckets.filter(plain).map(row=>({row,group:name}));
+ }):(Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[]).map(row=>({row}));
+ const found=[];
+ for(const {row:x,group:parent} of rows){
+  if(!plain(x))continue;
+  const identities=rowGroups(x),group=parent??identities[0];
+  if(!group||identities.some(name=>normalizedGroup(name)!==normalizedGroup(group)))continue;
+  const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;
+  const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);
+  const inferred=windowMinutes(x.window),explicit=['windowDurationMins','windowMinutes','window_minutes'].filter(k=>Object.hasOwn(x,k)).map(k=>x[k]);
+  // Infer only when the duration is absent, never when supplied but invalid.
+  if(explicit.some(n=>!Number.isSafeInteger(n)||n<=0||n!==explicit[0]||inferred!==null&&n!==inferred))continue;
+  const duration=explicit[0]??inferred;
+  const label=(duration===10080?'7d':duration===300?'5h':null)??text(x.window)??text(x.limitName);
+  const end=epochMs(reset);
+  if(typeof remaining!=='number'||!label||!(end>0))continue;
+  const w=windowOf({id:`antigravity:${group}:${label}`,label,used:100-remaining,reset,duration,at});
+  if(w)found.push({...w,group});
+ }
+ return found;
 }
 // usage's grouped Antigravity status omits resets_at and publishes a
 // countdown relative to the snapshot generation time. Its carried weekly

@@ -142,3 +142,21 @@ test('windowOf rejects negative reset timestamps and parseAntigravity ignores ma
  assert.equal(ignoredFuture.status,'live');
  assert.equal(ignoredFuture.windows.length,1);
 });
+
+test('Antigravity never borrows group identity or infers an explicit conflicting duration',()=>{
+ const bucket={window:'5h',remainingFraction:.9,resetAt:now+HOUR};
+ const parse=groups=>parseAntigravity({groups},now);
+ for(const parent of [{name:['Claude and GPT Models']},{},{name:'Claude and GPT Models'}]){
+  for(const key of ['group','modelGroup','model_group']){
+   assert.equal(parse([{...parent,buckets:[{...bucket,[key]:'Gemini Models'}]}]).filter(w=>w.group==='Gemini Models').length,0);
+  }
+ }
+ for(const duration of ['10080',0,-1,10080,{},null]){
+  assert.deepEqual(parse([{name:'Gemini Models',buckets:[{...bucket,windowDurationMins:duration}]}]),[]);
+ }
+ assert.deepEqual(parse([{name:'Gemini Models',buckets:[{...bucket,windowDurationMins:300,windowMinutes:10080}]}]),[]);
+ assert.deepEqual(parse([{name:'Gemini Models',buckets:[{...bucket,window:'one_hour'}]}]).filter(w=>w.durationMinutes===300),[]);
+ assert.equal(parse([{name:'',displayName:'Gemini Models',buckets:[{...bucket,modelGroup:'Gemini',windowDurationMins:300}]}])[0].remaining,90);
+ const legacy=parseAntigravity({quota:{'gemini-5h':{reset_in_seconds:{valueOf:null,toString:null},remaining_fraction:.9},'gemini-weekly':{reset_in_seconds:500000,remaining_fraction:.7}}},now);
+ assert.deepEqual(legacy.map(w=>[w.label,w.remaining]),[['7d',70]]);
+});
