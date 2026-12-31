@@ -71,9 +71,9 @@ pub const RADIUS: f64 = 29.0;
 pub const REACH: f64 = 1.528665;
 
 /// The same depth layer as macOS LightView, in sRGB. Keep wallpaper in the material,
-/// but give the glass a stable navy identity on a bright or neutral desktop.
-pub const DEEP_TOP: [f64; 3] = [38.0 / 255.0, 58.0 / 255.0, 141.0 / 255.0];
-pub const DEEP_BOTTOM: [f64; 3] = [17.0 / 255.0, 30.0 / 255.0, 77.0 / 255.0];
+/// but give the glass a stable royal blue on a bright or neutral desktop.
+pub const DEEP_TOP: [f64; 3] = [51.0 / 255.0, 94.0 / 255.0, 230.0 / 255.0];
+pub const DEEP_BOTTOM: [f64; 3] = [44.0 / 255.0, 56.0 / 255.0, 180.0 / 255.0];
 
 /// The light in the glass. The first three let the dials' lights run into each other and lay the whole card in one
 /// provider's. Deep keeps one blue through the whole card, with each light close behind its dial.

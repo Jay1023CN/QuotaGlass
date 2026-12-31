@@ -411,7 +411,8 @@ $corner = 300, 60
 # Shaken from side to side, the card is a snow globe for five seconds. Carried slowly, it is not.
 function Globe { @(Frames | Where-Object Title -eq 'QuotaGlass confetti').Count }
 Point 177 20; Press; foreach ($x in 200, 230, 200, 177, 150, 177) { Point $x 20; Start-Sleep -Milliseconds 700 }; Same 'carried slowly' (Globe) 0
-foreach ($i in 1..4) { foreach ($x in 200, 235, 270, 235, 200, 165) { Point $x 20 } }
+# A busy machine joins moves that come too close together, and a swing would be lost.
+foreach ($i in 1..4) { foreach ($x in 200, 235, 270, 235, 200, 165) { Point $x 20; Start-Sleep -Milliseconds 20 } }
 Point 177 20; Same 'shaken' (Globe) 1; Start-Sleep -Milliseconds 700; Picture 'shaken'; Release; Start-Sleep 1; Work $p 'shaken' 2; Picture 'shaken, settling'
 Start-Sleep 4; Same 'settled' (Globe) 0; Work $p 'after the shake' 3
 $c = Card; Same 'the card is back' "$($c.Left) $($c.Top)" '300 60'

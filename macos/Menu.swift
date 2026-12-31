@@ -204,6 +204,24 @@ final class PictureRow: NSView, MenuLine {
     }
 }
 
+/// What the choices below it are about. The system's own header all but vanishes on glass over a colorful desktop.
+final class TitleRow: NSView {
+    init(_ title: String) {
+        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: 24))
+        autoresizingMask = [.width]
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        // Fading the color itself would fix it to the look the app has now, not the menu's.
+        label.textColor = .labelColor
+        label.alphaValue = 0.8
+        label.sizeToFit()
+        label.setFrameOrigin(NSPoint(x: PictureRow.inset + 6, y: 3))
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
 /// A line that changes with the others while the menu is open.
 protocol MenuLine: NSView { func update() }
 
