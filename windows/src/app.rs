@@ -1665,26 +1665,31 @@ fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
         }).collect::<Vec<_>>()).unwrap_or_default();
         // Fewer dials than places: the usual colors, unlit.
         let spare = PROVIDERS.iter().filter(|id| dials.iter().all(|d| d.0 != **id)).map(|id| (ring_palette(id, 0), 0.0));
-        let look = crate::menu::Look { mood, swatches: swatches(&dials), dials: levels.into_iter().chain(spare).collect() };
+        let card = with_app(|app| app.panel(owner).map(|p| p.frame())).flatten();
+        let look = crate::menu::Look { mood, card, swatches: swatches(&dials), dials: levels.into_iter().chain(spare).collect() };
 
-        // The first two commands are the glance-and-go actions. Everything else is grouped
-        // by intent, not by how many settings the card happens to support.
-        add(menu, 1, "刷新额度	F5", false, !busy);
+        // The first page holds what is changed often, as it is. What is set once and forgotten is in the two pages behind it.
+        // Updates come by themselves, so the way to them is only up here when one is ready.
         if let Some(version) = found {
-            add(menu, 17, &format!("立即更新到 {version}"), false, true);
-        } else {
-            add(menu, 14, "立即更新", false, !still);
+            add(menu, 17, &format!("更新到 {version}"), false, true);
+            line(menu);
         }
-        line(menu);
-
         let layouts = group(menu, "布局", true);
         for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
             add(layouts, 10 + i, name, each == layout, each != Layout::Hero || count > 1);
         }
-
+        choices(menu, "背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
+        choices(menu, "大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
         line(menu);
-        let appearance = group(menu, "外观", true);
-        choices(appearance, "组件大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
+        add(menu, 2, "放在桌面上", pinned, !still);
+        add(menu, 3, "不被其他窗口挡住", in_front, pinned);
+        line(menu);
+        add(menu, 1, "刷新额度	F5", false, !busy);
+
+        let appearance = group(menu, "更多外观", true);
+        choices(appearance, "玻璃", 30, &GLASS, Some(glass));
+        add(appearance, 49, "点开哪家，就换成哪家的颜色", follows, mood.provider().is_some());
+        add(appearance, 18, "桌面只显示圆环和数字", rings_only, true);
         let themes = choices(appearance, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
         let slots = with_app(|app| {
             let current = app.settings.appearance();
@@ -1700,10 +1705,6 @@ fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
             let name = format!("个人主题 {}{}", i + 1, if used { "" } else { "（空）" });
             add(save_menu, 93 + i, &name, false, !selected);
         }
-        let part = choices(appearance, "背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
-        line(part);
-        add(part, 49, "点开时换颜色", follows, mood.provider().is_some());
-        choices(appearance, "玻璃", 30, &GLASS, Some(glass));
         let fonts = group(appearance, "字体", true);
         choices(fonts, "字体大小", 50, &FONT_SIZES.map(|s| s.0), Some(text_style.size));
         let font_menu = group(fonts, "字体颜色", true);
@@ -1721,36 +1722,30 @@ fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
             }
         }
 
-        let display = group(menu, "显示", true);
-        add(display, 2, "放在桌面上", pinned, !still);
-        add(display, 3, "保持在其他窗口前面", in_front, pinned);
-        line(display);
-        add(display, 18, "桌面只显示圆环和数字", rings_only, true);
-        add(display, 13, "显示还没连接的", show_all, true);
+        let more = group(menu, "更多设置", true);
+        add(more, 19, "额度提醒（夜里不响）", !mute_reminders, !still);
+        add(more, 4, "开机自动启动", system::starts_with_windows().is_some(), true);
+        add(more, 16, "自动更新", auto_update, !still);
+        line(more);
+        add(more, 13, "显示还没连接的", show_all, true);
         let hidden = with_app(|app| {
             if crate::view::missing_dial(app.state.as_ref(), when::now()).is_some() { return None }
             PROVIDERS.iter().position(|id| *id == app.settings.hidden_when_full())
         }).flatten();
         if let Some(i) = hidden {
-            choices(display, "四家同时连接时隐藏", FIRST_HIDDEN as usize, &PROVIDERS.map(crate::view::short_name), Some(i));
+            choices(more, "四家同时连接时隐藏", FIRST_HIDDEN as usize, &PROVIDERS.map(crate::view::short_name), Some(i));
         }
-        line(display);
-        add(display, 26, "暂时显示秒数（10 秒）", false, true);
-
-        let preferences = group(menu, "偏好设置", true);
-        add(preferences, 19, "静音额度提醒（23–8 点自动静音）", mute_reminders, !still);
-        add(preferences, 4, "开机自动启动", system::starts_with_windows().is_some(), true);
         if !claude_connected(&claude_settings()) {
-            add(preferences, 5, "接上 Claude Code 状态栏", false, true);
+            add(more, 5, "接上 Claude Code 状态栏", false, true);
         }
-        add(preferences, 16, "自动安装更新", auto_update, !still);
-
-        line(menu);
-        let news = group(menu, "重置公告", true);
+        add(more, 26, "暂时显示秒数（10 秒）", false, true);
+        line(more);
+        let news = group(more, "重置公告", true);
         for (id, label) in [(6, "Codex"), (7, "Claude"), (8, "Antigravity")] {
             add(news, id, label, false, true);
         }
-        add(menu, 15, "查看更新日志", false, true);
+        add(more, 15, "更新日志", false, true);
+        add(more, 14, "检查更新", false, !still);
         line(menu);
         add(menu, 9, "退出 QuotaGlass", false, true);
 

@@ -153,6 +153,7 @@ function OpenMenu($x = 177, $y = 20) {
     Point $x $y; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
 }
 function Down($n) { for ($i = 0; $i -lt $n; $i++) { Key 0x28 } }
+function Up($n) { for ($i = 0; $i -lt $n; $i++) { Key 0x26 } }
 function EnterSubmenu { Key 0x27; Start-Sleep -Milliseconds 400 }
 function MenuFrames {
     foreach ($class in 'QuotaGlassMenu', '#32768') {
@@ -226,7 +227,8 @@ $custom = @($rootMenu | Where-Object Class -eq 'QuotaGlassMenu')
 if (![System.Windows.Forms.SystemInformation]::HighContrast -and !$env:QUOTAGLASS_NATIVE_MENU) {
     Same 'pinned desktop opens real layered menu' $custom.Count 1
 }
-Down 4; EnterSubmenu
+# From the bottom: leaving, more settings, more looks.
+Up 3; EnterSubmenu
 $menus = @(MenuFrames); $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 if ($custom.Count -eq 1) {
     Same 'single window reused by the next page' $menus.Count 1
@@ -330,43 +332,45 @@ $h = Height; Drag 180 ($h - 3) 180 ($h - 47); Key 0x1B; Start-Sleep 1; Release; 
 OpenMenu; Picture 'menu'
 $menu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
 if ($menu) {
-    # Actual mouse path: appearance is the row below the tiles, the header leads
+    $c = Card; $m = [Math]::Round(24 * [Look.User]::GetDpiForWindow($menu.Window) / 96.0)
+    Same 'menu leaves the card in sight' (($menu.Left + $m) -ge $c.Right -or ($menu.Right - $m) -le $c.Left -or ($menu.Top + $m) -ge $c.Bottom -or ($menu.Bottom - $m) -le $c.Top) $true
+    # Actual mouse path: more looks is the row after refresh, the header leads
     # back on the same layered HWND, outside click dismisses.
-    MenuClick $menu 70 200
+    MenuClick $menu 70 398
     $submenu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
     Same 'mouse enters appearance on same menu window' $submenu.Window $menu.Window
     Picture 'menu, mouse entered appearance'
     MenuClick $submenu 60 48; Picture 'menu, back again'
-    Point 177 600; Press; Release; Start-Sleep 1
+    Point 650 600; Press; Release; Start-Sleep 1
     Same 'outside click dismisses menu without executing' @(MenuFrames).Count 0
     Expect 'outside click preserves layout' 'ring' $usual
     OpenMenu; Picture 'menu, reopened'
 }
-Down 3; Key 0x27; Key 0x27; Picture 'menu, layouts'; Key 0x1B
+Down 1; Key 0x27; Key 0x27; Picture 'menu, layouts'; Key 0x1B
 Same 'menus close without selecting' @(MenuFrames).Count 0; Expect 'layout escape preserves selection' 'ring' $usual
 # What changes the look keeps the menu open, with the result in sight.
 function Choose { Key 0x0D; Start-Sleep 1; Same 'menu stays open after a choice' @(MenuFrames).Count 1; Key 0x1B; Start-Sleep 1; Same 'menu closes on escape' @(MenuFrames).Count 0 }
-OpenMenu; Down 3; Key 0x27; Key 0x27; Key 0x0D; Start-Sleep 1; Picture 'menu, still open'; Key 0x1B; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-# Sizes, backgrounds and glass are pictures in the Appearance page itself. Down reaches the one in use, Left and Right go on from there.
+OpenMenu; Down 1; Key 0x27; Key 0x27; Key 0x0D; Start-Sleep 1; Picture 'menu, still open'; Key 0x1B; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
+# Backgrounds are pictures in the first page itself. Down reaches the one in use, Left and Right go on from there.
 function Along($from, $to) { for ($i = $from; $i -lt $to; $i++) { Key 0x27 }; for ($i = $from; $i -gt $to; $i--) { Key 0x25 } }
 function Background([ValidateSet('blue', 'purple', 'follow')] $choice) {
-    OpenMenu; Down 4; EnterSubmenu
-    if ($choice -eq 'follow') { Down 2 } else { Down 1; Along ([int]((Saved).background -eq 'warm')) ([int]($choice -eq 'purple')) }
+    OpenMenu
+    if ($choice -eq 'follow') { Up 3; EnterSubmenu; Down 1 } else { Down 2; Along ([int]((Saved).background -eq 'warm')) ([int]($choice -eq 'purple')) }
     Picture "menu, background $choice"; Choose
 }
 # Font options live together, not as separate top-level rows. Verify selection and reset.
 function FontSize($index) {
     $now = (Saved).textStyle.size; if ($null -eq $now) { $now = 2 }
-    OpenMenu; Down 4; EnterSubmenu; Down 5; EnterSubmenu; Along $now $index
+    OpenMenu; Up 3; EnterSubmenu; Down 4; EnterSubmenu; Along $now $index
     Picture "menu, font size $index"; Choose
 }
 FontSize 3; Same 'menu, font size through Appearance > Font' (Saved).textStyle.size 3
 FontSize 2; Same 'menu, normal font size restored' (Saved).textStyle.size 2
 function FontColor($index) {
     $now = (Saved).textStyle.color; if ($null -eq $now) { $now = 0 }
-    OpenMenu; Down 4; EnterSubmenu; Down 5; EnterSubmenu; Down 1; Along $now $index; Choose
+    OpenMenu; Up 3; EnterSubmenu; Down 4; EnterSubmenu; Down 1; Along $now $index; Choose
 }
-OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; Picture 'menu, themes'; Key 0x1B; Start-Sleep 1
+OpenMenu; Up 3; EnterSubmenu; Down 3; EnterSubmenu; Picture 'menu, themes'; Key 0x1B; Start-Sleep 1
 FontColor 1; Same 'menu, font color through Appearance > Font' (Saved).textStyle.color 1
 FontColor 0; Same 'menu, default font color restored' (Saved).textStyle.color 0
 Background purple; Same 'menu, purple' (Saved).background 'warm'
@@ -579,7 +583,8 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
         ClearDesktop
         $c = Card; $script:corner = $c.Left, $c.Top; Point 177 20
         [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu, update now'
-        1..2 | ForEach-Object { Key 0x28 }; Key 0x0D
+        # More settings, and the last line there.
+        Up 2; EnterSubmenu; Key 0x23; Picture 'menu, look for an update'; Key 0x0D
         # The capsules that come up, in order, until the program leaves or has nothing new to say.
         $said = @(); $clock = [Diagnostics.Stopwatch]::StartNew()
         while (!$process.HasExited -and $clock.Elapsed.TotalSeconds -lt 40) {

@@ -124,7 +124,9 @@ menu() { mouse "$1" $((left + 180 - 128 + $2)) $((top + under + $3)); sleep 1; }
 menu click 128 64; screencapture -x "$out/menu-gauges.png"
 menu click 99 152; menu click 157 243; screencapture -x "$out/menu-chosen.png"
 menu click 60 329; screencapture -x "$out/menu-floating.png"; menu click 99 243
-menu move 60 391; sleep 1; screencapture -x "$out/menu-more.png"; stop
+menu click 60 368; screencapture -x "$out/menu-refresh.png"
+menu down 60 396; screencapture -x "$out/menu-pressed.png"; menu up 60 396; screencapture -x "$out/menu-more.png"
+menu click 60 19; screencapture -x "$out/menu-back.png"; stop
 # The same without a pointer.
 start 平时; at right 180 100; sleep 1; for key in 125 124 124 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys.png"
 for key in 125 125 125 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
