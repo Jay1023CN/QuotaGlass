@@ -86,6 +86,9 @@ sky() { name=$1; shift; start 平时 --date 2027-03-02 "$@"; at click 262 $((157
 sky now; sky shaded -glassStyle shaded
 for color in blue orange; do sky $color -backdrop $color; done
 elif [ "$2" = places ]; then
+# The icon as the system shows it, not as the file has it.
+osascript -l JavaScript -e "ObjC.import('AppKit'); for (const side of [32, 128, 512]) { const icon = \$.NSWorkspace.sharedWorkspace.iconForFile('$PWD/build/QuotaGlass.app'); const rep = \$.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, side, side, 8, 4, true, false, \$.NSCalibratedRGBColorSpace, 0, 0); \$.NSGraphicsContext.setCurrentContext(\$.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep)); icon.drawInRect(\$.NSMakeRect(0, 0, side, side)); rep.representationUsingTypeProperties(\$.NSBitmapImageFileTypePNG, \$({})).writeToFileAtomically('$PWD/$out/icon-' + side + '.png', true); }"
+open -R "$PWD/build/QuotaGlass.app"; sleep 3; screencapture -x "$out/icon-finder.png"; osascript -e 'tell application "Finder" to close windows' || true
 # For the README, half as large again so it stays sharp: an ordinary day, a few festivals and a short film.
 wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
 mouse screen 1 0; height=1080 left=440 top=300
@@ -115,14 +118,22 @@ for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   start 平时 -backdrop deep; shot "bc-$name" 684 374; at click 262 80; sleep 1; shot "b-$name" 684 460; stop
 done
 start 平时; at right 180 100; sleep 1.5; screencapture -x "$out/menu.png"
-# Pictures in the menu: a click takes effect and the menu stays. Its places are measured from the pointer that opened it.
-menu() { mouse "$1" $((left + 180 + $2)) $((top + 100 + $3)); sleep 1; }
-menu click 130 92; screencapture -x "$out/menu-gauges.png"
-menu move 60 138; sleep 1; screencapture -x "$out/menu-look.png"
-menu click 465 195; menu click 407 315; menu click 465 243; screencapture -x "$out/menu-chosen.png"; stop
-# The same without a pointer: down to the layouts, along them, and one of them chosen.
+# Everything in the menu that keeps it open, one after the other. It stands under the card, with the pointer over its middle.
+under=$((164 + footer + 12))
+menu() { mouse "$1" $((left + 180 - 128 + $2)) $((top + under + $3)); sleep 1; }
+menu click 128 64; screencapture -x "$out/menu-gauges.png"
+menu click 99 152; menu click 157 243; screencapture -x "$out/menu-chosen.png"
+menu click 60 329; screencapture -x "$out/menu-floating.png"; menu click 99 243
+menu click 60 368; screencapture -x "$out/menu-refresh.png"
+menu down 60 396; screencapture -x "$out/menu-pressed.png"; menu up 60 396; screencapture -x "$out/menu-more.png"
+menu click 60 19; screencapture -x "$out/menu-back.png"
+menu click 157 243; mouse key 53 0; sleep 1; screencapture -x "$out/menu-closed.png"; stop
+# The same without a pointer.
 start 平时; at right 180 100; sleep 1; for key in 125 124 124 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys.png"
-for key in 125 125 125; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
+for key in 125 125 125 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
+# In a corner there is only room beside the card.
+defaults delete com.quotaglass.desktop floating 2>/dev/null
+top=$((height - 330)); start 平时; at right 60 60; sleep 1.5; screencapture -x "$out/menu-corner.png"; stop; top=130
 top=$((height - 200)); start 平时; at click 262 80; sleep 1; screencapture -x "$out/low-open.png"; dock=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).visibleFrame.origin.y')
 mouse click $((left + 262)) $((height - dock - 125)); sleep 1; screencapture -x "$out/low-closed.png"; stop
 # The card has to stay in sight when the screen changes its size, near whichever edges it was.

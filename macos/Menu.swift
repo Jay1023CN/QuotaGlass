@@ -22,6 +22,9 @@ final class PictureRow: NSView, MenuLine {
     private var plate: Spring
     private var frames: CADisplayLink?
     private var lastFrame = 0.0
+    private var appeared = 0.0
+    /// The second half of a double click that turned the page is not meant for what came up under it.
+    private var isFresh: Bool { CACurrentMediaTime() - appeared < 0.3 }
     private lazy var parts: [Part] = choices.indices.map { Part(row: self, index: $0) }
 
     init(_ name: String, picture: Double, _ choices: [Choice]) {
@@ -125,6 +128,7 @@ final class PictureRow: NSView, MenuLine {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        appeared = CACurrentMediaTime()
         if window == nil {
             stop()
             (hovered, pressed, cursor) = (nil, nil, nil)
@@ -158,7 +162,23 @@ final class PictureRow: NSView, MenuLine {
     override func mouseUp(with event: NSEvent) {
         hover(event)
         pressed = nil
-        if let hovered { choose(hovered) }
+        needsDisplay = true
+        if let hovered, !isFresh { choose(hovered) }
+    }
+    /// The same with the right button held since it opened the menu.
+    override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
+    override func rightMouseDragged(with event: NSEvent) { hover(event) }
+
+    /// Reached with the arrow keys, it shows where they are at once.
+    override func becomeFirstResponder() -> Bool {
+        if NSApp.currentEvent?.type == .keyDown { cursor = choices.firstIndex { $0.isOn() } ?? 0 }
+        needsDisplay = true
+        return true
+    }
+    override func resignFirstResponder() -> Bool {
+        cursor = nil
+        needsDisplay = true
+        return true
     }
 
     override func keyDown(with event: NSEvent) {
@@ -204,71 +224,288 @@ final class PictureRow: NSView, MenuLine {
     }
 }
 
+/// A line that changes with the others while the menu is open.
+protocol MenuLine: NSView { func update() }
+
 /// What the choices below it are about. The system's own header all but vanishes on glass over a colorful desktop.
-final class TitleRow: NSView {
-    init(_ title: String) {
+final class TitleRow: NSView, MenuLine {
+    private let label = NSTextField(labelWithString: ""), title: () -> String
+
+    init(_ title: @escaping @autoclosure () -> String) {
+        self.title = title
         super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: 24))
         autoresizingMask = [.width]
-        let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 11.5, weight: .semibold)
         // Fading the color itself would fix it to the look the app has now, not the menu's.
         label.textColor = .labelColor
         label.alphaValue = 0.8
-        label.sizeToFit()
-        label.setFrameOrigin(NSPoint(x: PictureRow.inset + 6, y: 3))
         addSubview(label)
+        update()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update() {
+        guard label.stringValue != title() else { return }
+        label.stringValue = title()
+        label.sizeToFit()
+        label.setFrameOrigin(NSPoint(x: PictureRow.inset + 6, y: 3))
+    }
 }
 
-/// A line that changes with the others while the menu is open.
-protocol MenuLine: NSView { func update() }
+/// A line of words. All of them light up, give way under a press and answer to the keys in the same way.
+class WordRow: NSView, MenuLine {
+    static let height = 28.0
+    let label = NSTextField(labelWithString: "")
+    /// Leads to the page before, on pages that have one.
+    var back: (() -> Void)?
+    private var appeared = 0.0
+    private var isLit = false { didSet { if isLit != oldValue { needsDisplay = true } } }
+    private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
 
-/// A line with a switch, which leaves the menu open too.
-final class SwitchRow: NSView, MenuLine {
-    private let control = NSSwitch(), label: NSTextField
-    private let isOn: () -> Bool, isEnabled: () -> Bool, toggle: () -> Void
-
-    init(_ title: String, isOn: @escaping () -> Bool, isEnabled: @escaping () -> Bool, toggle: @escaping () -> Void) {
-        label = NSTextField(labelWithString: title)
-        (self.isOn, self.isEnabled, self.toggle) = (isOn, isEnabled, toggle)
-        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: 30))
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: Self.height))
         autoresizingMask = [.width]
         label.font = .menuFont(ofSize: 0)
+        label.lineBreakMode = .byTruncatingTail
+        addSubview(label)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag], owner: self
+        ))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    var isEnabled: Bool { true }
+    func perform() {}
+    func update() {}
+
+    func put(_ title: String, from x: Double = PictureRow.inset + 6, room: Double) {
+        if label.stringValue != title { label.stringValue = title }
+        label.textColor = isEnabled ? .labelColor : .disabledControlTextColor
         label.sizeToFit()
-        label.setFrameOrigin(NSPoint(x: PictureRow.inset + 6, y: (30 - label.frame.height) / 2))
+        label.frame = NSRect(x: x, y: ((Self.height - label.frame.height) / 2).rounded(), width: min(label.frame.width, room), height: label.frame.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isLit, isEnabled else { return }
+        NSColor.labelColor.withAlphaComponent(isPressed ? 0.2 : 0.12).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: PictureRow.inset - 4, dy: 1), xRadius: 8, yRadius: 8).fill()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        appeared = CACurrentMediaTime()
+        (isLit, isPressed) = (false, false)
+    }
+
+    private func isInside(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
+    /// Words do not take the click away from the line they stand on.
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override func becomeFirstResponder() -> Bool { isLit = true; return true }
+    override func resignFirstResponder() -> Bool { isLit = false; return true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { isLit = true }
+    override func mouseExited(with event: NSEvent) { (isLit, isPressed) = (false, false) }
+    override func mouseDown(with event: NSEvent) { (isLit, isPressed) = (true, true) }
+    override func mouseDragged(with event: NSEvent) { isLit = isInside(event); isPressed = isLit }
+    override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+    override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
+    /// Leaving the line before letting go changes nothing.
+    override func mouseUp(with event: NSEvent) {
+        isPressed = false
+        // The second half of a double click that turned the page is not meant for what came up under it.
+        guard isEnabled, isInside(event), CACurrentMediaTime() - appeared > 0.3 else { return }
+        perform()
+    }
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode), isEnabled { perform() }
+        else if [51, 123].contains(event.keyCode), let back { back() }
+        else { super.keyDown(with: event) }
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { label.stringValue }
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    override func accessibilityPerformPress() -> Bool {
+        if isEnabled { perform() }
+        return isEnabled
+    }
+}
+
+/// Something to do, or the way to another page. What it is about to say can change while the menu is open.
+final class ActionRow: WordRow {
+    enum Way { case closes, stays, forward, back }
+    private let title: () -> String, note: () -> String?, enabled: () -> Bool, way: Way, action: () -> Void
+    private let side = NSTextField(labelWithString: "")
+
+    init(
+        _ title: @escaping @autoclosure () -> String, note: @escaping @autoclosure () -> String? = nil,
+        enabled: @escaping @autoclosure () -> Bool = true, _ way: Way = .closes, action: @escaping () -> Void
+    ) {
+        (self.title, self.note, self.enabled, self.way, self.action) = (title, note, enabled, way, action)
+        super.init()
+        side.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        side.textColor = .labelColor
+        side.alphaValue = 0.62
+        addSubview(side)
+        if way == .back { label.font = .systemFont(ofSize: 13, weight: .semibold) }
+        update()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isEnabled: Bool { enabled() }
+
+    override func update() {
+        let edge = bounds.width - PictureRow.inset - 6, note = note() ?? ""
+        if side.stringValue != note { side.stringValue = note }
+        side.sizeToFit()
+        let width = note.isEmpty ? 0 : side.frame.width
+        side.setFrameOrigin(NSPoint(x: edge - width, y: ((Self.height - side.frame.height) / 2).rounded()))
+        let left = PictureRow.inset + (way == .back ? 20 : 6)
+        put(title(), from: left, room: edge - width - (width > 0 ? 8 : 0) - left)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard way == .forward || way == .back else { return }
+        let x = way == .back ? PictureRow.inset + 8 : bounds.width - PictureRow.inset - 9, tip = way == .back ? 4.5 : -4.5
+        let arrow = NSBezierPath()
+        arrow.move(to: NSPoint(x: x + tip, y: bounds.midY + 4.5))
+        arrow.line(to: NSPoint(x: x, y: bounds.midY))
+        arrow.line(to: NSPoint(x: x + tip, y: bounds.midY - 4.5))
+        arrow.lineWidth = 1.6
+        arrow.lineCapStyle = .round
+        arrow.lineJoinStyle = .round
+        NSColor.labelColor.withAlphaComponent(0.75).setStroke()
+        arrow.stroke()
+    }
+
+    override func perform() {
+        guard way == .closes else {
+            action()
+            return update()
+        }
+        let action = self.action
+        enclosingMenuItem?.menu?.cancelTracking()
+        DispatchQueue.main.async(execute: action)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if way == .forward, event.keyCode == 124 { perform() } else { super.keyDown(with: event) }
+    }
+}
+
+/// A line with a switch, which leaves the menu open. The whole line is the switch, not only its small end.
+final class SwitchRow: WordRow {
+    private let control = NSSwitch(), title: String
+    private let isOn: () -> Bool, enabled: () -> Bool, toggle: () -> Void
+
+    init(_ title: String, isOn: @escaping () -> Bool, isEnabled: @escaping () -> Bool = { true }, toggle: @escaping () -> Void) {
+        (self.title, self.isOn, enabled, self.toggle) = (title, isOn, isEnabled, toggle)
+        super.init()
         control.controlSize = .mini
         control.sizeToFit()
-        control.setFrameOrigin(NSPoint(x: bounds.width - PictureRow.inset - 6 - control.frame.width, y: (30 - control.frame.height) / 2))
+        control.setFrameOrigin(NSPoint(x: bounds.width - PictureRow.inset - 6 - control.frame.width, y: (Self.height - control.frame.height) / 2))
         control.autoresizingMask = [.minXMargin]
-        control.target = self
-        control.action = #selector(flip)
-        control.setAccessibilityLabel(title)
-        addSubview(label)
+        control.refusesFirstResponder = true
         addSubview(control)
         update()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    /// The words belong to the switch.
-    override func mouseUp(with event: NSEvent) {
-        guard isEnabled() else { return }
-        flip()
-    }
+    override var isEnabled: Bool { enabled() }
 
-    @objc private func flip() {
+    override func perform() {
         toggle()
-        update()
+        // One switch can decide whether another one means anything.
+        for item in enclosingMenuItem?.menu?.items ?? [] { (item.view as? MenuLine)?.update() }
+        NSAccessibility.post(element: self, notification: .valueChanged)
     }
 
-    func update() {
-        control.state = isOn() ? .on : .off
-        control.isEnabled = isEnabled()
-        label.textColor = isEnabled() ? .labelColor : .disabledControlTextColor
+    override func update() {
+        let state: NSControl.StateValue = isOn() ? .on : .off
+        if control.state != state {
+            if window == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { control.state = state } else { control.animator().state = state }
+        }
+        control.isEnabled = isEnabled
+        put(title, room: control.frame.minX - PictureRow.inset - 14)
     }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
+    override func accessibilityValue() -> Any? { isOn() ? 1 : 0 }
+}
+
+/// The menu as one window whose pages take each other's place, so nothing flies out sideways over the card.
+final class PagedMenu {
+    let menu = NSMenu()
+    /// The lines of each page; nothing stands for a line between them.
+    private var pages: [() -> [NSView?]] = []
+    private var clock: Timer?
+
+    init(_ pages: [() -> [NSView?]]) {
+        self.pages = pages
+        menu.autoenablesItems = false
+        // Dark like the card it belongs to.
+        menu.appearance = NSAppearance(named: .darkAqua)
+        fill(0)
+    }
+
+    private func fill(_ page: Int) {
+        guard pages.indices.contains(page) else { return }
+        menu.removeAllItems()
+        for view in pages[page]() {
+            guard let view else {
+                menu.addItem(.separator())
+                continue
+            }
+            if page > 0 { (view as? WordRow)?.back = { [weak self] in self?.turn(to: 0) } }
+            let entry = NSMenuItem()
+            entry.view = view
+            // Nothing to stop at with the arrow keys.
+            entry.isEnabled = !(view is TitleRow)
+            menu.addItem(entry)
+        }
+    }
+
+    /// Once the click is through, as the line that was clicked goes away with its page.
+    func turn(to page: Int) {
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.fill(page) }
+    }
+
+    /// Comes back when the menu is closed.
+    func open(at place: NSPoint) {
+        // What is going on shows in the lines while they are being looked at.
+        let clock = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            for item in self?.menu.items ?? [] { (item.view as? ActionRow)?.update() }
+        }
+        RunLoop.main.add(clock, forMode: .common)
+        menu.popUp(positioning: nil, at: place, in: nil)
+        clock.invalidate()
+        pages = []
+    }
+}
+
+/// Where the menu goes so the card stays in sight while its look is chosen: beside it, on whichever side is nearest to the pointer.
+/// Returns the menu's top left corner, or nothing if there is no room anywhere.
+func menuPlace(_ size: NSSize, beside card: NSRect, pointer: NSPoint, in room: NSRect) -> NSPoint? {
+    let gap = 12.0
+    guard size.height <= room.height, size.width <= room.width else { return nil }
+    let x = max(room.minX, min(pointer.x - size.width / 2, room.maxX - size.width))
+    let top = max(room.minY + size.height, min(card.maxY, room.maxY))
+    let places = [
+        NSPoint(x: x, y: card.minY - gap), NSPoint(x: card.maxX + gap, y: top),
+        NSPoint(x: card.minX - gap - size.width, y: top), NSPoint(x: x, y: card.maxY + gap + size.height),
+    ].filter { room.insetBy(dx: -1, dy: -1).contains(NSRect(x: $0.x, y: $0.y - size.height, width: size.width, height: size.height)) }
+    func far(_ place: NSPoint) -> Double {
+        let across = max(0, place.x - pointer.x, pointer.x - place.x - size.width)
+        return hypot(across, max(0, pointer.y - place.y, place.y - size.height - pointer.y))
+    }
+    return places.min { far($0) < far($1) }
 }
 
 // MARK: Pictures

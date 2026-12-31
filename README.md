@@ -1,15 +1,15 @@
 <h1 align="center">QuotaGlass</h1>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
 </p>
 
-<p align="center"><sub>v2026.1231.7 · macOS / Windows</sub></p>
+<p align="center"><sub>v2026.1231.8 · macOS / Windows</sub></p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
-<p align="center"><img src="docs/readme/poster.webp" width="720" alt="QuotaGlass 宣传图：点开的卡片，今天能用多少，撑不撑得到重置，Codex 重置有预告；Mac 安装包 0.3 MB，Windows 安装包 1.4 MB，Windows 内存占用 5 MB"><br><sub>v2026.1231.6 绘图代码渲染，示例额度；字体为宣传图专用</sub></p>
+<p align="center"><img src="docs/readme/poster.webp" width="720" alt="QuotaGlass 宣传图：点开的卡片，今天能用多少，撑不撑得到重置，Codex 重置有预告；Mac 安装包 0.4 MB，Windows 安装包 1.4 MB，Windows 内存占用 5 MB"><br><sub>v2026.1231.6 绘图代码渲染，示例额度；字体为宣传图专用</sub></p>
 
 读取 Codex、Claude Code 和 Antigravity 的 5 小时与 7 天额度，Windows 版还支持 Gemini。点开表盘看明细，用完收起，不必切换各家客户端。只显示实际读到的额度，预测用量与供应商给出的额度分开。
 
@@ -19,19 +19,19 @@
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v2026.1231.7 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2026.1231.7 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
+| macOS | [v2026.1231.8 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2026.1231.8 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
 
 **Windows：** 无须安装，将 EXE 放在有写入权限的文件夹中并运行。应用未签名；遇到 SmartScreen 提示时，确认文件来自本仓库后选择“更多信息 → 仍要运行”。
 
-**更新：** 默认每 12 小时检查新版，后台下载并校验，卡片空闲一分钟后替换；启动失败时回滚。右键可立即更新或关闭自动更新。
+**更新：** 默认每 12 小时检查新版，后台下载并校验，卡片空闲一分钟后替换；启动失败时回滚。右键菜单的“更多设置”里可以马上检查，也可以关掉自动更新。
 
 <details>
 <summary>Windows 卸载</summary>
 
- 右键菜单“偏好设置”里关掉“开机自动启动”，再点“退出 QuotaGlass”，然后删掉这个 exe 和 `%LOCALAPPDATA%\QuotaGlass` 文件夹。接上过 Claude Code 的话，再从 `%USERPROFILE%\.claude\settings.json` 里移除 QuotaGlass 的 `statusLine` 接入设置，不要删除其他自定义配置。
+ 右键菜单“更多设置”里关掉“开机自动启动”，再点“退出 QuotaGlass”，然后删掉这个 exe 和 `%LOCALAPPDATA%\QuotaGlass` 文件夹。接上过 Claude Code 的话，再从 `%USERPROFILE%\.claude\settings.json` 里移除 QuotaGlass 的 `statusLine` 接入设置，不要删除其他自定义配置。
 
 </details>
 
@@ -42,7 +42,7 @@
 | 服务 | 接入方式 |
 |---|---|
 | Codex | 使用本机会话日志；无新读数时保留官方桌面版运行（Windows 需 Microsoft Store 版） |
-| Claude Code | macOS 运行 `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs`；Windows 右键进入“偏好设置”连接状态栏 |
+| Claude Code | macOS 运行 `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs`；Windows 右键进入“更多设置”连接状态栏 |
 | Antigravity | 保持本机桌面版运行即可，也支持 CLI 或已有兼容快照 |
 | Gemini | 仅 Windows，打开中文版桌面客户端的“设置 → 用量限额”，再在卡片中刷新（F5） |
 
@@ -60,7 +60,7 @@
 - **今日计划线：** 每日首次真实周额度按有效重置前剩余的 24 小时份数均分，通常固定当天计划；重置、读数更正或有效公告变化时可能重算。低于保留线会提示超计划。
 - **重置时预计剩余：** 周额度按实际周期日均消耗估算，5 小时额度使用短期预测。预测不是供应商承诺。
 
-Windows 卡片最多显示三家。四家都有有效读数时，右键选择“显示 → 四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
+Windows 卡片最多显示三家。四家都有有效读数时，右键选择“更多设置 → 四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
 
 额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
 
@@ -77,11 +77,11 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键选择“
 
 Mac 可与系统小组件及屏幕边缘对齐；Windows 只在工作区边缘附近吸附。按住 Command（Windows 为 Ctrl）可跳过对齐。额度紧张时明细可能提示其他有新鲜且充足额度的提供者，不会自动切换。
 
-右键菜单第一页直接选排版，背景、大小和玻璃收在“外观”，都画成图；选完菜单不关，卡片马上变。Windows 的“外观”里还有配色和字体。
+只要屏幕放得下，右键菜单就弹在卡片旁边，不盖住它。排版、背景、大小、放在桌面上和不被挡住都在第一页，点一下马上生效；换样子时菜单不关，可以接着试。玻璃在“更多设置”（Windows 在“更多外观”，那里还有配色和字体）。
 
 ![半圆排版和一大两小排版](docs/layouts.webp)
 
-整张卡片的颜色在右键菜单的“外观 → 背景”里选：紫色（Mac 默认）、蓝色（Windows 默认）、橙色、深蓝。Windows 另有樱雾主题。打开“点开时换颜色”，点开哪一家就换成哪一家的颜色，收起也留着。
+整张卡片的颜色在右键菜单第一页的“背景”里选：紫色（Mac 默认）、蓝色（Windows 默认）、橙色、深蓝。Windows 另有樱雾主题。打开“点开哪家换哪家的颜色”，收起后颜色也留着。
 
 ![紫色背景和深蓝背景](docs/backgrounds.webp)
 
@@ -103,7 +103,7 @@ Mac 可与系统小组件及屏幕边缘对齐；Windows 只在工作区边缘�
 
 <p align="center"><img src="docs/readme/windows-v0619-menu.png" width="236" alt="Windows v0.6.19 圆角右键菜单"><br><sub>Windows v0.6.19 原生发布版菜单 · 演示状态</sub></p>
 
-**个人主题（仅 Windows）**：右键打开“外观 → 配色方案”，可选 7 套预设。也可以单独调整各家表盘的颜色、更改数字字号和颜色，或在“显示”中勾选“桌面只显示圆环和数字”让背景透明。在“外观 → 配色方案 → 保存当前外观到”里最多保存 3 套个人主题。点选已保存的主题即可恢复，卡片位置、大小和排列不变。
+**个人主题（仅 Windows）**：右键打开“更多外观 → 配色方案”，可选 7 套预设。也可以单独调整各家表盘的颜色、更改数字字号和颜色，或在“更多外观”中打开“桌面只显示圆环和数字”让背景透明。在“更多外观 → 配色方案 → 保存当前外观到”里最多保存 3 套个人主题。点选已保存的主题即可恢复，卡片位置、大小和排列不变。
 
 </details>
 
@@ -122,7 +122,7 @@ Mac 可与系统小组件及屏幕边缘对齐；Windows 只在工作区边缘�
 | | 来源 |
 |---|---|
 | **Codex** | 最近 6 小时的本机会话日志。Mac 和 Windows 上若没有刚读取的本地额度，会通过正在运行的官方 ChatGPT/Codex 桌面版读取账户现有额度（Windows 需 Microsoft Store 版），每分钟最多查询一次，不发起模型任务；读取失败保留旧读数及时间。也可在数据目录提供含 `observedAt` 和 `rateLimits` 的 `codex-status.json`，其中的 `rateLimitResetCredits` 只用于提醒 |
-| **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs`，Windows 上在右键菜单“偏好设置”点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
+| **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs`，Windows 上在右键菜单“更多设置”点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
 | **Antigravity** | 正在运行的桌面版、本机 CLI 状态栏和 `~/.usage/agy_quota_cache.json` 共用一个表盘。只显示 **Gemini Models** 额度池的最新有效读数，缺组时不使用 Claude/GPT 池替代 |
 | **重置公告** | 从 AIHOT 获取 [Codex](https://aihot.news/codex-reset)、[Claude](https://aihot.news/claude-reset)、[Antigravity](https://aihot.news/antigravity-reset) 公告。推算时段按设备本地时间显示。Codex 预告与 [Codex Reset](https://codex-reset.com/zh/) 的原帖一致时才可调整条件计划，余额以账户为准 |
 
@@ -153,7 +153,7 @@ Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里
 
 | | 安装包 | 内存 | 静止时的 CPU |
 |---|---|---|---|
-| **Mac** | 约 0.30 MB | 约 19 MB | 接近 0% |
+| **Mac** | 约 0.41 MB | 约 19 MB | 接近 0% |
 | **Windows** | 约 1.42 MB | 3 到 6 MB | 0% |
 
 安装包大小取当前发布文件（十进制 MB）；运行占用为历史测量值，Mac 来自一台 Mac mini，Windows 来自旧版在 Windows Server 2025 上的测试。动画时可能更高，不代表所有设备。

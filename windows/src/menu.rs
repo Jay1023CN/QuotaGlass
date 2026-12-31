@@ -50,6 +50,8 @@ const GLIDING: f64 = 90.0;
 #[derive(Default)]
 pub struct Look {
     pub mood: Mood,
+    /// Where the card is on the screen, for the menu to stand beside it.
+    pub card: Option<RECT>,
     pub swatches: HashMap<u32, Swatch>,
     /// The dials on the card from left to right: their colors, and how much is left from 0 to 1.
     pub dials: Vec<([[f64; 3]; 2], f64)>,
@@ -181,7 +183,8 @@ fn arrange(pages: &mut [Page]) {
         if let Some(child) = item.child { item.value = set[child].clone(); }
     }
     for page in pages.iter_mut() {
-        let mut art = match page.items.first().map_or(0, |i| i.command) {
+        // A way to another page carries its handle there, which can be any number.
+        let mut art = match page.items.first().filter(|i| i.child.is_none()).map_or(0, |i| i.command) {
             80 => Art::Theme,
             c if c >= 100 => Art::Dot,
             _ => continue,
@@ -201,15 +204,15 @@ fn arrange(pages: &mut [Page]) {
         }
     }
     hoist(pages, 0, "布局", Art::Layout, false);
-    for (name, art) in [("组件大小", Art::Size), ("背景", Art::Orb), ("玻璃", Art::Glass)] {
-        if let Some(page) = pages.iter().position(|p| p.title == "外观") { hoist(pages, page, name, art, true); }
+    for (name, art) in [("大小", Art::Size), ("背景", Art::Orb), ("玻璃", Art::Glass)] {
+        if let Some(page) = pages.iter().position(|p| p.items.iter().any(|i| i.child.is_some() && i.label == name)) { hoist(pages, page, name, art, true); }
     }
     if let Some(page) = pages.iter().position(|p| p.title == "字体") {
         hoist(pages, page, "字体大小", Art::Letter, true);
         hoist(pages, page, "字体颜色", Art::Dot, true);
     }
     // What is seen goes first, then the pages that lead further.
-    if let Some(page) = pages.iter_mut().find(|p| p.title == "外观") {
+    if let Some(page) = pages.iter_mut().find(|p| p.title == "更多外观") {
         let (mut further, mut here): (Vec<Item>, Vec<Item>) = std::mem::take(&mut page.items).into_iter().partition(|i| i.child.is_some());
         if !further.is_empty() && !here.is_empty() { here.push(Item { separator: true, ..Default::default() }); }
         here.append(&mut further);
@@ -444,7 +447,9 @@ impl Placement {
     }
 }
 
-struct Positioner { screen: Screen, root: (i32, i32) }
+/// The corner of the first page that every page shares: to the right of `x` or, if `leftwards`, to its left, and so on.
+#[derive(Clone, Copy)]
+struct Positioner { screen: Screen, root: (i32, i32), leftwards: bool, upwards: bool }
 
 impl Positioner {
     fn limit(screen: Screen) -> (f64, f64) {
@@ -452,16 +457,37 @@ impl Positioner {
         ((screen.work.right - screen.work.left) as f64 / screen.scale - inset,
          (screen.work.bottom - screen.work.top) as f64 / screen.scale - inset)
     }
-    fn new(screen: Screen, at: POINT, root: &Page) -> Option<Self> {
+    fn new(screen: Screen, at: POINT, card: Option<RECT>, root: &Page) -> Option<Self> {
         let (mw, mh) = Self::limit(screen);
         if mw < 168.0 || mh < 120.0 { return None }
         let px = |v: f64| (v * screen.scale).round() as i32;
         let (width, height) = (px(root.width(mw)), px(root.height(mh)));
         let margin = px(SHADOW + 5.0);
+        if let Some(beside) = card.and_then(|c| Self::beside(screen, at, c, (width, height))) { return Some(beside) }
         // Prefer just beyond the pointer; flip to the opposite side if needed.
         let x = if at.x + width + margin + px(5.0) <= screen.work.right { at.x + px(5.0) } else { at.x - width - px(5.0) };
         let y = if at.y + height + margin + px(5.0) <= screen.work.bottom { at.y + px(5.0) } else { at.y - height - px(5.0) };
-        Some(Self { screen, root: (x, y) })
+        Some(Self { screen, root: (x, y), leftwards: false, upwards: false })
+    }
+    /// Next to the card, on the side nearest to the pointer, so the card stays in sight while its look is chosen.
+    fn beside(screen: Screen, at: POINT, card: RECT, (width, height): (i32, i32)) -> Option<Self> {
+        let px = |v: f64| (v * screen.scale).round() as i32;
+        let (gap, margin, work) = (px(8.0), px(SHADOW + 5.0), screen.work);
+        // The shadow may lie over the card, but not leave the screen.
+        let room = (work.left + margin, work.top + margin, work.right - margin - width, work.bottom - margin - height);
+        if room.2 < room.0 || room.3 < room.1 { return None }
+        let (x, y) = ((at.x - width / 2).clamp(room.0, room.2), card.top.clamp(room.1, room.3));
+        let far = |(x, y): (i32, i32)| {
+            let (dx, dy) = ((x - at.x).max(at.x - x - width).max(0) as f64, (y - at.y).max(at.y - y - height).max(0) as f64);
+            dx.hypot(dy)
+        };
+        [((x, card.bottom + gap), false, false), ((card.right + gap, y), false, false),
+            ((card.left - gap - width, y), true, false), ((x, card.top - gap - height), false, true)]
+            .into_iter().filter(|((x, y), ..)| (room.0..=room.2).contains(x) && (room.1..=room.3).contains(y))
+            .min_by(|a, b| far(a.0).total_cmp(&far(b.0)))
+            .map(|((x, y), leftwards, upwards)| Self {
+                screen, root: (if leftwards { x + width } else { x }, if upwards { y + height } else { y }), leftwards, upwards,
+            })
     }
     fn page(&self, page: &Page) -> Placement {
         let (mw, mh) = Self::limit(self.screen);
@@ -469,9 +495,11 @@ impl Positioner {
         let px = |v: f64| (v * self.screen.scale).round() as i32;
         let margin = px(SHADOW + 5.0);
         let work = self.screen.work;
+        let left = if self.leftwards { self.root.0 - px(width) } else { self.root.0 };
+        let top = if self.upwards { self.root.1 - px(height) } else { self.root.1 };
         Placement {
-            left: self.root.0.clamp(work.left + margin, work.right - margin - px(width)),
-            top: self.root.1.clamp(work.top + margin, work.bottom - margin - px(height)),
+            left: left.clamp(work.left + margin, work.right - margin - px(width)),
+            top: top.clamp(work.top + margin, work.bottom - margin - px(height)),
             width, height, scale: self.screen.scale,
         }
     }
@@ -610,13 +638,15 @@ fn root_icon(canvas: &mut Canvas, p: Placement, item: &Item, center: (f64, f64),
             tray.push((6.3, 3.0));
             vec![vec![(0.0, -6.8), (0.0, 2.0)], vec![(-3.4, -1.3), (0.0, 2.1), (3.4, -1.3)], tray]
         }
-        (_, "外观") => {
+        (_, "更多外观") => {
             // A circle, one half of it filled with light.
             let half = (0..5).map(|i| { let x = 1.1 * i as f64 + 0.7; let y = (36.0 - x * x).max(0.0).sqrt() - 0.6; vec![(x, -y), (x, y)] });
             std::iter::once(arc((0.0, 0.0), 6.4, 0.0, 360.0)).chain(half).collect()
         }
-        (_, "显示") => vec![frame((-7.0, -5.8, 7.0, 3.6), 2.2), vec![(0.0, 3.6), (0.0, 6.4)], vec![(-3.0, 6.4), (3.0, 6.4)]],
-        (_, "偏好设置") => vec![
+        // One window over another.
+        (3, _) => vec![frame((-6.8, -2.4, 3.2, 6.4), 2.0), vec![(-2.8, -4.4), (-2.8, -4.8), (-1.2, -6.4), (5.2, -6.4), (6.8, -4.8), (6.8, 1.6), (5.2, 3.2), (4.8, 3.2)]],
+        (2, _) => vec![frame((-7.0, -5.8, 7.0, 3.6), 2.2), vec![(0.0, 3.6), (0.0, 6.4)], vec![(-3.0, 6.4), (3.0, 6.4)]],
+        (_, "更多设置") => vec![
             vec![(-6.8, -3.4), (0.4, -3.4)], arc((2.6, -3.4), 2.2, 0.0, 360.0), vec![(4.8, -3.4), (6.8, -3.4)],
             vec![(-6.8, 3.4), (-4.8, 3.4)], arc((-2.6, 3.4), 2.2, 0.0, 360.0), vec![(-0.4, 3.4), (6.8, 3.4)],
         ],
@@ -1101,14 +1131,14 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
     let (mut kept, path, mut hovered) = match before {
         Some(b) => ((b.window, b.positions, b.frost, b.typeface), b.path, b.hovered),
         None => {
-            let positions = Positioner::new(system::screen_at(anchor), anchor, &pages[0])?;
+            let positions = Positioner::new(system::screen_at(anchor), anchor, look.card, &pages[0])?;
             let frost = Frost::new(&positions, &pages);
             let mut typeface = Typography::new(&pages);
             // Verify each font role separately, so a valid Latin half cannot hide a
             // failed CJK or title face. The native menu remains usable if any role is
             // unavailable; successful masks/handles are cached for this session.
             for (sample, strong, pixels) in [("额度", false, 14.0), ("QuotaGlass", false, 14.0),
-                ("外观", true, 14.5), ("Claude", true, 14.5), ("F5", false, 11.0)]
+                ("更多外观", true, 14.5), ("Claude", true, 14.5), ("F5", false, 11.0)]
             {
                 if typeface.mask(sample, strong, pixels * positions.screen.scale).width == 0 { return None }
             }
@@ -1135,6 +1165,7 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
     // What still moves: the menu coming up, a page coming in from one side, the highlight on its way to another row.
     let mut opened = opening.then(Instant::now);
     let mut turned: Option<(Instant, f64)> = None;
+    let mut page_turned = None;
     let mut glided: Option<(Instant, (f64, f64, f64, f64))> = None;
     let mut full = initial;
     CANCELED.with(|v| v.set(false));
@@ -1220,6 +1251,8 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
                 let over = hit(&nav, placement, message.pt);
                 if over == Hit::Outside { restore_focus = false; break }
+                // The second half of a double click that turned the page is not meant for what came up under it.
+                if page_turned.is_some_and(|t: Instant| t.elapsed().as_millis() < 300) { continue }
                 pressed = match message.message {
                     WM_LBUTTONDOWN => Some((WM_LBUTTONUP, over)),
                     WM_RBUTTONDOWN => Some((WM_RBUTTONUP, over)),
@@ -1290,6 +1323,7 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
             glided = None;
             if animated { turned = Some((Instant::now(), if nav.stack.len() > depth { 1.0 } else { -1.0 })); }
             pressed = None;
+            page_turned = Some(Instant::now());
             redraw = true;
         }
         if redraw && !CANCELED.with(Cell::get) {
@@ -1397,10 +1431,10 @@ mod tests {
         let build = || {
             let mut pages = vec![
                 page(vec![action("刷新额度", 1, true), Item { label: "布局".into(), child: Some(1), enabled: true, ..Default::default() },
-                    Item { label: "外观".into(), child: Some(2), enabled: true, ..Default::default() }]),
+                    Item { label: "更多外观".into(), child: Some(2), enabled: true, ..Default::default() }]),
                 Page { title: "布局".into(), items: vec![action("三家等宽", 10, true), Item { checked: true, ..action("半圆仪表", 11, true) }, action("一大两小", 12, true)] },
-                Page { title: "外观".into(), items: vec![Item { label: "组件大小".into(), child: Some(3), enabled: true, ..Default::default() }] },
-                Page { title: "组件大小".into(), items: vec![action("小", 20, true), Item { checked: true, ..action("标准", 21, true) }] },
+                Page { title: "更多外观".into(), items: vec![Item { label: "大小".into(), child: Some(3), enabled: true, ..Default::default() }] },
+                Page { title: "大小".into(), items: vec![action("小", 20, true), Item { checked: true, ..action("标准", 21, true) }] },
             ];
             arrange(&mut pages);
             pages
@@ -1420,12 +1454,12 @@ mod tests {
         assert_eq!(nav.cursor().focus, Some(4), "past the whole row of tiles");
         assert!(!nav.sideways(false));
         nav.enter(4, false);
-        assert_eq!((nav.current().items[0].separator, nav.current().items[0].label.as_str()), (true, "组件大小"), "its choices stand here themselves");
+        assert_eq!((nav.current().items[0].separator, nav.current().items[0].label.as_str()), (true, "大小"), "its choices stand here themselves");
         assert_eq!(nav.cursor().focus, Some(2), "the size in use");
         let path = nav.path();
         let mut again = Navigation::new(build());
         again.resume(&path);
-        assert_eq!((again.stack.len(), again.current().title.as_str(), again.cursor().focus), (2, "外观", Some(2)));
+        assert_eq!((again.stack.len(), again.current().title.as_str(), again.cursor().focus), (2, "更多外观", Some(2)));
         assert!(stays(21) && stays(100) && !stays(1) && !stays(9) && !stays(17) && !stays(93));
     }
 
@@ -1464,7 +1498,7 @@ mod tests {
         items.extend((0..6).map(|i| action("刷新额度", 200 + i, true)));
         items[2].checked = true;
         items[9].checked = true;
-        let page = Page { title: "外观".into(), items };
+        let page = Page { title: "更多外观".into(), items };
         for scale in [1.0, 1.25, 2.0] {
             let p = Placement { left: 0, top: 0, width: 262.0, height: page.height(900.0), scale };
             let mut typeface = Typography::new(std::slice::from_ref(&page));
@@ -1511,13 +1545,35 @@ mod tests {
             let work = RECT { left: -1920, top: -120, right: 0, bottom: 960 };
             let screen = Screen { full: work, work, scale, device: [0; 32] };
             for at in [POINT { x: -2, y: 958 }, POINT { x: -1918, y: -118 }] {
-                let positioner = Positioner::new(screen, at, &root).unwrap();
+                let positioner = Positioner::new(screen, at, None, &root).unwrap();
                 for page in [&root, &long] {
                     let p = positioner.page(page);
                     let (x, y) = p.outer();
                     let (w, h) = p.size();
                     assert!(x >= work.left && y >= work.top);
                     assert!(x + w as i32 <= work.right && y + h as i32 <= work.bottom);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stands_beside_the_card_without_covering_it() {
+        let root = page((0..13).map(|i| action("选项", i + 1, true)).collect());
+        let wide = Page { title: "颜色".into(), items: vec![action("一个长得多的名字，比第一页的都要长，还要更长", 100, true)] };
+        for scale in [1.0, 1.5, 2.0] {
+            let px = |v: f64| (v * scale) as i32;
+            let work = RECT { left: 0, top: 0, right: px(1920.0), bottom: px(1040.0) };
+            let screen = Screen { full: work, work, scale, device: [0; 32] };
+            for (x, y) in [(300.0, 60.0), (1380.0, 16.0), (16.0, 830.0), (1380.0, 830.0), (700.0, 420.0)] {
+                let card = RECT { left: px(x), top: px(y), right: px(x + 524.0), bottom: px(y + 190.0) };
+                let at = POINT { x: px(x + 180.0), y: px(y + 60.0) };
+                let positions = Positioner::new(screen, at, Some(card), &root).unwrap();
+                for page in [&root, &wide] {
+                    let p = positions.page(page);
+                    let (right, bottom) = (p.left + px(p.width), p.top + px(p.height));
+                    assert!(p.left >= card.right || right <= card.left || p.top >= card.bottom || bottom <= card.top, "{scale} {x} {y}");
+                    assert!(p.left >= 0 && p.top >= 0 && right <= work.right && bottom <= work.bottom);
                 }
             }
         }

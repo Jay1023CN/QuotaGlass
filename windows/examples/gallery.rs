@@ -287,15 +287,27 @@ fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpa
         part
     };
     let root = unsafe { CreatePopupMenu() };
-    add(root, 1, "刷新额度\tF5", false, true);
-    add(root, 17, "立即更新到 2026.1230.8", false, true);
+    add(root, 17, "更新到 2026.1230.8", false, true);
     line(root);
     let part = group(root, "布局");
     for (i, name) in ["三家等宽", "半圆仪表", "一大两小"].into_iter().enumerate() { add(part, 10 + i, name, i == 0, true); }
-    line(root);
-    let part = group(root, "外观");
-    let sizes = group(part, "组件大小");
+    let moods = group(root, "背景");
+    for (i, (mood, name)) in MOODS.iter().enumerate() {
+        add(moods, 40 + i, name, i == 0, true);
+        look.swatches.insert(40 + i as u32, Swatch { colors: Vec::new(), mood: Some(*mood), ..Default::default() });
+    }
+    let sizes = group(root, "大小");
     for (i, name) in ["小", "标准", "大", "特大"].into_iter().enumerate() { add(sizes, 20 + i, name, i == 1, true); }
+    line(root);
+    add(root, 2, "放在桌面上", true, true);
+    add(root, 3, "不被其他窗口挡住", false, true);
+    line(root);
+    add(root, 1, "刷新额度\tF5", false, true);
+    let part = group(root, "更多外观");
+    let glass = group(part, "玻璃");
+    for (i, name) in ["透一点", "适中", "实一点"].into_iter().enumerate() { add(glass, 30 + i, name, i == 1, true); }
+    add(part, 49, "点开哪家换哪家的颜色", true, true);
+    add(part, 18, "桌面只显示圆环和数字", false, true);
     let themes = group(part, "配色方案");
     for (i, theme) in THEMES.iter().enumerate() {
         add(themes, 80 + i, theme.name, i == 0, true);
@@ -307,15 +319,6 @@ fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpa
         add(themes, 90 + i, &format!("个人主题 {}（空）", i + 1), false, false);
     }
     group(themes, "保存当前外观到");
-    let moods = group(part, "背景");
-    for (i, (mood, name)) in MOODS.iter().enumerate() {
-        add(moods, 40 + i, name, i == 0, true);
-        look.swatches.insert(40 + i as u32, Swatch { colors: Vec::new(), mood: Some(*mood), ..Default::default() });
-    }
-    line(moods);
-    add(moods, 49, "点开时换颜色", true, true);
-    let glass = group(part, "玻璃");
-    for (i, name) in ["透一点", "适中", "实一点"].into_iter().enumerate() { add(glass, 30 + i, name, i == 1, true); }
     let fonts = group(part, "字体");
     let sizes = group(fonts, "字体大小");
     for (i, (name, _)) in FONT_SIZES.iter().enumerate() { add(sizes, 50 + i, name, i == 2, true); }
@@ -331,18 +334,17 @@ fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpa
         add(codex, 100 + i, name, i == 3, true);
         look.swatches.insert(100 + i as u32, Swatch { colors: vec![ring_palette("codex", i)], ..Default::default() });
     }
-    let part = group(root, "显示");
-    add(part, 2, "放在桌面上", true, true);
-    add(part, 3, "保持在其他窗口前面", false, true);
+    let part = group(root, "更多设置");
+    add(part, 19, "额度提醒（夜里不响）", true, true);
+    add(part, 4, "开机自动启动", true, true);
+    add(part, 16, "自动更新", true, true);
     line(part);
-    add(part, 18, "桌面只显示圆环和数字", false, true);
     add(part, 13, "显示还没连接的", true, true);
-    line(part);
     add(part, 26, "暂时显示秒数（10 秒）", false, true);
-    group(root, "偏好设置");
-    line(root);
-    group(root, "重置公告");
-    add(root, 15, "查看更新日志", false, true);
+    line(part);
+    group(part, "重置公告");
+    add(part, 15, "更新日志", false, true);
+    add(part, 14, "检查更新", false, true);
     line(root);
     add(root, 9, "退出 QuotaGlass", false, true);
     let behind = |x: f64, y: f64| { let [r, g, b] = wallpaper(x, y).map(|c| c as u8); [b, g, r, 255] };

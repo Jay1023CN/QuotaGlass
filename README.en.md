@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/readme/hero.en.png" width="100%" alt="QuotaGlass, macOS / Windows. What is left, today's share and the next reset, on your desktop. Codex, Claude Code, Antigravity"></p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><sub>v2026.1231.7 · Native Windows render, sample quotas</sub></p>
+<p align="center"><sub>v2026.1231.8 · Native Windows render, sample quotas</sub></p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
 
@@ -17,19 +17,19 @@ QuotaGlass reads the 5-hour and 7-day limits of Codex, Claude Code and Antigravi
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [v2026.1231.7 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2026.1231.7 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
+| macOS | [v2026.1231.8 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2026.1231.8 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
 
 **macOS:** Unzip, move `QuotaGlass.app` to Applications and open it. The app is not notarized. Verify where you downloaded it; if blocked on first launch, use Open Anyway under System Settings → Privacy & Security.
 
 **Windows:** Keep the EXE in a writable folder and run it. No installation is needed. The app is unsigned; if SmartScreen appears, verify that the file came from this repository before choosing More info → Run anyway.
 
-**Updates:** the app checks every 12 hours by default, downloads and verifies the release in the background, and replaces it after one minute of idle time. If the new version cannot start, it rolls back. Right-click to update immediately or turn automatic updates off.
+**Updates:** the app checks every 12 hours by default, downloads and verifies the release in the background, and replaces it after one minute of idle time. If the new version cannot start, it rolls back. More settings (更多设置) in the right-click menu checks at once or turns automatic updates off.
 
 <details>
 <summary>Uninstall on Windows</summary>
 
-Disable startup under Preferences (偏好设置) in the right-click menu, exit QuotaGlass, and remove its EXE and `%LOCALAPPDATA%\QuotaGlass` folder. If you connected the Claude Code status line, remove that QuotaGlass statusLine entry from the Claude settings (do not remove an unrelated custom configuration).
+Disable startup under More settings (更多设置) in the right-click menu, exit QuotaGlass, and remove its EXE and `%LOCALAPPDATA%\QuotaGlass` folder. If you connected the Claude Code status line, remove that QuotaGlass statusLine entry from the Claude settings (do not remove an unrelated custom configuration).
 
 </details>
 
@@ -58,7 +58,7 @@ Each provider has one dial. Lit ticks show what remains: the outer ring covers s
 - **Daily reserve:** the first genuine weekly balance of the day is split into the remaining 24-hour shares until the effective reset. The day's reserve normally stays fixed, but may be recalculated after a reset, corrected reading or change in a valid announcement. Going below it triggers an over-plan warning.
 - **Estimated balance at reset:** the weekly estimate uses cycle-average daily consumption, while the five-hour window uses a short-term forecast. Neither is a provider guarantee.
 
-On Windows, the card shows up to three providers. If all four have valid readings, choose which one to hide under 显示 → 四家同时连接时隐藏 (Claude is hidden by default). With three or fewer, every provider with readings is shown.
+On Windows, the card shows up to three providers. If all four have valid readings, choose which one to hide under 更多设置 → 四家同时连接时隐藏 (Claude is hidden by default). With three or fewer, every provider with readings is shown.
 
 When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti.
 
@@ -75,7 +75,7 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 
 Mac aligns with system widgets and screen edges; Windows only snaps near work-area edges. Hold Command (Ctrl on Windows) to bypass alignment. If the active provider is constrained, details may suggest another provider with sufficient fresh readings; nothing switches automatically.
 
-Pick a layout on the first page of the right-click menu; background, size and glass are under Appearance (外观), all drawn as pictures. The menu stays open and the card changes at once. On Windows, Appearance also has color schemes and typography.
+The right-click menu opens beside the card, not on top of it, wherever the screen has room. Layout, background, size, keeping the card on the desktop and keeping it in front are all on its first page. A click takes effect at once, and the menu stays open while you try looks. Glass is under More settings (更多设置), or on Windows under More looks (更多外观) with color schemes and typography.
 
 ![Half-circle and large/small layouts](docs/layouts.webp)
 
@@ -99,7 +99,7 @@ Recorded with sample quotas.
 
 <p align="center"><img src="docs/readme/windows-v0619-menu.png" width="236" alt="Windows v0.6.19 rounded context menu"><br><sub>Windows v0.6.19 native release menu · demonstration state</sub></p>
 
-**Personal themes (Windows)** — Right-click → 外观 → 配色方案 for seven presets. Customize each dial’s color, change the size and color of the numbers, or select 显示 → 桌面只显示圆环和数字 for a transparent background. Use 外观 → 配色方案 → 保存当前外观到 to save up to three themes. Select a saved theme to restore it without moving, resizing or rearranging the card.
+**Personal themes (Windows)** — Right-click → 更多外观 → 配色方案 for seven presets. Customize each dial’s color, change the size and color of the numbers, or select 更多外观 → 桌面只显示圆环和数字 for a transparent background. Use 更多外观 → 配色方案 → 保存当前外观到 to save up to three themes. Select a saved theme to restore it without moving, resizing or rearranging the card.
 
 </details>
 
@@ -116,7 +116,7 @@ The dials dress up by themselves for 23 occasions a year. Shake the card and wha
 <p><img src="docs/readme/section-5.en.webp" width="100%" alt="5 Sources & privacy"></p>
 
 - **Codex** reads up to 12 session logs from the last six hours, up to 512 KiB per file. On Mac and Windows, when a current local reading is missing, the running official ChatGPT/Codex desktop app (Microsoft Store Codex on Windows) can supply the account’s existing quota via its read-only interface, at most once per minute, without making a model request. Failures keep the original reading and age. A local `codex-status.json` can supply `observedAt`, `rateLimits` and optional `rateLimitResetCredits`. Credits are never redeemed.
-- **Claude Code** uses its desktop cache and status line. Run `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs` on Mac or use the Windows tray menu’s Preferences (偏好设置) to connect an unused status line.
+- **Claude Code** uses its desktop cache and status line. Run `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs` on Mac or use the Windows tray menu’s More settings (更多设置) to connect an unused status line.
 - **Antigravity** shows the newest valid desktop, CLI or cached reading for the **Gemini Models** pool on one dial. A missing or ambiguous pool is not replaced with Claude/GPT quota. The desktop app alone is enough. To connect the CLI status line, run `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs --antigravity` on Mac or `.\QuotaGlass-Windows-x64.exe --connect-antigravity` in PowerShell from the EXE’s folder on Windows.
 
 <details>
@@ -142,7 +142,7 @@ For the most reliable reading, open 设置 → 用量限额 in Gemini, then choo
 
 | Platform | Package | Memory | Idle CPU |
 | --- | --- | --- | --- |
-| macOS | Around 0.30 MB | Around 19 MB | Near 0% |
+| macOS | Around 0.41 MB | Around 19 MB | Near 0% |
 | Windows | Around 1.42 MB | 3–6 MB | 0% |
 
 Package sizes are from the current releases (decimal MB). Runtime figures are historical measurements on a Mac mini and an older build on GitHub Windows Server 2025; they are not guarantees for every machine. Animation may use more resources. Intel Mac has no package. Pre-macOS 26 falls back to ordinary blur; its appearance on real hardware has not been verified. Windows Server 2025 was tested with sample quotas, and the signed-in Codex account read has been verified on real Windows and Mac desktops. More Windows 10/11 configurations, multi-monitor setups and signed-in Antigravity still need broader validation.
