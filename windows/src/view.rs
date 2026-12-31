@@ -231,12 +231,17 @@ impl Reading {
                 lines.push(note("今日还可用", value));
             }
         }
-        if let Some(at) = p.scheduled_reset.filter(|at| *at > now && p.scheduled_reset_estimate_through.is_none_or(|end|end>now) &&
-            !p.announcement_scenario.as_ref().is_some_and(|s|s.superseded||s.estimated&&p.scheduled_reset_estimate_through.unwrap_or(s.at)<=now)) {
-            lines.push(note("预计重置", announcement_clock(at,p.scheduled_reset_precision.as_deref(),p.scheduled_reset_estimate,p.scheduled_reset_estimate_through,now)));
-            if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
-                if conditional_horizon(p,w,now).is_none() {lines.push(note("常规重置", reset_clock(w.reset_at, now)));}
-            }
+        let observed_new_cycle=p.status=="live"&&live.iter().filter(|w|w.minutes()==10080).count()==1&&p.announcement_scenario.as_ref().filter(|s|s.superseded).and_then(|s|s.retired_reset_at)
+            .is_some_and(|at|live.iter().any(|w|w.minutes()==10080&&!w.reset_unknown&&crate::advice::fresh(w,now)&&(w.reset_at-at).abs()<=120_000.));
+        let expired_estimate=p.scheduled_reset_estimate_through.is_some_and(|e|e<=now)||p.announcement_scenario.as_ref()
+            .is_some_and(|s|s.estimated&&p.scheduled_reset_estimate_through.unwrap_or(s.at)<=now);
+        let public_only=p.id=="codex"&&(p.announcement_scenario.as_ref().is_some_and(|s|s.superseded)||expired_estimate||
+            p.scheduled_reset_precision.as_deref()==Some("by")&&p.scheduled_reset_estimate.is_none());
+        if let Some(at)=p.scheduled_reset.filter(|at|*at>now){
+            lines.push(note(if public_only{"公开重置预告"}else{"预计重置"},announcement_clock(at,p.scheduled_reset_precision.as_deref(),
+                if expired_estimate{None}else{p.scheduled_reset_estimate},if expired_estimate{None}else{p.scheduled_reset_estimate_through},now)));
+            if observed_new_cycle {lines.push(note("本账号已观察到新周期","全局重置尚未证实"));}
+            if let Some(w)=live.iter().find(|w|w.minutes()==10080&&!w.reset_unknown){lines.push(note("常规重置",reset_clock(w.reset_at,now)));}
         }
         else if p.id=="codex"&&p.status=="live" {
             if let Some(w)=live.iter().find(|w|w.minutes()==10080&&!w.reset_unknown){lines.push(note("常规重置",reset_clock(w.reset_at,now)));}
@@ -612,7 +617,7 @@ mod reset_schedule_tests {
         let now=1_798_122_000_000.;
         let w=|id:&str,h:f64,m:i64|Quota::new(id.into(),"window",Some(50.),Some(now+h*HOUR),Some(m),now).unwrap();
         let mut codex=provider("codex","live",vec![w("w",48.,10080)]);
-        codex.announcement_scenario=Some(AnnouncementScenario {estimated:false,at:now+8.*HOUR,exact:true,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
+        codex.announcement_scenario=Some(AnnouncementScenario {retired_reset_at:None,estimated:false,at:now+8.*HOUR,exact:true,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
         let claude=provider("claude","live",vec![w("w",48.,10080),w("h",10.5,300)]);
         let anti=provider("antigravity","live",vec![w("h",18.,300)]);
         let readings=[Reading::new(&anti,None,now),Reading::new(&claude,None,now),Reading::new(&codex,None,now)];

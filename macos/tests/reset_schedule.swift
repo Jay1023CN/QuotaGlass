@@ -74,21 +74,41 @@ import Foundation
         precondition(planned.conditionalResetAt==estimate && planned.dial.hands[0].caption.hasPrefix("预计"))
         precondition(planned.notes.contains {if case .note("若重置，今天可用","50%")=$0{return true};return false})
         precondition(upcomingReset(predicted,now:now,calendar:utc)?.at==estimate)
-        precondition(!planned.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
+        precondition(planned.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
         precondition(predicted.windows[0].resetAt==now+48*hour && predicted.windows[0].remaining==50)
         let expired=Reading(predicted,event:nil,now:estimate+1000)
         precondition(expired.conditionalResetAt==nil)
         precondition(expired.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
         precondition(!expired.notes.contains {if case .note("预计重置",_)=$0{return true};return false})
+        precondition(expired.notes.contains {if case .note("公开重置预告",_)=$0{return true};return false})
         var completed=try provider("codex",[window("w",176,10080)])
         completed.scheduledReset=predicted.scheduledReset
         completed.scheduledResetPrecision="by"
         completed.announcementScenario=try JSONDecoder().decode(AnnouncementScenario.self,from:JSONSerialization.data(withJSONObject:[
-            "at":estimate,"validUntil":0,"superseded":true,"global":false,"exact":false,"estimated":true]))
+            "at":estimate,"validUntil":0,"superseded":true,"global":false,"exact":false,"estimated":true,"retiredResetAt":now+176*hour]))
         let landed=Reading(completed,event:nil,now:now)
         precondition(landed.conditionalResetAt==nil)
         precondition(landed.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
         precondition(!landed.notes.contains {if case .note("预计重置",_)=$0{return true};return false})
+        precondition(landed.notes.contains {if case .note("公开重置预告",_)=$0{return true};return false})
+        precondition(landed.notes.contains {if case .note("本账号已观察到新周期","全局重置尚未证实")=$0{return true};return false})
+        // A date-only notice never becomes a planning deadline, even after account rollover.
+        var dateOnlyRow=window("w",176,10080)
+        dateOnlyRow["plan"]=["state":"measuring","budgetToday":12.5] as [String:Any]
+        var dateOnly=try provider("codex",[dateOnlyRow]);dateOnly.scheduledReset=now+16*hour;dateOnly.scheduledResetPrecision="by"
+        precondition(Reading(dateOnly,event:nil,now:now).notes.contains {if case .note("公开重置预告",_)=$0{return true};return false})
+        dateOnly.announcementScenario=try JSONDecoder().decode(AnnouncementScenario.self,from:JSONSerialization.data(withJSONObject:[
+            "at":now+16*hour,"validUntil":0,"superseded":true,"global":true,"exact":false,"estimated":false,"retiredResetAt":now+176*hour]))
+        let retired=Reading(dateOnly,event:nil,now:now)
+        precondition(retired.conditionalResetAt==nil)
+        precondition(retired.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
+        precondition(retired.notes.contains {if case .note("公开重置预告",_)=$0{return true};return false})
+        precondition(retired.notes.contains {if case .note("本账号已观察到新周期","全局重置尚未证实")=$0{return true};return false})
+        precondition(displayBudget(dateOnly,window:dateOnly.windows[0],now:now)==12.5)
+        let sleeping=Reading(dateOnly,event:nil,now:now+hour)
+        precondition(sleeping.conditionalResetAt==nil)
+        precondition(sleeping.notes.contains {if case .note("公开重置预告",_)=$0{return true};return false})
+        precondition(!sleeping.notes.contains {if case .note("本账号已观察到新周期",_)=$0{return true};return false})
         by.scheduledResetPrecision=nil
         let legacyReading=Reading(by,event:nil,now:now)
         precondition(legacyReading.notes.contains { if case .note("预计重置", "时间未定") = $0 {return true}; return false })

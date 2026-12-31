@@ -35,9 +35,11 @@ fn display_only_scope_and_time() {
 }
 #[test]
 fn future_or_stale_or_superseded_planning_is_not_used() {
-    let (now,at,reset,post,mut p)=fixture();
+    let (now,at,_,post,mut p)=fixture();
     let s=schedule(&post,now).unwrap();
     p.scheduled_reset=Some(at);
+    p.announcement_seen=announcement_observation(Some(&s),None,now);
+    p.banked=Some(Banked{count:0,expiries:vec![]});p.observed_cards=observe_cards(&p,now);
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
     assert_ne!(planning_caption(&p,&p.windows[0],now+900_000.0),compact_reset_clock(at,now));
     assert!(announcement_scenario(&p,Some(&s),None,at).is_none());
@@ -45,9 +47,10 @@ fn future_or_stale_or_superseded_planning_is_not_used() {
     let mut reading=p.clone();reading.status="stale".into();
     assert_eq!(announcement_scenario(&reading,Some(&s),None,now).unwrap().valid_until,0.);
     let mut newer=p.clone();newer.windows[0].remaining=100.;newer.windows[0].used=0.;
-    newer.windows[0].reset_at=reset+3_600_000.;
+    newer.windows[0].reset_at=now+1000.+168.*3_600_000.;
     newer.windows[0].observed_at=now+1000.;
-    let no=announcement_scenario(&newer,Some(&s),Some(&reading),now+1000.).unwrap();
+    assert!(!announcement_scenario(&newer,Some(&s),Some(&reading),now+1000.).unwrap().superseded);
+    let no=announcement_scenario(&newer,Some(&s),Some(&p),now+1000.).unwrap();
     assert!(no.superseded);assert_eq!(no.valid_until,0.);
     newer.announcement_scenario=Some(no);
     assert!(announcement_scenario(&newer,Some(&s),Some(&newer),now+2000.).unwrap().superseded);
@@ -125,9 +128,14 @@ fn weekly_scenario_keeps_short_window_bottleneck_and_revokes_after_weekly_cycle_
     assert_eq!(planning_caption(&p,&p.windows[0],now),format!("预计{}",compact_reset_clock(at,now)));
     assert!(!planning_caption(&p,&p.windows[1],now).contains("86%"));
     assert_eq!(planning_risk(&p,&p.windows[1],now),2);
+    p.announcement_seen=announcement_observation(Some(&s),None,now);
+    p.banked=Some(Banked{count:0,expiries:vec![]});p.observed_cards=observe_cards(&p,now);
     let mut changed=p.clone();
     changed.windows[0].reset_at=reset+HOUR;
     changed.windows[0].observed_at=now+1.;
+    assert!(!announcement_scenario(&changed,Some(&s),Some(&p),now+1.).unwrap().superseded);
+    changed.windows[0].reset_at=now+1.+168.*HOUR;
+    changed.windows[0].remaining=100.;changed.windows[0].used=0.;
     assert!(announcement_scenario(&changed,Some(&s),Some(&p),now+1.).unwrap().superseded);
     assert_eq!(changed.windows[1],short);
     assert!(announcement_scenario(&p,Some(&s),Some(&p),at).is_none());
@@ -169,7 +177,7 @@ fn details_follow_display_scenario_not_conservative_budget_until_expiry() {
             if let Line::Pair(title,_)=line { Some(title) } else { None }).collect::<Vec<_>>()
     };
     let active=titles(now);
-    assert!(active.contains(&"预计重置".into()));assert!(!active.contains(&"常规重置".into()));assert!(!active.contains(&"周额可用".into()));
+    assert!(active.contains(&"预计重置".into()));assert!(active.contains(&"常规重置".into()));assert!(!active.contains(&"周额可用".into()));
     assert!(!active.contains(&"今日还可用".into()));
     assert!(titles(now+900_001.).contains(&"今日还可用".into()));
 }

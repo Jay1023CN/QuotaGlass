@@ -82,7 +82,7 @@ import Foundation
             if case .note(let title, _) = line { return title }
             return nil
         }
-        precondition(activeTitles.contains("预计重置") && !activeTitles.contains("常规重置") && !activeTitles.contains("周额可用"))
+        precondition(activeTitles.contains("预计重置") && activeTitles.contains("常规重置") && !activeTitles.contains("周额可用"))
         precondition(!activeTitles.contains("今日还可用"))
         let expiredReading=Reading(provider,event:nil,now:now+600001)
         precondition(expiredReading.notes.contains { if case .note("今日还可用", _) = $0 { return true }; return false })

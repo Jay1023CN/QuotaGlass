@@ -1,5 +1,5 @@
 import {geminiWindowId,antigravityEventAllowed} from './antigravity-pool.mjs';
-import path from 'node:path';import {readProviders} from './local.mjs';import {atomicJSON,readJSON,dataDir,recentCodexHistory} from './adapters.mjs';import {compactHistory,enrichProviders,HOUR,windowOf,dailyPace} from './core.mjs';import {readAnnouncements,detectEvents,announcementScenario} from './resets.mjs';import {strategyAdvice} from './advice.mjs';
+import path from 'node:path';import {readProviders} from './local.mjs';import {atomicJSON,readJSON,dataDir,recentCodexHistory} from './adapters.mjs';import {compactHistory,enrichProviders,HOUR,windowOf,dailyPace} from './core.mjs';import {readAnnouncements,detectEvents,announcementScenario,announcementObservation,observeCards} from './resets.mjs';import {strategyAdvice} from './advice.mjs';
 const now=Date.now(),dir=dataDir(),demo=process.argv.includes('--demo');
 const stateFile=path.join(dir,demo?'demo.json':'state.json'),historyFile=path.join(dir,'history.json');
 function sample(){const w=(id,label,used,hours,duration)=>windowOf({id,label,used,reset:now+hours*HOUR,duration,at:now});return [{id:'codex',name:'Codex',status:'demo',windows:[w('codex:10080','7d',62,60,10080)]},{id:'claude',name:'Claude Code',status:'demo',windows:[w('claude:five_hour','5h',22,3.1,300),w('claude:seven_day','7d',51,56,10080)]},{id:'antigravity',name:'Antigravity',status:'demo',windows:[{...w('antigravity:Gemini Models:5h','5h',18,4.4,300),group:'Gemini Models'},{...w('antigravity:Gemini Models:7d','7d',3,164,10080),group:'Gemini Models'}]}];}
@@ -18,7 +18,7 @@ const enriched=enrichProviders(providers,previous,history,now).map(p=>{
  const schedule=announcements[p.id]?.scheduled;
  const old=previous?.providers?.find(x=>x.id===p.id);
  const scenario=announcementScenario(p,schedule,old,now);
- return {...p,scheduledReset:schedule?.at??null,scheduledResetPrecision:schedule?.precision??null,scheduledResetEstimate:scenario?.superseded?null:schedule?.estimateAt??null,scheduledResetEstimateThrough:schedule?.estimateThrough??null,announcementScenario:scenario,
+ return {...p,scheduledReset:schedule?.at??null,scheduledResetPrecision:schedule?.precision??null,scheduledResetEstimate:schedule?.estimateAt??null,scheduledResetEstimateThrough:schedule?.estimateThrough??null,announcementScenario:scenario,announcementSeen:p.id==='codex'?announcementObservation(schedule,old,now):null,observedCards:observeCards(p,now),
    windows:p.windows.map(w=>({...w,dailyPace:dailyPace(w,old?.windows?.find(x=>x.id===w.id),history,now,scenario,p.status==='live')}))};
 });
 if(!demo){

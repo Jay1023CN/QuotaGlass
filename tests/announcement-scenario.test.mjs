@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { forecast, HOUR } from '../src/core.mjs';
-import { announcementScenario, parseAnnouncement } from '../src/resets.mjs';
+import { announcementScenario, parseAnnouncement, announcementObservation } from '../src/resets.mjs';
 const now=Date.parse('2026-12-27T13:22:00Z');
 const at=Date.parse('2026-12-28T00:00:00Z'); // Beijing 08:00, PST Dec27 16:00
 const reset=Date.parse('2027-01-02T22:33:22Z');
@@ -34,8 +34,8 @@ test('stale source/reading, passed or cancelled announcement and actual reset re
  assert.equal(announcementScenario({...p,status:'stale'},s,null,now).validUntil,0);
  assert.equal(announcementScenario(p,s,null,at),null);
  assert.equal(announcementScenario(p,null,null,now),null);
- const old={...p,scheduledReset:s.at,announcementScenario:first};
- const changed={...p,windows:[{...p.windows[0],remaining:100,used:0,resetAt:reset+HOUR,observedAt:now+1000}]};
+ const old={...p,banked:{availableCount:0},observedCards:{count:0,observedAt:now-1000},scheduledReset:s.at,announcementScenario:first,announcementSeen:announcementObservation(s,null,now)};
+ const changed={...old,windows:[{...p.windows[0],remaining:100,used:0,resetAt:now+1000+168*HOUR,observedAt:now+1000}]};
  const later=announcementScenario(changed,s,old,now+1000);
  assert.ok(later.superseded);assert.equal(later.validUntil,0);
  const next=announcementScenario(changed,parse({},now+2000),{...changed,scheduledReset:s.at,announcementScenario:later},now+2000);
@@ -46,11 +46,11 @@ test('source contract: old schedule without fresh checkedAt remains a notice, no
  assert.equal(announcementScenario(p,{at,url:raw.source.url},null,now),null);
  assert.equal(announcementScenario({...p,windows:[{...p.windows[0],resetAt:at-1}]},parse(),null,now).validUntil,0);
 });
-test('actual account reset after stale reading invalidates the same planned reset',()=>{
+test('stale previous reading cannot prove a fresh early reset belongs to the same account',()=>{
  const s=parse(), first=announcementScenario(p,s,null,now);
- const before={...p,status:'stale',scheduledReset:s.at,announcementScenario:first};
- const changed={...p,windows:[{...p.windows[0],remaining:100,used:0,resetAt:reset+HOUR,observedAt:now+1000}]};
- assert.equal(announcementScenario(changed,s,before,now+1000).validUntil,0);
+ const before={...p,status:'stale',banked:{availableCount:0},observedCards:{count:0,observedAt:now-1000},scheduledReset:s.at,announcementScenario:first,announcementSeen:announcementObservation(s,null,now)};
+ const changed={...p,banked:{availableCount:0},windows:[{...p.windows[0],remaining:100,used:0,resetAt:now+1000+168*HOUR,observedAt:now+1000}]};
+ assert.equal(announcementScenario(changed,s,before,now+1000).superseded,false);
 });
 test('explicit global can defer forecast-only risk; never low or empty, unknown scope never defers',async()=>{
  const {planningRisk}=await import('../src/advice.mjs');
@@ -85,8 +85,10 @@ test('weekly scenario never overrides short-window scarcity, actual new weekly c
  const first=announcementScenario(dual,s,null,now);
  assert.ok(first.validUntil>now);
  assert.equal(planningRisk({...dual,announcementScenario:first},short,now),2);
- const previous={...dual,scheduledReset:s.at,announcementScenario:first};
- const weeklyChanged={...dual,windows:[{...dual.windows[0],resetAt:reset+HOUR,observedAt:now+1},short]};
+ const previous={...dual,banked:{availableCount:0},observedCards:{count:0,observedAt:now-1000},scheduledReset:s.at,announcementScenario:first,announcementSeen:announcementObservation(s,null,now)};
+ const clockOnly={...previous,windows:[{...dual.windows[0],resetAt:reset+HOUR,observedAt:now+1},short]};
+ assert.equal(announcementScenario(clockOnly,s,previous,now+1).superseded,false);
+ const weeklyChanged={...previous,windows:[{...dual.windows[0],remaining:100,used:0,resetAt:now+1+168*HOUR,observedAt:now+1},short]};
  assert.ok(announcementScenario(weeklyChanged,s,previous,now+1).superseded);
  assert.equal(weeklyChanged.windows[1].remaining,1);
  assert.equal(announcementScenario(dual,s,previous,at),null);

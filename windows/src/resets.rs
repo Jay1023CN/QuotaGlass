@@ -61,6 +61,10 @@ pub struct Provider {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheduled_reset_estimate_through: Option<f64>,
     pub announcement_scenario: Option<AnnouncementScenario>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announcement_seen: Option<AnnouncementSeen>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_cards: Option<CardObservation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,30 +79,73 @@ pub struct AnnouncementScenario {
     pub superseded: bool,
     pub global: bool,
     pub valid_until: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_reset_at: Option<f64>,
+}
+
+/// Public announcement identity and first sighting; never an account identifier.
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct AnnouncementSeen {pub url:String,pub at:f64,pub first_seen_at:f64}
+pub fn announcement_observation(schedule:Option<&Schedule>,previous:Option<&Provider>,now:f64)->Option<AnnouncementSeen>{
+    let s=schedule.filter(|s|s.at.is_finite()&&!s.url.is_empty())?;
+    let first_seen_at=previous.and_then(|p|p.announcement_seen.as_ref())
+        .filter(|a|a.url==s.url&&a.at==s.at&&a.first_seen_at.is_finite()&&a.first_seen_at>0.&&a.first_seen_at<=now)
+        .map_or(now,|a|a.first_seen_at);
+    Some(AnnouncementSeen{url:s.url.clone(),at:s.at,first_seen_at})
+}
+
+/// Count from the actual selected account batch, not a durable notification baseline.
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct CardObservation{pub count:i64,pub observed_at:f64}
+pub fn observe_cards(provider:&Provider,now:f64)->Option<CardObservation>{
+    let count=provider.banked.as_ref().map(|b|b.count).filter(|c|*c>=0)?;
+    let mut weeks=provider.windows.iter().filter(|w|w.duration_minutes==Some(10080));
+    let w=weeks.next().filter(|_|weeks.next().is_none())?;
+    (provider.id=="codex"&&provider.status=="live"&&fresh(w,now)&&!w.reset_unknown)
+        .then_some(CardObservation{count,observed_at:w.observed_at})
 }
 
 /// Display-only conditional scenario; does not touch any account quota or forecast.
-pub fn announcement_scenario(provider: &Provider, schedule: Option<&Schedule>, previous: Option<&Provider>, now: f64) -> Option<AnnouncementScenario> {
+pub fn announcement_scenario(provider:&Provider,schedule:Option<&Schedule>,previous:Option<&Provider>,now:f64)->Option<AnnouncementScenario>{
     let schedule=schedule.filter(|s|provider.id=="codex"&&s.at>now)?;
-    let exact=schedule.precision.as_deref()==Some("exact")&&schedule.scenario_eligible;
-    let checked = schedule.checked_at.filter(|t| t.is_finite() && *t <= now)?;
-    let old = previous.filter(|p|p.scheduled_reset==Some(schedule.at)).and_then(|p|p.announcement_scenario.as_ref()).filter(|s|s.url==schedule.url);
-    let inferred=schedule.estimate_at.filter(|t|schedule.scenario_eligible&&schedule.precision.as_deref()==Some("by")&&t.is_finite()&&*t<schedule.at);
+    let checked=schedule.checked_at.filter(|t|t.is_finite()&&*t<=now).unwrap_or(f64::NAN);
+    let exact=checked.is_finite()&&schedule.precision.as_deref()==Some("exact")&&schedule.scenario_eligible;
+    let old=previous.filter(|p|p.scheduled_reset==Some(schedule.at)).and_then(|p|p.announcement_scenario.as_ref()).filter(|s|s.url==schedule.url);
+    let inferred=schedule.estimate_at.filter(|t|checked.is_finite()&&schedule.scenario_eligible&&schedule.precision.as_deref()==Some("by")&&t.is_finite()&&*t<schedule.at);
     let estimated=!exact&&(inferred.is_some()||old.is_some_and(|s|s.estimated));
     let at=if estimated{inferred.or_else(||old.filter(|s|s.estimated).map(|s|s.at)).unwrap_or(schedule.at)}else{schedule.at};
-    if !exact&&!estimated{return None;}
-    let mut weeks = provider.windows.iter().filter(|w| w.duration_minutes == Some(10080));
-    let w = weeks.next().filter(|_| weeks.next().is_none());
-    let superseded = old.is_some_and(|s| s.superseded) || previous.is_some_and(|p|
-        p.scheduled_reset == Some(schedule.at) && (p.announcement_scenario.is_none() || old.is_some()) && provider.status == "live" &&
-        w.is_some_and(|w| p.windows.iter().find(|x| x.id == w.id).is_some_and(|before|
-            w.observed_at > before.observed_at && ((w.reset_at - before.reset_at).abs() > 120_000.0 ||
-            (w.remaining >= 95.0 && w.remaining - before.remaining >= 20.0)))));
-    let valid_until = w.filter(|w| (exact||inferred.is_some()) && at>now && provider.status == "live" && !superseded && !w.reset_unknown &&
-        w.observed_at.is_finite() && w.observed_at <= now && w.reset_at > at &&
-        (0.0..=100.0).contains(&w.remaining)).map_or(0.0, |w|
-            at.min(checked + 15.0*MINUTE).min(w.observed_at + 15.0*MINUTE));
-    Some(AnnouncementScenario { at, exact, estimated, url: schedule.url.clone(), superseded, global: schedule.global, valid_until })
+    let mut weeks=provider.windows.iter().filter(|w|w.duration_minutes==Some(10080));
+    let w=weeks.next().filter(|_|weeks.next().is_none());
+    let first_seen=previous.and_then(|p|p.announcement_seen.as_ref()).filter(|a|a.url==schedule.url&&a.at==schedule.at&&
+        a.first_seen_at.is_finite()&&a.first_seen_at>0.&&a.first_seen_at<=now).map(|a|a.first_seen_at);
+    let old_cards=previous.and_then(|p|p.observed_cards.as_ref());
+    let cards=observe_cards(provider,now);
+    let continuous=previous.filter(|p|p.status=="live"&&provider.status=="live")
+        .and_then(|p|w.and_then(|w|p.windows.iter().find(|b|b.id==w.id&&b.duration_minutes==Some(10080)).map(|b|(w,b))))
+        .filter(|(w,b)|fresh(w,now)&&!w.reset_unknown&&!b.reset_unknown&&b.observed_at.is_finite()&&b.observed_at>0.&&
+            w.observed_at>=b.observed_at&&w.observed_at-b.observed_at<15.*MINUTE&&b.reset_at.is_finite()&&(0.0..=100.0).contains(&b.remaining));
+    let context=continuous.zip(first_seen).filter(|((_,b),_)|checked.is_finite()&&now-checked<15.*MINUTE&&
+        old_cards.zip(cards.as_ref()).is_some_and(|(old,new)|old.observed_at==b.observed_at&&old.count>=0&&new.count>=old.count));
+    // Strong proof is required once; missing or stale data must not erase it. A
+    // different freshly observed epoch revokes it, as does changing public URL/deadline.
+    let proved=old.filter(|s|s.superseded).and_then(|s|s.retired_reset_at).filter(|t|t.is_finite()&&*t>now);
+    let changed_epoch=proved.zip(w).is_some_and(|(at,w)|provider.status=="live"&&fresh(w,now)&&!w.reset_unknown&&(w.reset_at-at).abs()>120_000.);
+    let retained=proved.filter(|_|!changed_epoch);
+    let renewed=context.filter(|((w,b),first)|{
+        let cycle_start=w.reset_at-7.*DAY;
+        !changed_epoch&&(exact||estimated||schedule.precision.as_deref()==Some("by"))&&w.observed_at>b.observed_at&&b.reset_at>now+MINUTE&&
+        w.reset_at>b.reset_at+120_000.&&w.observed_at>*first&&cycle_start>*first&&cycle_start<=w.observed_at&&
+        w.observed_at-cycle_start<15.*MINUTE&&w.remaining>=95.&&w.remaining-b.remaining>=5.
+    }).map(|((w,_),_)|w.reset_at);
+    let retired_reset_at=retained.or(renewed);
+    let superseded=retired_reset_at.is_some();
+    if !exact&&!estimated&&!superseded{return None;}
+    let valid_until=w.filter(|w|(exact||inferred.is_some())&&at>now&&provider.status=="live"&&!superseded&&!w.reset_unknown&&
+        w.observed_at.is_finite()&&w.observed_at<=now&&w.reset_at>at&&(0.0..=100.0).contains(&w.remaining))
+        .map_or(0.0,|w|at.min(checked+15.*MINUTE).min(w.observed_at+15.*MINUTE));
+    Some(AnnouncementScenario{at,exact,estimated,url:schedule.url.clone(),superseded,global:schedule.global,valid_until,retired_reset_at})
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

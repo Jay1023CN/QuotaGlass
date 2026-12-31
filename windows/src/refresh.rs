@@ -105,8 +105,9 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
         p.scheduled_reset_precision=schedule.and_then(|s|s.precision.clone());
         p.scheduled_reset_estimate=schedule.and_then(|s|s.estimate_at);
         p.announcement_scenario = announcement_scenario(p, schedule, old, now);
+        p.announcement_seen=if p.id=="codex" {announcement_observation(schedule,old,now)} else {None};
+        p.observed_cards=observe_cards(p,now);
         p.scheduled_reset_estimate_through=schedule.and_then(|s|s.estimate_through);
-        if p.announcement_scenario.as_ref().is_some_and(|s|s.superseded){p.scheduled_reset_estimate=None;}
         for w in &mut p.windows {
             let before=old.and_then(|p|p.windows.iter().find(|x|x.id==w.id));
             w.daily_pace=daily_pace(w,before,history,now,p.announcement_scenario.as_ref(),p.status=="live");

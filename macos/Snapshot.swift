@@ -113,6 +113,7 @@ struct AnnouncementScenario: Decodable {
     // Missing precision in an older state file is not evidence of an exact clock.
     var exact: Bool?
     var estimated: Bool?
+    var retiredResetAt: Double?
     func valid(now: Double) -> Bool { (exact == true || estimated == true) && !superseded && validUntil.isFinite && at.isFinite && validUntil > now && at > now }
 }
 
@@ -553,13 +554,23 @@ struct Reading: Identifiable {
                 ))
             }
         }
-        if provider.announcementScenario?.superseded != true,
-           !(provider.announcementScenario?.estimated == true && (provider.scheduledResetEstimateThrough ?? provider.announcementScenario!.at) <= now),
-           let text = scheduleText(provider.scheduledReset, precision: provider.scheduledResetPrecision,
-                                   estimate: provider.scheduledResetEstimate, through: provider.scheduledResetEstimateThrough, now: now) {
-            lines.append(.note("预计重置", text))
-            if let w = live.first(where: { $0.durationMinutes == 10080 }) {
-                if conditionalHorizon(provider,window:w,now:now) == nil { lines.append(.note("常规重置", resetClock(w.resetAt, now: now))) }
+        let observedNewCycle = provider.status == "live" && live.filter { $0.durationMinutes == 10080 }.count == 1 && (provider.announcementScenario.flatMap { scenario in
+            scenario.superseded ? scenario.retiredResetAt : nil
+        }.map { retired in live.contains { w in
+            w.durationMinutes == 10080 && w.resetUnknown != true && abs(w.resetAt-retired)<=120000 &&
+            w.observedAt.map { $0.isFinite && $0>0 && $0<=now && now-$0<15*60000 } == true && (0...100).contains(w.remaining)
+        } } ?? false)
+        let expiredEstimate = provider.scheduledResetEstimateThrough.map { $0<=now } == true ||
+            (provider.announcementScenario?.estimated == true && (provider.scheduledResetEstimateThrough ?? provider.announcementScenario!.at)<=now)
+        let publicOnly = provider.id == "codex" && (provider.announcementScenario?.superseded == true || expiredEstimate ||
+            (provider.scheduledResetPrecision == "by" && provider.scheduledResetEstimate == nil))
+        if let text = scheduleText(provider.scheduledReset, precision: provider.scheduledResetPrecision,
+                                   estimate: expiredEstimate ? nil : provider.scheduledResetEstimate,
+                                   through: expiredEstimate ? nil : provider.scheduledResetEstimateThrough, now: now) {
+            lines.append(.note(publicOnly ? "公开重置预告" : "预计重置", text))
+            if observedNewCycle { lines.append(.note("本账号已观察到新周期", "全局重置尚未证实")) }
+            if let w = live.first(where: { $0.durationMinutes == 10080 && $0.resetUnknown != true }) {
+                lines.append(.note("常规重置", resetClock(w.resetAt, now: now)))
             }
         }
         else if provider.id == "codex", provider.status == "live", let w = live.first(where: {$0.durationMinutes == 10080 && $0.resetUnknown != true}) {
@@ -638,7 +649,7 @@ func scheduleText(_ at: Double?, precision: String?, estimate: Double?, through:
 func displayBudget(_ provider: Provider, window: Quota, now: Double) -> Double? {
     if window.durationMinutes == 10080 {
         if window.dailyPace?.early == true && activePace(provider, window: window, now: now) == nil { return nil }
-        if let scenario = provider.announcementScenario, scenario.exact != true && scenario.estimated != true { return nil }
+        if let scenario = provider.announcementScenario, !scenario.superseded && scenario.exact != true && scenario.estimated != true { return nil }
     }
     guard let budget = window.plan?.budgetToday, budget.isFinite else { return nil }
     return budget

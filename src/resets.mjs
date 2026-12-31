@@ -80,30 +80,67 @@ function explicitRestriction(next) {
   });
 }
 
+// Remember the first local sighting of this public announcement, not an account identifier.
+export function announcementObservation(schedule, previous, now) {
+  if (!schedule || !Number.isFinite(schedule.at) || !schedule.url) return null;
+  const old=previous?.announcementSeen;
+  const firstSeenAt=old?.url===schedule.url&&old.at===schedule.at&&Number.isFinite(old.firstSeenAt)&&old.firstSeenAt>0&&old.firstSeenAt<=now
+    ? old.firstSeenAt : now;
+  return {url:schedule.url,at:schedule.at,firstSeenAt};
+}
+
+// The actual selected weekly batch carries its own credit count. Unknown is
+// persisted as null; notification baselines deliberately retain older counts.
+export function observeCards(provider,now){
+  const weeks=provider.windows.filter(w=>w.durationMinutes===10080);
+  const w=weeks.length===1?weeks[0]:null,count=provider.banked?.availableCount;
+  return provider.id==='codex'&&provider.status==='live'&&w&&freshQuota(w,now)&&!w.resetUnknown&&Number.isInteger(count)&&count>=0
+    ? {count,observedAt:w.observedAt}:null;
+}
+
 // Only a display scenario using the current weekly balance; never fed into forecast or bankedPlan.
 export function announcementScenario(provider, schedule, previous, now) {
-  const exact=schedule?.precision==='exact'&&schedule?.scenarioEligible===true;
-  if (provider.id !== 'codex' || !(schedule?.at > now) ||
-      !Number.isFinite(schedule.checkedAt) || schedule.checkedAt > now) return null;
+  if(provider.id!=='codex'||!(schedule?.at>now))return null;
+  const checked=Number.isFinite(schedule.checkedAt)&&schedule.checkedAt<=now;
+  const exact=checked&&schedule.precision==='exact'&&schedule.scenarioEligible===true;
   const old = previous?.announcementScenario;
   const same = old?.url === schedule.url && previous?.scheduledReset===schedule.at;
   const inferred=schedule.precision==='by'&&Number.isFinite(schedule.estimateAt)&&schedule.estimateAt<schedule.at;
-  const eligible=inferred&&schedule.scenarioEligible===true;
-  // A tracker may update its latest-reset post and lose the clock anchor after
-  // the same announcement has already landed. Keep the old identity, never its permission.
+  const eligible=checked&&inferred&&schedule.scenarioEligible===true;
   const estimated=!exact&&(eligible||same&&old.estimated===true);
   const at=eligible?schedule.estimateAt:estimated?old.at:schedule.at;
-  if(!exact&&!estimated)return null;
   const weeks = provider.windows.filter(w => w.durationMinutes === 10080);
   const w = weeks.length === 1 ? weeks[0] : null;
-  const before = previous?.windows?.find(x => x.id === w?.id);
-  const superseded = !!(same && old.superseded) || (previous?.scheduledReset === schedule.at && (!old || same) &&
-    provider.status === 'live' && before && w && w.observedAt > before.observedAt &&
-    (Math.abs(w.resetAt - before.resetAt) > 120000 || (w.remaining >= 95 && w.remaining - before.remaining >= 20)));
+  const before = previous?.windows?.find(x => x.id === w?.id && x.durationMinutes===10080);
+  const seen=previous?.announcementSeen;
+  const firstSeen=seen?.url===schedule.url&&seen.at===schedule.at&&Number.isFinite(seen.firstSeenAt)&&seen.firstSeenAt>0&&seen.firstSeenAt<=now?seen.firstSeenAt:null;
+  const oldCards=previous?.observedCards,cards=observeCards(provider,now);
+  // Only adjacent readings of this weekly batch count; never borrow an event
+  // baseline or inferred bankPlan after a snapshot with an unknown count.
+  const cardClear=oldCards&&before&&oldCards.observedAt===before.observedAt&&Number.isInteger(oldCards.count)&&oldCards.count>=0&&cards&&cards.count>=oldCards.count;
+  const continuous=provider.status==='live'&&previous?.status==='live'&&before&&w&&freshQuota(w,now)&&
+    !w.resetUnknown&&!before.resetUnknown&&Number.isFinite(before.observedAt)&&before.observedAt>0&&
+    w.observedAt>=before.observedAt&&w.observedAt-before.observedAt<15*60000&&
+    Number.isFinite(before.resetAt)&&Number.isFinite(before.remaining)&&before.remaining>=0&&before.remaining<=100;
+  const context=checked&&firstSeen!=null&&now-schedule.checkedAt<15*60000&&cardClear&&continuous;
+  // Initial retirement needs the strong evidence above. Once observed, keep the
+  // proof through sleep, temporary missing reads and unknown credit counts. Only
+  // fresh contrary epoch evidence (or another public URL/deadline) revokes it.
+  const proved=same&&old.superseded&&Number.isFinite(old.retiredResetAt)&&old.retiredResetAt>now;
+  const comparable=provider.status==='live'&&w&&freshQuota(w,now)&&!w.resetUnknown;
+  const changedEpoch=proved&&comparable&&Math.abs(w.resetAt-old.retiredResetAt)>120000;
+  const retained=proved&&!changedEpoch;
+  const cycleStart=w?.resetAt-7*DAY;
+  const renewed=!changedEpoch&&context&&(exact||estimated||schedule.precision==='by')&&w.observedAt>before.observedAt&&
+    before.resetAt>now+60000&&w.resetAt>before.resetAt+120000&&w.observedAt>firstSeen&&cycleStart>firstSeen&&
+    cycleStart<=w.observedAt&&w.observedAt-cycleStart<15*60000&&w.remaining>=95&&w.remaining-before.remaining>=5;
+  const superseded=!!(retained||renewed);
+  if(!exact&&!estimated&&!superseded)return null;
   const fresh = provider.status === 'live' && w && Number.isFinite(w.observedAt) && w.observedAt <= now &&
     !w.resetUnknown && w.resetAt > at && Number.isFinite(w.remaining) && w.remaining >= 0 && w.remaining <= 100;
-  return { at, url: schedule.url, exact, ...(estimated?{estimated:true}:{}), global: schedule.global===true, superseded: !!superseded,
-    validUntil: (exact||eligible) && fresh && !superseded && at>now ? Math.min(at, schedule.checkedAt + 15*60000, w.observedAt + 15*60000) : 0 };
+  return {at,url:schedule.url,exact,...(estimated?{estimated:true}:{}),global:schedule.global===true,superseded,
+    ...(superseded?{retiredResetAt:retained?old.retiredResetAt:w.resetAt}:{}),
+    validUntil:(exact||eligible)&&fresh&&!superseded&&at>now?Math.min(at,schedule.checkedAt+15*60000,w.observedAt+15*60000):0};
 }
 
 function recentFeed(id, data, old, now) {
