@@ -22,7 +22,7 @@ export function planningRisk(provider, w, now) {
     s.at>now && s.validUntil>now && w.plan.eta>=s.at ? 0 : risk;
 }
 export function strategyAdvice(providers, now) {
- const eligible=p=>p?.status==='live' && p.windows.length>0 && (p.id!=='antigravity'||[300,10080].every(n=>p.windows.some(w=>w.durationMinutes===n))) && p.windows.every(w=>freshQuota(w,now)&&!w.resetUnknown);
+ const eligible=p=>p?.status==='live' && p.windows.length>0 && (!['antigravity','gemini'].includes(p.id)||[300,10080].every(n=>p.windows.some(w=>w.durationMinutes===n))) && p.windows.every(w=>freshQuota(w,now)&&!w.resetUnknown);
  const options=providers.filter(p=>eligible(p)&&p.windows.every(w=>w.remaining>=40&&!depleting(w,now,false)))
   .sort((a,b)=>Math.min(...b.windows.map(w=>w.remaining))-Math.min(...a.windows.map(w=>w.remaining)) ||
     (a.id<b.id?-1:a.id>b.id?1:0));

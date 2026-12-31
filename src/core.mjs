@@ -127,7 +127,8 @@ export function enrichProviders(providers,previous,history,now){return providers
  }
  let kept=old?.windows?.filter(w=>w.resetAt>now&&w.observedAt<=now+60000);
  if(anti)kept=primaryAntigravityWindows(kept);
- if(kept?.length&&newest(kept)>Math.max(newest(p.windows),anti?(p.primaryObservedAt??0):0)){
+ // Gemini's reader owns its permission, observation, and cache lifecycle.
+ if(p.id!=='gemini'&&kept?.length&&newest(kept)>Math.max(newest(p.windows),anti?(p.primaryObservedAt??0):0)){
   what={...p,banked:null,status:'stale',windows:kept.map(({plan,...w})=>w)};
  }
  const bank=p.id==='codex'&&what.status==='live'?bankedPlan(what.windows.find(w=>w.durationMinutes===10080),what.banked,history,now):null;

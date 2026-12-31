@@ -105,7 +105,7 @@ struct Look: Codable, Equatable {
     private(set) var arrangement = Arrangement.rings
     /// Rings or gauges, whichever a spotlight goes back to.
     private(set) var base = Arrangement.rings
-    private(set) var order = ["codex", "claude", "antigravity"]
+    private(set) var order = ["codex", "claude", "antigravity", "gemini"]
     /// Until someone drags a dial, the spotlight goes to whoever has the least left.
     private(set) var isMine = false
     /// The provider opened last, whose color the card then keeps if it is set to follow.
@@ -142,7 +142,8 @@ struct Look: Codable, Equatable {
             arrangement = base
         }
         others.insert(id, at: index)
-        order = others + order.filter { !others.contains($0) }
+        let previous = order + ["codex", "claude", "antigravity", "gemini"].filter { !order.contains($0) }
+        order = others + previous.filter { !others.contains($0) }
         isMine = true
     }
 }

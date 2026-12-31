@@ -257,6 +257,7 @@ const budgetOf = w => w?.plan?.budgetToday ?? null;
  */
 export function detectEvents({ providers, announcements, baseline, events = [], now = Date.now() }) {
   const next = structuredClone(baseline ?? {});
+  if(!providers.some(p=>p.id==='gemini'&&p.windows.length))delete next.gemini;
   const found = [];
 
   for (const p of providers) {

@@ -1,3 +1,4 @@
+import {readGemini} from './gemini.mjs';
 import {primaryAntigravityWindows,antigravityQuotaResponse} from './antigravity-pool.mjs';
 import {desktopPause,desktopQuota} from './antigravity.mjs';
 import {readCodexAccount,accountBanked} from './codex.mjs';
@@ -154,5 +155,11 @@ export async function readProviders(now=Date.now(),recent=recentCodexHistory(now
   if(desktop?.windows?.includes(account.windows[0]))account.banked=accountBanked(desktop);
   else if(manual.includes(account.windows[0]))account.banked=parseBanked(codex);
  }
- return [account,select('claude','Claude Code',saved?.windows,parseClaude(hook,epochMs(hook?._received_at_ts)),...claude),antigravity];
+ const providers=[account,select('claude','Claude Code',saved?.windows,parseClaude(hook,epochMs(hook?._received_at_ts)),...claude),antigravity];
+ const mode=process.env.QG_GEMINI_MODE;
+ if(['read','closed','denied','malformed'].includes(mode)){
+  const old=readJSON(path.join(dataDir(),'state.json'))?.providers?.find?.(p=>p.id==='gemini');
+  providers.push(readGemini({mode,lines:process.env.QG_GEMINI_LINES,old,now}));
+ }
+ return providers;
 }

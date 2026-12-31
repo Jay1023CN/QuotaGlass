@@ -12,7 +12,8 @@ test('advice is based on minimum of all fresh candidate windows, never assumed t
  assert.equal(pick([source,claude,anti]),'antigravity');
  assert.equal(pick([source,claude,p('gemini',[w(100),w(39.999)])]),'claude');
  assert.equal(pick([source,p('gemini',[w(39)])]),null);
- assert.equal(pick([source,p('gemini',[w(40)])]),'gemini');
+ assert.equal(pick([source,p('gemini',[w(40)])]),null);
+ assert.equal(pick([source,p('gemini',[w(40),w(70,{durationMinutes:300})])]),'gemini');
  assert.equal(pick([p('codex',[w(15.001)]),claude]),null);
  assert.equal(pick([p('codex',[w(0)]),claude]),'claude');
  assert.equal(strategyAdvice([source,claude],now)[0].suggestion.validUntil,now+15*min);

@@ -2,16 +2,16 @@
 
 <p align="center">
   <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.9/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
 </p>
 
-<p align="center"><sub>v2026.1231.8 · macOS / Windows</sub></p>
+<p align="center"><sub>macOS v2026.1231.9 · Windows v2026.1231.8</sub></p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center"><img src="docs/readme/poster.webp" width="720" alt="QuotaGlass 宣传图：点开的卡片，今天能用多少，撑不撑得到重置，Codex 重置有预告；Mac 安装包 0.4 MB，Windows 安装包 1.4 MB，Windows 内存占用 5 MB"><br><sub>v2026.1231.6 绘图代码渲染，示例额度；字体为宣传图专用</sub></p>
 
-读取 Codex、Claude Code 和 Antigravity 的 5 小时与 7 天额度，Windows 版还支持 Gemini。点开表盘看明细，用完收起，不必切换各家客户端。只显示实际读到的额度，预测用量与供应商给出的额度分开。
+读取 Codex、Claude Code 和 Antigravity 的 5 小时与 7 天额度，双端也支持独立的 Gemini 额度。点开表盘看明细，用完收起，不必切换各家客户端。只显示实际读到的额度，预测用量与供应商给出的额度分开。
 
 <a name="install"></a>
 
@@ -19,7 +19,7 @@
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v2026.1231.8 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| macOS | [v2026.1231.9 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.9/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
 | Windows | [v2026.1231.8 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
@@ -44,7 +44,7 @@
 | Codex | 使用本机会话日志；无新读数时保留官方桌面版运行（Windows 需 Microsoft Store 版） |
 | Claude Code | macOS 运行 `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs`；Windows 右键进入“更多设置”连接状态栏 |
 | Antigravity | 保持本机桌面版运行即可，也支持 CLI 或已有兼容快照 |
-| Gemini | 仅 Windows，打开中文版桌面客户端的“设置 → 用量限额”，再在卡片中刷新（F5） |
+| Gemini | Mac：“更多设置”开启“读取 Gemini 额度”，授权辅助功能；Windows：直接打开中文版客户端的“设置 → 用量限额”，再刷新卡片（F5）。 |
 
 表盘没有可靠额度时不会编造数值。[查看详细来源与限制](#sources)。
 
@@ -60,7 +60,7 @@
 - **今日计划线：** 每日首次真实周额度按有效重置前剩余的 24 小时份数均分，通常固定当天计划；重置、读数更正或有效公告变化时可能重算。低于保留线会提示超计划。
 - **重置时预计剩余：** 周额度按实际周期日均消耗估算，5 小时额度使用短期预测。预测不是供应商承诺。
 
-Windows 卡片最多显示三家。四家都有有效读数时，右键选择“更多设置 → 四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
+卡片最多显示三家。四家都有有效读数时，右键选择“更多设置 → 四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。Mac 的“查看隐藏额度”可临时在菜单栏卡片打开隐藏表盘，不改变桌面选择。
 
 额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
 
@@ -135,9 +135,13 @@ Codex、Claude Code 和 Antigravity 都能读取已有的 `~/.usage/quota_snapsh
 
 </details>
 
-### Gemini（仅 Windows）
+### Gemini（macOS / Windows）
 
-Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里的 Gemini 模型分开。请保持安装在 `%LOCALAPPDATA%\Google\Gemini\` 下的中文版 Gemini 桌面客户端运行。QuotaGlass 通过 PowerShell 和 Windows UI 自动化读取“用量周期”中的两项数据，浏览器和 CLI 不适用。
+Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里的 Gemini 模型分开。
+
+**Mac：** 在 QuotaGlass 右键 → 更多设置开启“读取 Gemini 额度”，点“打开辅助功能设置”，在系统设置中手动允许 QuotaGlass。保持 macOS 15+ 的中文版 Gemini 官方桌面客户端的“设置 → 用量限额”打开，在 Gemini 点“重新加载”以取得新数据，再刷新 QuotaGlass。只读取该独立设置窗，不打开聊天、不读取对话内容、不发模型请求、不操作 AI 点数，也不会自动弹出授权；关闭设置窗后只沿用未过期的本地读数并标记为旧数据。Gemini 用量页的更新时间决定数据新鲜度，重复读取不会刷新时间戳。
+
+**Windows：** 请保持安装在 `%LOCALAPPDATA%\Google\Gemini\` 下的中文版 Gemini 桌面客户端运行。QuotaGlass 通过 PowerShell 和 Windows UI 自动化读取“用量周期”中的两项数据，浏览器和 CLI 不适用。
 
 最稳妥的做法是先在 Gemini 打开“设置 → 用量限额”，再在 QuotaGlass 点“刷新额度”（F5）。启动或手动刷新时，QuotaGlass 也可能从空闲的聊天页打开用量页，再尝试返回。检测到草稿、附件、正在生成回复或找不到返回链接时，会跳过自动跳转。定时刷新和唤醒只沿用未过期的读数，保留原读取时间。
 

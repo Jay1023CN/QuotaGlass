@@ -19,6 +19,19 @@ final class Model {
     }
     var onLook: (() -> Void)?
     /// Also shows providers that were never read.
+    var geminiEnabled = UserDefaults.standard.bool(forKey: "geminiEnabled")
+    private var refreshAfterGeminiChange = false
+    var hiddenProvider = UserDefaults.standard.string(forKey: "hiddenProvider") ?? "claude" {
+        didSet { if !demo { UserDefaults.standard.set(hiddenProvider, forKey: "hiddenProvider") } }
+    }
+    func toggleGemini() {
+        guard !demo else { return }
+        geminiEnabled.toggle()
+        UserDefaults.standard.set(geminiEnabled, forKey: "geminiEnabled")
+        onChange?()
+        if refreshing { refreshAfterGeminiChange = true }
+        else { refresh(asked: true) }
+    }
     var showsAll = UserDefaults.standard.bool(forKey: "showsAll") {
         didSet { UserDefaults.standard.set(showsAll, forKey: "showsAll") }
     }
@@ -80,9 +93,19 @@ final class Model {
     }
 
     func readings(now: Double) -> [Reading] {
-        (snapshot?.providers ?? placeholderProviders).map { provider in
-            Reading(
-                provider,
+        var providers = snapshot?.providers ?? placeholderProviders
+        if !demo {
+            if !geminiEnabled { providers.removeAll { $0.id == "gemini" } }
+            else if !GeminiUsage.trusted {
+                providers.removeAll { $0.id == "gemini" }
+                providers.append(geminiPlaceholder)
+            } else if !providers.contains(where: { $0.id == "gemini" }) { providers.append(geminiPlaceholder) }
+        }
+        return providers.map { provider in
+            var safe = provider
+            if !demo, (!geminiEnabled || !GeminiUsage.trusted), safe.suggestion?.provider == "gemini" { safe.suggestion = nil }
+            return Reading(
+                safe,
                 event: snapshot?.events?.last { $0.provider == provider.id },
                 now: now
             )
@@ -90,9 +113,9 @@ final class Model {
     }
 
     /// The readings a panel has dials for, in their order. With nothing connected yet it shows them all.
-    func visible(_ readings: [Reading]) -> [Reading] {
-        let connected = showsAll ? readings : readings.filter(\.isConnected)
-        let shown = connected.isEmpty ? readings : connected
+    func visible(_ readings: [Reading], including provider: String? = nil) -> [Reading] {
+        let ids = visibleProviderIDs(readings, showsAll: showsAll, hidden: hiddenProvider, including: provider)
+        let shown = readings.filter { ids.contains($0.id) }
         let order = look.sorted(shown.map(\.id)) { id in
             shown.first { $0.id == id }?.dial.tightest.remaining ?? 101
         }
@@ -101,7 +124,8 @@ final class Model {
 
     /// A reset that has not had its cheer yet. It waits until a panel is there to show it.
     func uncheered(_ provider: String) -> QuotaEvent? {
-        snapshot?.events?.last { $0.provider == provider && $0.isReset && $0.at > cheered[provider] ?? 0 }
+        if provider == "gemini", !demo, !geminiEnabled || !GeminiUsage.trusted { return nil }
+        return snapshot?.events?.last { $0.provider == provider && $0.isReset && $0.at > cheered[provider] ?? 0 }
     }
 
     func didCheer(_ event: QuotaEvent) {
@@ -163,8 +187,29 @@ final class Model {
             onChange?()
             return
         }
+        refreshing = true
+        refreshed = Date()
+        failure = nil
+        onChange?()
+        // AX calls may be slow while Gemini is busy. Do not block AppKit.
+        if geminiEnabled && !demo {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let sample = GeminiUsage.read()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.launchRefresh(node, gemini: self.geminiEnabled ? sample : ("off", nil))
+                }
+            }
+        } else { launchRefresh(node, gemini: ("off", nil)) }
+    }
+
+    private func launchRefresh(_ node: String, gemini: (mode: String, lines: String?)) {
         let resources = Bundle.main.resourceURL!
         let process = Process()
+        var environment = ProcessInfo.processInfo.environment
+        environment["QG_GEMINI_MODE"] = gemini.mode
+        environment["QG_GEMINI_LINES"] = gemini.lines
+        process.environment = environment
         process.executableURL = URL(fileURLWithPath: node)
         process.arguments = [resources.appendingPathComponent("src/refresh.mjs").path] + (demo ? ["--demo"] : [])
         process.standardOutput = FileHandle.nullDevice
@@ -172,11 +217,7 @@ final class Model {
         process.terminationHandler = { [weak self] process in
             DispatchQueue.main.async { self?.finish(succeeded: process.terminationStatus == 0) }
         }
-        refreshing = true
-        refreshed = Date()
-        failure = nil
         task = process
-        onChange?()
         do { try process.run() } catch { finish(succeeded: false) }
     }
 
@@ -198,6 +239,10 @@ final class Model {
         } else { failure = "更新失败，右键面板可以重新刷新" }
         isSecond = false
         onChange?()
+        if refreshAfterGeminiChange {
+            refreshAfterGeminiChange = false
+            refresh(asked: true)
+        }
     }
 
     /// Antigravity may answer with what it knew and only then look for itself, so it is asked once more a little later.

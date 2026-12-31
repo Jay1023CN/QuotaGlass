@@ -22,6 +22,7 @@ struct Tint {
         switch id {
         case "codex": return NSColor(srgbRed: 0.18, green: 0.55, blue: 1, alpha: 1)
         case "claude": return NSColor(srgbRed: 1, green: 0.35, blue: 0.18, alpha: 1)
+        case "gemini": return NSColor(srgbRed: 0.06, green: 0.55, blue: 0.61, alpha: 1)
         default: return NSColor(srgbRed: 0.54, green: 0.30, blue: 1, alpha: 1)
         }
     }
@@ -33,13 +34,14 @@ struct Tint {
         switch id {
         case "codex": return Tint(from: (0.42, 0.76, 1), to: (0.68, 0.96, 1))
         case "claude": return Tint(from: (1, 0.45, 0.24), to: (1, 0.79, 0.56))
+        case "gemini": return Tint(from: (0.22, 0.70, 0.76), to: (0.55, 0.92, 0.95))
         default: return Tint(from: (0.70, 0.50, 1), to: (0.93, 0.80, 1))
         }
     }
 }
 
 /// Logos in white with their shadow already in them, so a moving ring does not blur one every frame.
-private let marks: [String: NSImage] = Dictionary(uniqueKeysWithValues: ["codex", "claude", "antigravity"].compactMap { id in
+private let marks: [String: NSImage] = Dictionary(uniqueKeysWithValues: ["codex", "claude", "antigravity", "gemini"].compactMap { id in
     guard let url = Bundle.main.url(forResource: id, withExtension: "svg"), let image = NSImage(contentsOf: url) else { return nil }
     let white = NSImage(size: image.size, flipped: false) { rect in
         image.draw(in: rect)

@@ -506,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "refresh": refresh()
         case "panel":
             let provider = url.lastPathComponent
-            openPopup(showing: ["codex", "claude", "antigravity"].contains(provider) ? provider : nil)
+            openPopup(showing: providerIDs.contains(provider) ? provider : nil)
         default: break
         }
     }
@@ -518,7 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         icon.update(readings)
         for panel in [popup, desktop] { panel?.view.reload(readings) }
 
-        let news = (model.snapshot?.events ?? []).filter { $0.at > lastEvent }
+        let news = (model.snapshot?.events ?? []).filter { $0.at > lastEvent && ($0.provider != "gemini" || model.geminiEnabled || model.demo) }
         guard let newest = news.map(\.at).max() else { return }
         lastEvent = newest
         if !model.demo { defaults.set(newest, forKey: "lastEvent") }
@@ -571,7 +571,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.onCancel = { [weak self] in self?.closePopup() }
-        panel.view.open(provider)
+        let readings = model.readings(now: Date().timeIntervalSince1970 * 1000)
+        let visible = model.visible(readings)
+        if let id = provider, !visible.contains(where: { $0.id == id }), readings.contains(where: { $0.id == id && $0.isConnected }) {
+            panel.view.temporarilyShown = id
+            panel.view.reload(readings)
+        }
+        let popupReadings = model.visible(readings, including: panel.view.temporarilyShown)
+        panel.view.open(provider.flatMap { id in popupReadings.contains(where: { $0.id == id }) ? id : nil })
         panel.view.settleSize()
         panel.place(at: NSPoint(x: panelX(under: anchor, width: panel.visibleFrame.width), y: anchor.minY - 6))
         panel.alphaValue = 0
@@ -753,6 +760,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ]
         if connected > 0, connected < readings.count {
             lines.append(SwitchRow("显示还没连接的", isOn: { model.showsAll }, toggle: { [weak self] in self?.toggleUnconnected() }))
+        }
+        lines += [
+            nil,
+            TitleRow("Gemini"),
+            SwitchRow("读取 Gemini 额度", isOn: { model.geminiEnabled }, isEnabled: { !model.demo },
+                      toggle: { model.toggleGemini() }),
+            ActionRow("打开辅助功能设置", note: GeminiUsage.trusted ? "已授权" : "可选授权", enabled: !model.demo) {
+                GeminiUsage.openPermissionSettings()
+            },
+        ]
+        if model.geminiEnabled || model.demo && readings.contains(where: { $0.id == "gemini" }) {
+            lines += [TitleRow("四家同时连接时隐藏"), PictureRow("四家同时连接时隐藏", picture: 28, providerIDs.map { id in
+                PictureRow.Choice(title: ["codex": "Codex", "claude": "Claude", "antigravity": "Anti", "gemini": "Gemini"][id] ?? id,
+                                  isOn: { model.hiddenProvider == id }, choose: { [weak self] in
+                    model.hiddenProvider = id
+                    for panel in [self?.popup, self?.desktop] { panel?.view.reload() }
+                }, draw: { area in
+                    Tint.light(id).setFill()
+                    NSBezierPath(roundedRect: NSRect(x: area.midX-13, y: area.midY-13, width: 26, height: 26), xRadius: 7, yRadius: 7).fill()
+                    drawLogo(id, center: NSPoint(x: area.midX, y: area.midY), size: 18)
+                })
+            })]
+            if connected == 4 {
+                lines.append(ActionRow("查看隐藏额度", note: ["codex":"Codex", "claude":"Claude", "antigravity":"Anti", "gemini":"Gemini"][model.hiddenProvider]) { [weak self] in
+                    self?.openPopup(showing: model.hiddenProvider)
+                })
+            }
         }
         lines += [
             nil,

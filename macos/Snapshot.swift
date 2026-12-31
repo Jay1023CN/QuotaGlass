@@ -94,6 +94,19 @@ private func primaryQuotaEvent(_ event: QuotaEvent) -> Bool {
 
 extension Provider {
     func primaryScoped(now: Double) -> Provider {
+        if id == "gemini", status != "demo" {
+            let selected = windows.filter { w in
+                let period = w.durationMinutes ?? 0
+                return [300, 10080].contains(period) && w.id == (period == 300 ? "gemini:5h" : "gemini:7d") &&
+                    w.group == nil && w.resetUnknown != true && (0...100).contains(w.remaining) &&
+                    w.resetAt.isFinite && w.resetAt > now &&
+                    w.observedAt.map { t in t.isFinite && t > 0 && t <= now && w.resetAt <= t + Double(period + 1) * 60000 } == true
+            }
+            let valid = status == "unavailable" || Set(selected.map(\.id)).count != selected.count ? [] : selected
+            let state = valid.isEmpty ? "unavailable" : status == "stale" || valid.contains { now - ($0.observedAt ?? 0) >= 15*60000 } ? "stale" : status
+            return Provider(id: id, name: name, status: state, windows: valid, bankPlan: nil,
+                            suggestion: state == "live" && valid.count == 2 ? suggestion : nil)
+        }
         guard id == "antigravity", status != "demo" else { return self }
         let selected = primaryWindows(windows)
         let unchanged = selected.count == windows.count && Set(selected.map(\.id)) == Set(windows.map(\.id))
@@ -147,7 +160,7 @@ struct QuotaEvent: Decodable, Identifiable {
         return true
     }
 
-    private var name: String { ["codex": "Codex", "claude": "Claude"][provider] ?? "Antigravity" }
+    private var name: String { ["codex": "Codex", "claude": "Claude", "antigravity": "Antigravity", "gemini": "Gemini"][provider] ?? provider }
 
     /// A line in the provider's own detail, which already says its name.
     func title(now: Double) -> String {
@@ -286,10 +299,12 @@ struct Snapshot: Decodable {
         let anti = scoped.first { $0.id == "antigravity" }
         let original = providers.first { $0.id == "antigravity" }
         let migrated = anti?.windows.count != original?.windows.count
+        let gemini = scoped.first { $0.id == "gemini" }
+        let geminiEligible = gemini?.status == "live" && Set(gemini?.windows.compactMap(\.durationMinutes) ?? []).isSuperset(of: [300,10080])
         let eligible = anti?.status == "live" && Set(anti?.windows.compactMap(\.durationMinutes) ?? []).isSuperset(of: [300,10080])
         let clean = scoped.map { p -> Provider in
             var result = p
-            if p.suggestion?.provider == "antigravity" && (migrated || !eligible) { result.suggestion = nil }
+            if p.suggestion?.provider == "antigravity" && (migrated || !eligible) || p.suggestion?.provider == "gemini" && !geminiEligible { result.suggestion = nil }
             return result
         }
         return Snapshot(updatedAt: updatedAt, providers: clean, events: events?.filter(primaryQuotaEvent), resetSignal: resetSignal, failure: failure)
@@ -313,8 +328,33 @@ struct ResetSignal: Decodable {
     let scheduled: Schedule?
 }
 
+let providerIDs = ["codex", "claude", "antigravity", "gemini"]
+let geminiPlaceholder = Provider(id: "gemini", name: "Gemini", status: "unavailable", windows: [], bankPlan: nil)
 let placeholderProviders = [("codex", "Codex"), ("claude", "Claude Code"), ("antigravity", "Antigravity")].map {
     Provider(id: $0.0, name: $0.1, status: "unavailable", windows: [], bankPlan: nil)
+}
+
+/// At most three dials. A connected provider wins over an empty placeholder;
+/// the chosen hidden provider only loses a place when all four are connected.
+func visibleProviderIDs(_ readings: [Reading], showsAll: Bool, hidden: String, including: String? = nil) -> [String] {
+    let connected = readings.filter(\.isConnected).map(\.id)
+    let all = readings.map(\.id)
+    if connected.count >= 4 {
+        var excluded = providerIDs.contains(hidden) ? hidden : "claude"
+        if including == excluded {
+            // An explicitly opened hidden detail is visible in the popup only;
+            // the user's saved desktop choice is never changed.
+            excluded = connected.contains("claude") && including != "claude"
+                ? "claude" : connected.last(where: { $0 != including }) ?? excluded
+        }
+        return Array(connected.filter { $0 != excluded }.prefix(3))
+    }
+    if showsAll || connected.isEmpty {
+        let placeholders = all.filter { !connected.contains($0) }
+        let selected = Set((connected + placeholders).prefix(3))
+        return all.filter { selected.contains($0) }
+    }
+    return connected
 }
 
 func durationName(_ minutes: Int) -> String {
@@ -491,7 +531,7 @@ struct Reading: Identifiable {
             hands: hands.isEmpty
                 ? [Hand(
                     id: provider.id, remaining: nil, value: "—", title: shortName,
-                    caption: provider.windows.isEmpty ? (provider.id == "antigravity" ? "额度未知" : "未连接") : "等待更新"
+                    caption: provider.windows.isEmpty ? (["antigravity", "gemini"].contains(provider.id) ? "额度未知" : "未连接") : "等待更新"
                 )]
                 : [shorter, hands.last].compactMap { $0 },
             isStale: isStale
@@ -590,7 +630,7 @@ struct Reading: Identifiable {
         }
         if let suggestion = provider.suggestion, suggestion.validUntil > now,
            provider.status == "live",
-           let alternative = ["codex": "Codex", "claude": "Claude", "antigravity": "Anti"][suggestion.provider] {
+           let alternative = ["codex": "Codex", "claude": "Claude", "antigravity": "Anti", "gemini": "Gemini"][suggestion.provider] {
             lines.append(.note("额度紧张，可考虑 " + alternative, ""))
         }
         // Lines above already say these.
@@ -605,6 +645,7 @@ struct Reading: Identifiable {
         "codex": "使用 Codex 后读取本机记录",
         "claude": "接上 Claude Code 状态栏后显示",
         "antigravity": "Gemini Models 额度未知，请打开 Antigravity 刷新",
+        "gemini": "打开 Gemini 用量限额页，并在那里重新加载",
     ]
 }
 

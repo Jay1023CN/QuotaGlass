@@ -2,14 +2,14 @@
 
 <p align="center">
   <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.en.webp" width="270" alt="Download for Windows"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.9/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><sub>v2026.1231.8 · Native Windows render, sample quotas</sub></p>
+<p align="center"><sub>macOS v2026.1231.9 · Windows v2026.1231.8 · Native Windows render, sample quotas</sub></p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
 
-QuotaGlass reads the 5-hour and 7-day limits of Codex, Claude Code and Antigravity, plus Gemini on Windows. Open a dial for detail, then close it when you are done. It shows reported limits and keeps usage estimates separate from provider readings. The interface is Chinese.
+QuotaGlass reads the 5-hour and 7-day limits of Codex, Claude Code and Antigravity, plus a separate Gemini dial on both platforms. Open a dial for detail, then close it when you are done. It shows reported limits and keeps usage estimates separate from provider readings. The interface is Chinese.
 
 <a name="install"></a>
 
@@ -17,7 +17,7 @@ QuotaGlass reads the 5-hour and 7-day limits of Codex, Claude Code and Antigravi
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [v2026.1231.8 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
+| macOS | [v2026.1231.9 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.9/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
 | Windows | [v2026.1231.8 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.8/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
 
 **macOS:** Unzip, move `QuotaGlass.app` to Applications and open it. The app is not notarized. Verify where you downloaded it; if blocked on first launch, use Open Anyway under System Settings → Privacy & Security.
@@ -42,7 +42,7 @@ Disable startup under More settings (更多设置) in the right-click menu, exit
 | Codex | Uses local session logs; keep the official desktop app running if no fresh reading is available (Microsoft Store version on Windows) |
 | Claude Code | Run `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs` on macOS; connect the status line in Windows Preferences (偏好设置) |
 | Antigravity | Keep the local desktop app running, or use its CLI or an existing compatible snapshot |
-| Gemini | Windows only: in the Chinese-language desktop app open 设置 → 用量限额, then refresh QuotaGlass (F5) |
+| Gemini | Mac: enable 读取 Gemini 额度 under 更多设置 and allow Accessibility; Windows: open 设置 → 用量限额 in the Chinese-language desktop app, then refresh QuotaGlass (F5) |
 
 Unavailable readings are never filled in with invented values. [Source details and limitations](#sources).
 
@@ -58,7 +58,7 @@ Each provider has one dial. Lit ticks show what remains: the outer ring covers s
 - **Daily reserve:** the first genuine weekly balance of the day is split into the remaining 24-hour shares until the effective reset. The day's reserve normally stays fixed, but may be recalculated after a reset, corrected reading or change in a valid announcement. Going below it triggers an over-plan warning.
 - **Estimated balance at reset:** the weekly estimate uses cycle-average daily consumption, while the five-hour window uses a short-term forecast. Neither is a provider guarantee.
 
-On Windows, the card shows up to three providers. If all four have valid readings, choose which one to hide under 更多设置 → 四家同时连接时隐藏 (Claude is hidden by default). With three or fewer, every provider with readings is shown.
+The card shows up to three providers. If all four have valid readings, choose which one to hide under 更多设置 → 四家同时连接时隐藏 (Claude is hidden by default). With three or fewer, every provider with readings is shown. On Mac, 查看隐藏额度 opens the hidden dial in the popup without changing the desktop choice.
 
 When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti.
 
@@ -126,9 +126,13 @@ Codex, Claude Code and Antigravity can read an existing `~/.usage/quota_snapshot
 
 </details>
 
-### Gemini (Windows only)
+### Gemini (macOS / Windows)
 
-Gemini has its own 5-hour and 7-day dial, separate from Antigravity’s Gemini models. Keep the Chinese-language Gemini desktop app running from `%LOCALAPPDATA%\Google\Gemini\`. QuotaGlass uses PowerShell and Windows UI Automation to read both cycles from 用量周期. A browser tab or CLI won’t work.
+Gemini has its own 5-hour and 7-day dial, separate from Antigravity’s Gemini models.
+
+**Mac:** enable 读取 Gemini 额度 in More settings (更多设置); choose 打开辅助功能设置 and manually allow QuotaGlass in System Settings. Keep the Chinese-language official Gemini desktop app (macOS 15+) on Settings → Usage limits (设置 → 用量限额), reload that pane in Gemini, then refresh QuotaGlass. QuotaGlass only reads that open settings window; it does not open chats, read conversations, send prompts, or manipulate AI credits. Accessibility is never requested automatically. With the pane closed, unexpired local readings are marked stale; repeated reads do not fabricate a newer observation time.
+
+**Windows:** Keep the Chinese-language Gemini desktop app running from `%LOCALAPPDATA%\Google\Gemini\`. QuotaGlass uses PowerShell and Windows UI Automation to read both cycles from 用量周期. A browser tab or CLI won’t work.
 
 For the most reliable reading, open 设置 → 用量限额 in Gemini, then choose 刷新额度 (F5) in QuotaGlass. At startup or on manual refresh, QuotaGlass may open that page from an idle chat and try to return. It skips navigation if it detects a draft, attachment or reply in progress, or can’t find a link back. Timer and wake-up refreshes reuse unexpired readings with their original timestamps.
 

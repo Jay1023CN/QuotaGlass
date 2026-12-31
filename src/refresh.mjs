@@ -32,6 +32,6 @@ if(!demo){
   return old?.id!==x.id||old.used!==x.used||old.resetAt!==x.resetAt||old.observedAt!==x.observedAt||old.label!==undefined;
  }))atomicJSON(historyFile,kept);
 }
-const {baseline,events}=demo?{events:[{id:`demo:${now}`,provider:'antigravity',kind:'announced',at:now,durationMinutes:10080,windowId:'antigravity:Gemini Models:7d',windowResetAt:enriched[2].windows[1].resetAt,from:22,to:97,budgetFrom:4,budgetTo:enriched[2].windows[1].plan.budgetToday}]}:detectEvents({providers:enriched,announcements,baseline:previous?.baseline,events:previous?.events?.filter(antigravityEventAllowed),now});
+const {baseline,events}=demo?{events:[{id:`demo:${now}`,provider:'antigravity',kind:'announced',at:now,durationMinutes:10080,windowId:'antigravity:Gemini Models:7d',windowResetAt:enriched[2].windows[1].resetAt,from:22,to:97,budgetFrom:4,budgetTo:enriched[2].windows[1].plan.budgetToday}]}:detectEvents({providers:enriched,announcements,baseline:previous?.baseline,events:previous?.events?.filter(e=>antigravityEventAllowed(e)&&(e.provider!=='gemini'||providers.some(p=>p.id==='gemini'&&p.windows.length))),now});
 for(const p of enriched)p.publicCard=announcements[p.id]?.card&&baseline[p.id]?.usedCard!==announcements[p.id].card.id?{expiresAt:announcements[p.id].card.expiresAt}:null;
 const state={version:1,updatedAt:now,mode:demo?'demo':'live',providers:strategyAdvice(enriched,now),resetSignal:announcements.codex??null,announcements,announcedAt,baseline,events};console.log(atomicJSON(stateFile,state));

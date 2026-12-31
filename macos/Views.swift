@@ -212,6 +212,8 @@ final class PanelView: NSView {
     private var hovered: String?, hoveredButton: String?
     /// The dials' readings, from left to right.
     private var readings: [Reading] = []
+    /// A menu bar link can temporarily reveal a fourth, normally hidden provider.
+    var temporarilyShown: String?
     private var isClock = false
     private var festival: Festival?
     /// Every moving value, by what it moves: a ring's level, a dial's presence, the pointer's lift.
@@ -309,7 +311,7 @@ final class PanelView: NSView {
 
     func reload(_ current: [Reading]? = nil, tick: Bool = false) {
         let previous = readings
-        readings = model.visible(current ?? model.readings(now: Date().timeIntervalSince1970 * 1000))
+        readings = model.visible(current ?? model.readings(now: Date().timeIntervalSince1970 * 1000), including: temporarilyShown)
         let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
         let today = Festival.on(model.pretendDate ?? Date(), allFull: full)
         if tick, expanded == nil, !isClock, today?.name == festival?.name,
@@ -328,11 +330,15 @@ final class PanelView: NSView {
 
     /// The layout or the order changed, here or on the other panel.
     func rearrange() {
-        readings = model.visible(readings)
+        readings = model.visible(model.readings(now: Date().timeIntervalSince1970 * 1000), including: temporarilyShown)
         if window != nil { animate() }
     }
 
     func open(_ id: String?) {
+        if let pin = temporarilyShown, pin != id {
+            temporarilyShown = nil
+            reload()
+        }
         expanded = id
         if let id {
             // New lines fade in where the old ones were.

@@ -19,6 +19,10 @@ jobs:
         run: |
           swiftc macos/Snapshot.swift macos/tests/antigravity_pool.swift -o "$RUNNER_TEMP/antigravity-pool"
           "$RUNNER_TEMP/antigravity-pool"
+      - name: Gemini independent quota and visible dials regression
+        run: |
+          swiftc macos/Snapshot.swift macos/tests/gemini.swift -o "$RUNNER_TEMP/gemini-quota"
+          "$RUNNER_TEMP/gemini-quota"
       - name: Upcoming reset schedule regression
         run: |
           swiftc macos/Snapshot.swift macos/tests/reset_schedule.swift -o "$RUNNER_TEMP/reset-schedule"
