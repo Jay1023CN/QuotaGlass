@@ -86,6 +86,9 @@ sky() { name=$1; shift; start 平时 --date 2027-03-02 "$@"; at click 262 $((157
 sky now; sky shaded -glassStyle shaded
 for color in blue orange; do sky $color -backdrop $color; done
 elif [ "$2" = places ]; then
+# The icon as the system shows it, not as the file has it.
+osascript -l JavaScript -e "ObjC.import('AppKit'); for (const side of [32, 128, 512]) { const icon = \$.NSWorkspace.sharedWorkspace.iconForFile('$PWD/build/QuotaGlass.app'); const rep = \$.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, side, side, 8, 4, true, false, \$.NSCalibratedRGBColorSpace, 0, 0); \$.NSGraphicsContext.setCurrentContext(\$.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep)); icon.drawInRect(\$.NSMakeRect(0, 0, side, side)); rep.representationUsingTypeProperties(\$.NSBitmapImageFileTypePNG, \$({})).writeToFileAtomically('$PWD/$out/icon-' + side + '.png', true); }"
+open -R "$PWD/build/QuotaGlass.app"; sleep 3; screencapture -x "$out/icon-finder.png"; osascript -e 'tell application "Finder" to close windows' || true
 # For the README, half as large again so it stays sharp: an ordinary day, a few festivals and a short film.
 wallpaper "$(find '/System/Library/Desktop Pictures' -maxdepth 1 -name 'Sonoma.heic')"
 mouse screen 1 0; height=1080 left=440 top=300

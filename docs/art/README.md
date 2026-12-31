@@ -10,6 +10,10 @@
 - `node gate.js ./festivals` 量实际大小下的清晰度、细线和重心。
 - `candidates.js` 是第一轮的全部方案。
 
+## Mac 图标
+
+`node icon.js out && python3 icon.py out` 重出 `macos/icons/app.icns`（先建好 `out` 文件夹，另需 `imagequant`）。压到 256 色并加抖动，省体积；改完放大看渐变有没有色带。
+
 ## README 图
 
 `node page.js && python3 encode.py` 重出中英文头图、章节标题、下载按钮和节日图。
