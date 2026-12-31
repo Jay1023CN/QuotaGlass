@@ -4,7 +4,7 @@ const DAY=24*HOUR;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 export function epochMs(v){if(typeof v==='number'&&Number.isFinite(v))return v<1e12?v*1000:v;if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(v)){const t=Date.parse(v);return Number.isFinite(t)?t:null}return null;}
-export function windowOf({id,label,used,reset,duration,at=Date.now()}){const end=epochMs(reset);if(!finite(used)||used<0||used>100||!end||!finite(at))return null;return{id,label,used,remaining:100-used,resetAt:end,durationMinutes:duration??null,observedAt:at};}
+export function windowOf({id,label,used,reset,duration,at=Date.now()}){const end=epochMs(reset);if(!finite(used)||used<0||used>100||!(end>0)||!finite(at))return null;return{id,label,used,remaining:100-used,resetAt:end,durationMinutes:duration??null,observedAt:at};}
 const bin=x=>Math.floor(x.observedAt/(15*60000));
 // Forecast uses the last sample per quarter, excluding the current observation.
 // Keep its predecessor and both sides of corrections even within one quarter.
@@ -120,11 +120,11 @@ export function enrichProviders(providers,previous,history,now){return providers
  }
  let what=p;
  const old=previous?.providers?.find(x=>x.id===p.id);
- if(anti&&old?.primaryObservedAt>(p.primaryObservedAt??0)&&!old.windows?.length){
+ const newest=rows=>rows.reduce((t,w)=>Math.max(t,w.observedAt),0);
+ if(anti&&old?.primaryObservedAt<=now+60000&&old.primaryObservedAt>Math.max(newest(p.windows),p.primaryObservedAt??0)&&!old.windows?.length){
   p={...p,primaryObservedAt:old.primaryObservedAt,windows:[],status:'unavailable'};
   what=p;
  }
- const newest=rows=>rows.reduce((t,w)=>Math.max(t,w.observedAt),0);
  let kept=old?.windows?.filter(w=>w.resetAt>now&&w.observedAt<=now+60000);
  if(anti)kept=primaryAntigravityWindows(kept);
  if(kept?.length&&newest(kept)>Math.max(newest(p.windows),anti?(p.primaryObservedAt??0):0)){

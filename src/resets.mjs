@@ -231,7 +231,8 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     }
     const { latest = null, card = null, scheduled:rawSchedule } = announcements?.[p.id] ?? {};
     const scenario=p.announcementScenario;
-    const retired=p.id==='codex'&&(scenario?.superseded||scenario?.estimated===true&&scenario.at<=now);
+    const retired=(Number.isFinite(p.scheduledResetEstimateThrough)&&p.scheduledResetEstimateThrough<=now)||
+      p.id==='codex'&&(scenario?.superseded||scenario?.estimated===true&&(p.scheduledResetEstimateThrough??scenario.at)<=now);
     const scheduled=retired?undefined:rawSchedule;
     const add = (kind, extra = {}) => found.push({ id: `${p.id}:${kind}:${now}`, provider: p.id, kind, at: now, ...extra });
     const main = longest(p.windows);

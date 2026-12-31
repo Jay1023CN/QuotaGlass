@@ -102,6 +102,19 @@ fn antigravity_response(raw: &Value) -> bool {
     body.is_array() || ["groups","quotas","limits","quotaLimits"].into_iter().any(|key|body[key].is_array())
 }
 
+fn quota_text(value:&Value)->Option<&str>{value.as_str().map(str::trim).filter(|v|!v.is_empty())}
+fn normalized_quota_group(name:&str)->String{
+    let lower=name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if lower=="gemini" {"gemini models".into()} else {lower}
+}
+fn inferred_minutes(window:&Value)->Option<i64>{
+    let name=quota_text(window)?.to_lowercase().replace(['-','_']," ");
+    match name.split_whitespace().collect::<Vec<_>>().join(" ").as_str(){
+        "5h"|"five hour"|"five hours"|"5 hour"|"5 hours"=>Some(300),
+        "weekly"|"7d"|"seven day"|"seven days"|"7 day"|"7 days"=>Some(10080),
+        _=>None,
+    }
+}
 pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
     if let Some(quota) = raw["quota"].as_object() {
         let rows: Vec<Value> = quota.iter().filter_map(|(key, w)| {
@@ -125,7 +138,8 @@ pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
     };
     let rows: Vec<(Option<&str>, &Value)> = if let Some(groups) = body["groups"].as_array() {
         groups.iter()
-            .flat_map(|g| g["buckets"].as_array().into_iter().flatten().map(move |b| (pick(g, &["name", "displayName"]).as_str(), b)))
+            .filter_map(|g| Some((quota_text(&g["name"]).or_else(||quota_text(&g["displayName"]))?,g["buckets"].as_array()?)))
+            .flat_map(|(name,buckets)|buckets.iter().map(move |b|(Some(name),b)))
             .collect()
     } else {
         let list = if body.is_array() { body } else { pick(body, &["quotas", "limits", "quotaLimits"]) };
@@ -133,19 +147,22 @@ pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
     };
     rows.into_iter()
         .filter_map(|(group, row)| {
-            let group = pick(row, &["modelGroup"]).as_str().or(group)
-                .or(pick(row, &["group", "model_group"]).as_str())?.trim();
-            let window = row["window"].as_str().unwrap_or("").to_lowercase();
-            let minutes = pick(row, &["windowDurationMins", "windowMinutes", "window_minutes"]).as_i64().or(match &*window {
-                "weekly" => Some(10080),
-                "5h" => Some(300),
-                w if w.contains("hour") => Some(300),
-                _ => None,
-            });
+            let identities=["modelGroup","group","model_group"].into_iter().filter_map(|k|quota_text(&row[k])).collect::<Vec<_>>();
+            let group=group.or_else(||identities.first().copied())?;
+            let normalized=normalized_quota_group(group);
+            if identities.iter().any(|v|normalized_quota_group(v)!=normalized) {return None;}
+            let inferred=inferred_minutes(&row["window"]);
+            let mut minutes=None;
+            for value in ["windowDurationMins","windowMinutes","window_minutes"].into_iter().filter_map(|k|row.get(k)){
+                let n=value.as_f64().filter(|n|n.fract()==0.&&*n>0.&&*n<=9_007_199_254_740_991.)? as i64;
+                if minutes.is_some_and(|old|old!=n)||inferred.is_some_and(|old|old!=n){return None;}
+                minutes=Some(n);
+            }
+            let minutes=minutes.or(inferred);
             let label = match minutes {
                 Some(10080) => "7d",
                 Some(300) => "5h",
-                _ => pick(row, &["window", "limitName"]).as_str()?,
+                _ => quota_text(&row["window"]).or_else(||quota_text(&row["limitName"]))?,
             };
             let left = pick(row, &["remainingPercent", "remaining_percentage"]).as_f64()
                 .or(pick(row, &["remainingFraction", "remaining_fraction"]).as_f64().map(|f| f * 100.0))?;
@@ -327,13 +344,17 @@ fn claude_desktop(dir: &Path) -> Vec<Vec<Quota>> {
 }
 
 /// What the usage tool saved for Antigravity.
+fn valid_quota_flags(raw:&Value,key:&str)->bool{
+    raw.get(key).is_none_or(|v|v.as_array().is_some_and(|rows|rows.iter().all(|v|quota_text(v).is_some())))
+}
 pub fn agy_cache(raw: &Value) -> Vec<Quota> {
     let Some(at) = epoch_ms(&raw["fetched_at"]) else { return vec![] };
+    if !valid_quota_flags(raw,"carried_groups"){return vec![];}
     let contains = |list: &Value, item: &str| list.as_array().is_some_and(|rows| rows.iter().any(|v| v == item));
     let mut out = Vec::new();
     for group in raw["groups"].as_array().into_iter().flatten() {
-        let Some(name) = group["name"].as_str().filter(|s| !s.is_empty()) else { continue };
-        if contains(&raw["carried_groups"], name) { continue }
+        let Some(name) = group["name"].as_str().filter(|s| !s.trim().is_empty()) else { continue };
+        if contains(&raw["carried_groups"], name)||!valid_quota_flags(group,"unknown_periods") { continue }
         for (k, period, n, label) in [("five_hour", "session", 300, "5h"), ("weekly", "weekly", 10080, "7d")] {
             if contains(&group["unknown_periods"], period) { continue }
             let Some(left) = group[k]["remaining_percent"].as_f64() else { continue };
@@ -414,6 +435,8 @@ pub(crate) fn latest_open(windows: &[Quota], now: f64) -> f64 {
 struct DesktopQuota {
     attempted_at: f64,
     #[serde(default)]
+    attempt_id: Option<String>,
+    #[serde(default)]
     observed_at: Option<f64>,
     windows: Vec<Quota>,
 }
@@ -422,8 +445,45 @@ fn read_antigravity(
     mut sources: Vec<(Vec<Quota>, Option<f64>)>, file: &Path, now: f64,
     query: impl FnOnce(&mut dyn FnMut() -> bool) -> Option<Value>,
 ) -> Provider {
-    let mut cached = read_json::<DesktopQuota>(file).unwrap_or_default();
-    sources.push((cached.windows.clone(),cached.observed_at));
+    let load=||read_json::<DesktopQuota>(file).unwrap_or_default();
+    let paused=|at:f64|(0.0..DESKTOP_INTERVAL).contains(&(now-at));
+    // The OS releases this lock on process exit. Hold it for cache I/O only.
+    let lock=||{
+        if let Some(dir)=file.parent(){fs::create_dir_all(dir).ok()?;}
+        let f=File::options().write(true).create(true).truncate(false).open(file.with_extension("lock")).ok()?;
+        f.try_lock().ok()?;
+        Some(f)
+    };
+    let initial=load();
+    if !paused(initial.attempted_at){
+        static GENERATION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+        let id=format!("{}-{}-{}",std::process::id(),now.to_bits(),GENERATION.fetch_add(1,std::sync::atomic::Ordering::Relaxed));
+        let mut marked=false;
+        let raw=query(&mut ||{
+            let Some(_lock)=lock() else{return false;};
+            let mut saved=load();
+            if marked||paused(saved.attempted_at){return false;}
+            saved.attempted_at=now;
+            saved.attempt_id=Some(id.clone());
+            marked=write_json(file,&saved).is_ok();
+            marked
+        });
+        if marked {
+            if let (Some(raw),Some(_lock))=(raw.filter(antigravity_response),lock()){
+                let mut saved=load();
+                if saved.attempt_id.as_deref()==Some(id.as_str()){
+                    saved.windows=parse_antigravity(&raw,now);
+                    saved.windows.retain(|w|w.reset_at>now);
+                    saved.observed_at=Some(now);
+                    let _=write_json(file,&saved);
+                }
+            }
+        }
+    }
+    // Re-read after the request: a later attempt may have committed while
+    // ours was in flight, and must win both on disk and in the returned view.
+    let cached=load();
+    sources.push((cached.windows,cached.observed_at));
     let mut current=provider("antigravity","unavailable",vec![]);
     let mut latest=0.;
     for (mut rows,at) in sources {
@@ -436,28 +496,6 @@ fn read_antigravity(
             current.primary_observed_at=Some(at);
         }
     }
-    // Even a live reading may be minutes old, so the running app is asked every time.
-    if (0.0..DESKTOP_INTERVAL).contains(&(now - cached.attempted_at)) { return current }
-    cached.attempted_at = now;
-    // Only a running hub consumes the attempt. Save it before sending, including on failure.
-    let Some(raw) = query(&mut || {
-        if let Some(dir) = file.parent() {
-            if fs::create_dir_all(dir).is_err() { return false }
-        }
-        let Ok(lock) = File::options().write(true).create(true).truncate(false).open(file.with_extension("lock")) else { return false };
-        if lock.try_lock().is_err() || read_json::<DesktopQuota>(file).is_some_and(|q| (0.0..DESKTOP_INTERVAL).contains(&(now - q.attempted_at))) {
-            return false;
-        }
-        write_json(file, &cached).is_ok()
-    }) else { return current };
-    if !antigravity_response(&raw) {return current;}
-    let mut windows=parse_antigravity(&raw,now);
-    windows.retain(|w|w.reset_at>now);
-    cached.windows=windows;
-    cached.observed_at=Some(now);
-    let _=write_json(file,&cached);
-    let mut current=provider("antigravity",if cached.windows.is_empty() {"unavailable"} else {"live"},cached.windows);
-    current.primary_observed_at=Some(now);
     current
 }
 
@@ -674,7 +712,7 @@ pub fn status_line(agy: bool) -> String {
     }
     let at = now();
     let parse = if agy { parse_antigravity } else { parse_claude };
-    let raw=serde_json::from_str(&text).unwrap_or_default();
+    let raw=serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
     let mut windows=parse(&raw,at);
     windows.retain(|w|w.reset_at>at);
     if windows.is_empty() {
@@ -689,8 +727,11 @@ pub fn status_line(agy: bool) -> String {
     }).collect::<Vec<_>>().join(" · ");
     // Rewriting on every reply would be wasteful, but an unchanged reading must still count as fresh.
     let fresh = |old: &LocalStatus| {
-        now() - old.observed_at < 5.0 * MINUTE
-            && old.windows.iter().map(|w| (&w.id, w.used, w.reset_at)).eq(windows.iter().map(|w| (&w.id, w.used, w.reset_at)))
+        (0.0..5.0 * MINUTE).contains(&(at-old.observed_at))
+            && old.observed_at>0.
+            && old.windows.iter().all(|w|!w.reset_unknown&&w.reset_at>at&&w.observed_at>0.&&w.observed_at<=at)
+            && old.windows.iter().map(|w| (&w.id,&w.label,w.used,w.remaining,w.reset_at,w.duration_minutes,&w.group)).eq(
+                windows.iter().map(|w| (&w.id,&w.label,w.used,w.remaining,w.reset_at,w.duration_minutes,&w.group)))
     };
     if !read_json(&status_file(agy)).as_ref().is_some_and(fresh) {
         let _ = write_json(&status_file(agy), &LocalStatus { observed_at: at, windows });
@@ -818,6 +859,35 @@ mod desktop_tests {
     }
 
     #[test]
+    fn earlier_desktop_response_cannot_replace_a_newer_attempt() {
+        let dir=env::temp_dir().join(format!("quota-hub-race-{}",std::process::id()));
+        let file=dir.join("antigravity-desktop.json");
+        let start=now();
+        let raw=|remaining:f64|json!({"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remainingFraction":remaining,"resetAt":start+HOUR}]}]});
+        let earlier=read_antigravity(vec![],&file,start,|mark|{
+            assert!(mark());
+            let later=read_antigravity(vec![],&file,start+6000.,|mark|{
+                assert!(mark());
+                Some(raw(0.85))
+            });
+            assert_eq!(later.windows[0].remaining,85.);
+            Some(raw(0.50))
+        });
+        assert_eq!(earlier.windows[0].remaining,85.);
+        let disk=read_json::<DesktopQuota>(&file).unwrap();
+        assert_eq!(disk.attempted_at,start+6000.);
+        assert_eq!(disk.observed_at,Some(start+6000.));
+        assert_eq!(disk.windows[0].remaining,85.);
+        // A future cache attempt does not prevent polling after clock rollback.
+        let rollback=read_antigravity(vec![],&file,start-1000.,|mark|{
+            assert!(mark());
+            Some(raw(0.7))
+        });
+        assert_eq!(rollback.windows[0].remaining,70.);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_newer_reading_from_the_command_line_wins_when_the_desktop_app_is_closed() {
         let file = env::temp_dir().join(format!("quota-hub-none-{}.json", std::process::id()));
         let start = now();
@@ -904,6 +974,45 @@ mod tests {
             "3p-weekly":{"remaining_fraction":0.5,"reset_in_seconds":600000}
         }}),at);
         assert_eq!(primary_antigravity(&cli),primary);
+    }
+
+    #[test]
+    fn grouped_antigravity_rejects_untrusted_pool_and_duration_metadata() {
+        let at=1_798_122_000_000.;
+        let bucket=json!({"window":"5h","remainingFraction":0.9,"resetAt":at+HOUR});
+        for parent in [json!({"name":["Claude and GPT Models"]}),json!({}),json!({"name":"Claude and GPT Models"})]{
+            for k in ["group","modelGroup","model_group"]{
+                let mut group=parent.clone();
+                let mut child=bucket.clone();
+                child[k]="Gemini Models".into();
+                group["buckets"]=json!([child]);
+                assert!(primary_antigravity(&parse_antigravity(&json!({"groups":[group]}),at)).is_empty());
+            }
+        }
+        for invalid in [json!("10080"),json!(10080),json!(0),json!(-1),json!({}),Value::Null]{
+            let mut child=bucket.clone(); child["windowDurationMins"]=invalid;
+            assert!(parse_antigravity(&json!({"groups":[{"name":"Gemini Models","buckets":[child]}]}),at).is_empty());
+        }
+        let mut child=bucket.clone();child["windowDurationMins"]=300.into();child["windowMinutes"]=10080.into();
+        assert!(parse_antigravity(&json!({"groups":[{"name":"Gemini Models","buckets":[child]}]}),at).is_empty());
+        let mut child=bucket.clone();child["window"]="one_hour".into();
+        assert!(primary_antigravity(&parse_antigravity(&json!({"groups":[{"name":"Gemini Models","buckets":[child]}]}),at)).is_empty());
+        let mut child=bucket.clone();child["modelGroup"]="Gemini".into();child["windowDurationMins"]=300.into();
+        assert_eq!(parse_antigravity(&json!({"groups":[{"name":"","displayName":"Gemini Models","buckets":[child]}]}),at)[0].remaining,90.);
+    }
+
+    #[test]
+    fn malformed_antigravity_cache_flags_do_not_claim_known_quota() {
+        let at=1_798_122_000_000.;
+        let group=json!({"name":"Gemini Models","five_hour":{"remaining_percent":75,"resets_at":at+HOUR}});
+        for invalid in [json!("session"),json!(true),json!({}),json!([1]),Value::Null]{
+            let mut raw=json!({"fetched_at":at,"groups":[group.clone()]});
+            raw["carried_groups"]=invalid.clone();
+            assert!(agy_cache(&raw).is_empty());
+            let mut child=group.clone();child["unknown_periods"]=invalid;
+            assert!(agy_cache(&json!({"fetched_at":at,"groups":[child]})).is_empty());
+        }
+        assert_eq!(agy_cache(&json!({"fetched_at":at,"groups":[group]}))[0].remaining,75.);
     }
 
     #[test]
