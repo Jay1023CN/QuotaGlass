@@ -35,6 +35,9 @@ const CAPITAL: f64 = 0.7;
 const LOW_TEXT: [f64; 3] = [1.0, 0.74, 0.70];
 /// Readable low-allowance text on bright wallpapers with dark ink.
 const LOW_TEXT_DARK: [f64; 3] = [0.72, 0.14, 0.24];
+/// How strong the light behind each dial is where the card has a color of its own: held back, so the marks and the
+/// number stand out.
+const BEHIND: f64 = 0.32;
 /// How strong the light of one provider under the whole card is in the middle, open and closed.
 const POOL: f64 = 0.85 * 0.73;
 /// How much the light behind a dial keeps when the whole card lies in the light of `lit`. Purple turns blue at the far end
@@ -375,17 +378,24 @@ pub fn ring_palette(provider: &str, choice: usize) -> [[f64; 3]; 2] {
 /// saved indices, and the independent Windows Gemini provider keeps its glacier teal.
 pub fn tints(id: &str) -> [[f64; 3]; 2] {
     match id {
-        "gemini" => [[0.06, 0.55, 0.61], [0.45, 0.85, 0.90]],
-        "codex" => [[0.18, 0.55, 1.00], [0.56, 0.89, 1.00]],
-        "claude" => [[1.00, 0.35, 0.18], [1.00, 0.75, 0.54]],
-        _ => [[0.54, 0.30, 1.00], [0.88, 0.72, 1.00]],
+        "gemini" => [[0.22, 0.70, 0.76], [0.55, 0.92, 0.95]],
+        "codex" => [[0.42, 0.76, 1.00], [0.68, 0.96, 1.00]],
+        "claude" => [[1.00, 0.45, 0.24], [1.00, 0.79, 0.56]],
+        _ => [[0.70, 0.50, 1.00], [0.93, 0.80, 1.00]],
+    }
+}
+
+/// What a provider throws on the glass, like macOS Tint.light: deeper than its marks, or they would sink into their own light.
+pub fn light(id: &str) -> [f64; 3] {
+    match id {
+        "gemini" => [0.06, 0.55, 0.61],
+        "codex" => [0.18, 0.55, 1.00],
+        "claude" => [1.00, 0.35, 0.18],
+        _ => [0.54, 0.30, 1.00],
     }
 }
 
 /// The outer ring runs from the deep color to the lighter one; the inner ring is lighter all along.
-fn tint(id: &str, is_inner: bool, t: f64) -> [f64; 3] {
-    shade(tints(id), is_inner, t)
-}
 
 fn shade([deep, light]: [[f64; 3]; 2], is_inner: bool, t: f64) -> [f64; 3] {
     if is_inner { mix(light, WHITE, 0.12) } else { mix(deep, light, t * 0.75) }
@@ -565,7 +575,7 @@ fn ring(canvas: &mut Canvas, palette: [[f64; 3]; 2], festival: Festival, look: &
             alpha += 0.5 * light;
         }
         let point = |p: (f64, f64)| (x + p.0 * zoom, y + p.1 * zoom);
-        canvas.stroke(point(inner), point(outer), (1.5 + 0.55 * share) * zoom, color, alpha * strength * left);
+        canvas.stroke(point(inner), point(outer), (1.5 + if look.band == INNER { 0.7 } else { 0.9 } * share) * zoom, color, alpha * strength * left);
     }
     if let Some((reserve,pressure))=look.plan_marker {
         let target=(reserve*MARKS as f64/100.).round().clamp(0.,(MARKS-1) as f64) as usize;
@@ -918,7 +928,7 @@ impl Scene<'_> {
         for index in dials {
             let (dial, pose) = (&self.dials[index], &self.poses[index]);
             let place = pose.place;
-            let alpha = if dial.is_stale { 0.6 } else { 1.0 } * pose.presence;
+            let alpha = if dial.is_stale { 0.82 } else { 1.0 } * pose.presence;
             let outer = dial.hands.len() - 1;
             let (lines, mut rings, mut number) = (std::mem::take(&mut all_lines[index]), Vec::new(), String::new());
             for (i, (hand, level)) in dial.hands.iter().zip(&pose.levels).enumerate() {
@@ -945,6 +955,10 @@ impl Scene<'_> {
                 palette[0] = mix(palette[0], palette[1], 0.45);
             }
             let dark_on_light = self.rings_only && ink.style.is_dark();
+            // Straight on a bright wallpaper it is the deep color that stands out.
+            if dark_on_light && palette == tints(&dial.provider) {
+                palette = [light(&dial.provider), mix(light(&dial.provider), palette[1], 0.6)];
+            }
             let face = Part::Face {
                 palette,
                 dark_on_light,
@@ -1040,29 +1054,29 @@ impl Scene<'_> {
     /// One light behind each dial. Unless it is deep, the glass lies in a wide pool of the light of one provider.
     fn lights(&self) -> Vec<Light> {
         if self.rings_only { return Vec::new(); }
-        let light = |(dial, pose): (&Dial, &Pose)| {
+        let shine = |(dial, pose): (&Dial, &Pose)| {
             let (reach, strength) = match self.lit {
                 Some(lit) => {
                     let (from, t) = self.before.unwrap_or((lit, 1.0));
                     let share = beside(from, &dial.provider) * (1.0 - t) + beside(lit, &dial.provider) * t;
                     (80.0 + 75.0 * pose.place.scale, 0.46 * share)
                 }
-                None => (72.0 + 84.0 * pose.place.scale, 0.46 * pose.presence),
+                None => (72.0 + 84.0 * pose.place.scale, BEHIND * pose.presence),
             };
             Light {
                 x: pose.place.x,
                 y: pose.place.y,
                 reach: (reach, reach * 1.1),
-                color: tint(&dial.provider, false, 0.0),
-                strength: strength * if dial.is_stale { 0.5 } else { 1.0 },
+                color: light(&dial.provider),
+                strength,
             }
         };
-        let mut lights: Vec<Light> = self.dials.iter().zip(self.poses).map(light).collect();
+        let mut lights: Vec<Light> = self.dials.iter().zip(self.poses).map(shine).collect();
         let (width, height) = self.size;
         // Brightest under its dial, or on the right without one.
         let under = |provider: &str| {
             let x = lights.iter().zip(self.dials).find(|(_, d)| d.provider == provider).map_or(width * 0.83, |(l, _)| l.x);
-            (x, tint(provider, false, 0.0))
+            (x, light(provider))
         };
         if let Some((mut x, mut color)) = self.lit.map(under) {
             // From one provider to the next, the light goes over instead of jumping.
@@ -1816,15 +1830,19 @@ mod tests {
 
     #[test]
     fn default_provider_colors_match_mac_without_changing_saved_custom_palettes() {
-        assert_eq!(tints("codex"), [[0.18, 0.55, 1.0], [0.56, 0.89, 1.0]]);
-        assert_eq!(tints("claude"), [[1.0, 0.35, 0.18], [1.0, 0.75, 0.54]]);
-        assert_eq!(tints("antigravity"), [[0.54, 0.30, 1.0], [0.88, 0.72, 1.0]]);
+        assert_eq!(tints("codex"), [[0.42, 0.76, 1.0], [0.68, 0.96, 1.0]]);
+        assert_eq!(tints("claude"), [[1.0, 0.45, 0.24], [1.0, 0.79, 0.56]]);
+        assert_eq!(tints("antigravity"), [[0.70, 0.50, 1.0], [0.93, 0.80, 1.0]]);
+        // The light behind a dial is always deeper than the marks on it.
+        for id in ["codex", "claude", "antigravity", "gemini"] {
+            assert!(light(id).iter().sum::<f64>() + 0.15 < tints(id)[0].iter().sum::<f64>(), "{id}");
+        }
         // This is an explicitly selected Windows palette, not the default on the Mac.
         assert_eq!(ring_palette("codex", 11)[0], [0.0, 103.0 / 255.0, 192.0 / 255.0]);
     }
 
     #[test]
-    fn deep_glass_uses_mac_navy_and_keeps_three_distinct_transmission_levels() {
+    fn deep_glass_uses_mac_blue_and_keeps_three_distinct_transmission_levels() {
         let regular = Tinge { clear: 1, mood: Mood::Deep };
         assert_eq!(regular.at(0.0, 180.0, false), (quotaglass_glass::DEEP_TOP, 0.79));
         let (bottom, share) = regular.at(180.0, 180.0, false);
@@ -1839,7 +1857,7 @@ mod tests {
     }
 
     #[test]
-    fn deep_glass_pixels_are_navy_readable_and_premultiplied_on_different_wallpapers() {
+    fn deep_glass_pixels_are_blue_readable_and_premultiplied_on_different_wallpapers() {
         let tint = Tinge { clear: 1, mood: Mood::Deep };
         let size = (524.0, 180.0);
         let (w, h) = pixel_size(size, 1.0);
@@ -1866,7 +1884,7 @@ mod tests {
             assert!(contrast >= 4.5, "{wall:?}: footer contrast {contrast}");
             bodies.push(body);
             for (id, x) in [("codex", 88), ("claude", 262), ("antigravity", 436)] {
-                canvas.shine(&[Shine { at: (x as f32 + MARGIN as f32, 61.0 + MARGIN as f32), reach: (156.0, 171.6), color: tints(id)[0].map(|c| c as f32), strength: 0.46 }]);
+                canvas.shine(&[Shine { at: (x as f32 + MARGIN as f32, 61.0 + MARGIN as f32), reach: (156.0, 171.6), color: light(id).map(|c| c as f32), strength: BEHIND as f32 }]);
                 // Main quota number is white, even where one provider's light is strongest.
                 let contrast = 1.05 / (luminance(sample(&canvas, x, 61)) + 0.05);
                 assert!(contrast >= 4.5, "{wall:?} {id}: contrast {contrast}");

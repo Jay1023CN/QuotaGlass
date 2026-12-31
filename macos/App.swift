@@ -764,7 +764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func fill(_ menu: NSMenu) {
         let model = self.model
-        menu.addItem(.sectionHeader(title: "背景"))
+        menu.addItem(withView: TitleRow("背景"))
         menu.addItem(withView: PictureRow("背景", picture: 38, Backdrop.allCases.map { choice in
             PictureRow.Choice(title: choice.title, isOn: { [weak self] in self?.backdrop == choice }, choose: { [weak self] in
                 self?.defaults.set(choice.rawValue, forKey: "backdrop")
@@ -777,7 +777,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "点开时换颜色", isOn: { [weak self] in self?.backdropFollows == true }, isEnabled: { [weak self] in self?.backdrop != .deep },
             toggle: { [weak self] in self?.toggleBackdropFollows() }
         ))
-        menu.addItem(.sectionHeader(title: "大小"))
+        menu.addItem(withView: TitleRow("大小"))
         menu.addItem(withView: PictureRow("大小", picture: 34, [("小", 0.8), ("标准", 1.0), ("大", 1.25), ("特大", 1.5)].map { title, zoom in
             PictureRow.Choice(title: title, isOn: { abs(model.zoom - zoom) < 0.01 }, choose: {
                 model.zoom = zoom
@@ -789,7 +789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ), radius: 4.5 * zoom)
             })
         }))
-        menu.addItem(.sectionHeader(title: "玻璃"))
+        menu.addItem(withView: TitleRow("玻璃"))
         menu.addItem(withView: PictureRow("玻璃", picture: 36, GlassStyle.allCases.map { style in
             PictureRow.Choice(title: style.title, isOn: { [weak self] in self?.glassStyle == style }, choose: { [weak self] in
                 self?.defaults.set(style.rawValue, forKey: "glassStyle")
