@@ -5,7 +5,7 @@
   <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2026.1231.7/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.en.webp" width="270" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><sub>v2026.1231.6 · Native Windows render, sample quotas</sub></p>
+<p align="center"><sub>v2026.1231.7 · Native Windows render, sample quotas</sub></p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
 
