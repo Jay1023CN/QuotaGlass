@@ -135,7 +135,7 @@ mouse click $((left + 180 - 128 + 60)) $((top + under + 19))
 for frame in 1 2 3 4 5 6; do screencapture -x "$out/turn-back-$frame.png"; sleep 0.8; done; stop
 # The same without a pointer.
 start 平时; at right 180 100; sleep 1; for key in 125 124 124 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys.png"
-for key in 125 125 125 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
+for key in 125 125 125 125 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
 # In a corner there is only room beside the card.
 defaults delete com.quotaglass.desktop floating 2>/dev/null
 top=$((height - 330)); start 平时; at right 60 60; sleep 1.5; screencapture -x "$out/menu-corner.png"; stop; top=130
