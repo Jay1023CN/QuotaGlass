@@ -493,11 +493,17 @@ private final class MenuPage: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 }
 
+private final class MenuClip: NSView {
+    override var isFlipped: Bool { true }
+}
+
 /// The pages of the menu and who is pointed at. Pages push each other aside the way they do in the system's own settings:
 /// the next one comes in from the right over one that gives way, and goes back out the way it came.
 private final class MenuStage: NSView {
     private let builders: [() -> [NSView?]]
     private var pages: [Int: MenuPage] = [:]
+    /// Holds the first page and cuts it off where the second covers it.
+    private let under = MenuClip()
     private(set) var at = 0
     /// How far the second page is in.
     private var turn = Spring(0, speed: 17)
@@ -515,7 +521,12 @@ private final class MenuStage: NSView {
         tall = Spring(first.frame.height, speed: 17)
         super.init(frame: first.frame)
         pages[0] = first
-        addSubview(first)
+        under.frame = first.frame
+        under.wantsLayer = true
+        under.clipsToBounds = true
+        under.autoresizesSubviews = false
+        under.addSubview(first)
+        addSubview(under)
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.cornerRadius = MenuPanel.radius
@@ -542,7 +553,7 @@ private final class MenuStage: NSView {
         if pages[page] == nil {
             let next = MenuPage.with(builders[page]())
             pages[page] = next
-            addSubview(next)
+            (page == 0 ? under : self).addSubview(next)
         }
         (hovered, at) = (nil, page)
         window?.makeFirstResponder(self)
@@ -565,7 +576,7 @@ private final class MenuStage: NSView {
         guard fresh.rows.count != now.rows.count else { return }
         hovered = nil
         window?.makeFirstResponder(self)
-        addSubview(fresh)
+        (at == 0 ? under : self).addSubview(fresh)
         now.removeFromSuperview()
         pages[at] = fresh
         tall.target = fresh.frame.height
@@ -602,12 +613,13 @@ private final class MenuStage: NSView {
         CATransaction.setDisableActions(true)
         if let main = pages[0] {
             main.setFrameOrigin(NSPoint(x: -width * 0.3 * share, y: 0))
-            // Both stand on the same glass, so the one that leaves is gone before the other lies over it.
-            main.alphaValue = pow(1 - min(1, share * 1.5), 1.4)
+            // Both are written on the same glass, so the one below ends where the other begins.
+            under.frame = NSRect(x: 0, y: 0, width: width * (1 - share), height: main.frame.height)
+            under.alphaValue = max(0, 1 - share * 1.1)
         }
         if let more = pages[1] {
             more.setFrameOrigin(NSPoint(x: width * (1 - share), y: 0))
-            more.alphaValue = min(1, max(0, share * 1.6 - 0.25))
+            more.alphaValue = min(1, share * 2.5)
         }
         CATransaction.commit()
         onHeight?()

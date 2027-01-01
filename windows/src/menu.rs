@@ -1026,14 +1026,19 @@ fn turning(leaving: &Leaving, t: f64, place: Placement, base: &Canvas, full: &Ca
     let mut canvas = quotaglass_glass::stretched(&leaving.base, base, size, edge, share);
     // The page that lies deeper is the one that only gives way. `inward` is how far the other one is in.
     let inward = if leaving.forward { share } else { 1.0 - share };
-    let under = (-0.3 * now.width * inward, (1.0 - (inward * 1.5).min(1.0)).powf(1.4));
-    let over = (now.width * (1.0 - inward), inward * 1.6 - 0.25);
+    let under = (-0.3 * now.width * inward, 1.0 - inward * 1.1);
+    let over = (now.width * (1.0 - inward), inward * 2.5);
     let (gone, come) = if leaving.forward { (under, over) } else { (over, under) };
     // Nothing leaves the glass, and its edge stays as it is.
     let inner = if share >= 1.0 || share <= 0.0 { (0, 0, size.0, size.1) }
         else { (margin + rim, margin + rim, size.0 - margin - rim, size.1 - margin - rim) };
-    for (page, (shift, share)) in [((&leaving.base, &leaving.full), gone), ((base, full), come)] {
-        quotaglass_glass::carry_over(&mut canvas, page, (shift * now.scale).round() as i32, share, inner);
+    // Both are written on the same glass, so the one below ends where the other begins.
+    let covered = (inner.0, inner.1, inner.2.min(margin + (over.0 * now.scale).round() as usize), inner.3);
+    for (page, (shift, share), is_under) in
+        [((&leaving.base, &leaving.full), gone, leaving.forward), ((base, full), come, !leaving.forward)]
+    {
+        let room = if is_under && share < 1.0 { covered } else { inner };
+        quotaglass_glass::carry_over(&mut canvas, page, (shift * now.scale).round() as i32, share, room);
     }
     (now, canvas)
 }
