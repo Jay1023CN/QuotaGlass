@@ -471,17 +471,23 @@ private final class MenuPage: NSView {
     override var isFlipped: Bool { true }
 
     /// Nothing stands for a line between groups.
-    init(_ lines: [NSView?]) {
-        rows = lines.map { $0 ?? RuleRow() }
-        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: rows.reduce(Self.padding * 2) { $0 + $1.frame.height }))
+    static func with(_ lines: [NSView?]) -> MenuPage {
+        var rows: [NSView] = [], y = padding
+        for line in lines {
+            let row = line ?? RuleRow()
+            row.setFrameOrigin(NSPoint(x: 0, y: y))
+            y += row.frame.height
+            rows.append(row)
+        }
+        return MenuPage(rows, height: y + padding)
+    }
+
+    private init(_ rows: [NSView], height: Double) {
+        self.rows = rows
+        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: height))
         // It is drawn once and then only moved.
         wantsLayer = true
-        var y = Self.padding
-        for row in rows {
-            row.setFrameOrigin(NSPoint(x: 0, y: y))
-            addSubview(row)
-            y += row.frame.height
-        }
+        for row in rows { addSubview(row) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -505,7 +511,7 @@ private final class MenuStage: NSView {
 
     init(_ builders: [() -> [NSView?]]) {
         self.builders = builders
-        let first = MenuPage(builders[0]())
+        let first = MenuPage.with(builders[0]())
         tall = Spring(first.frame.height, speed: 17)
         super.init(frame: first.frame)
         pages[0] = first
@@ -524,7 +530,7 @@ private final class MenuStage: NSView {
 
     var height: Double { tall.value.rounded() }
     /// The most room any page needs.
-    lazy var tallest = builders.map { MenuPage($0()).frame.height }.max() ?? 0
+    lazy var tallest = builders.map { MenuPage.with($0()).frame.height }.max() ?? 0
 
     // MARK: Turning
 
@@ -534,7 +540,7 @@ private final class MenuStage: NSView {
         guard page != at, builders.indices.contains(page) else { return }
         // Turned back halfway, the page that was leaving is still there and comes back from where it is.
         if pages[page] == nil {
-            let next = MenuPage(builders[page]())
+            let next = MenuPage.with(builders[page]())
             pages[page] = next
             addSubview(next)
         }
@@ -555,7 +561,7 @@ private final class MenuStage: NSView {
         guard let now = pages[at] else { return }
         for case let row as MenuLine in now.rows { row.update() }
         guard turn.isResting else { return }
-        let fresh = MenuPage(builders[at]())
+        let fresh = MenuPage.with(builders[at]())
         guard fresh.rows.count != now.rows.count else { return }
         hovered = nil
         window?.makeFirstResponder(self)
