@@ -237,6 +237,8 @@ final class PanelView: NSView {
     private var idle: Timer?
     /// Folds an open detail up again once nobody is with it. Only the card on the desktop does so by itself.
     var closesItself = false
+    /// The menu beside it is open. What it is about stays as it is.
+    var hasMenu = false
     private var closing: Timer?
 
     /// A dial under the pointer's button. It counts as a drag after five points; until then it is a click.
@@ -372,10 +374,9 @@ final class PanelView: NSView {
         let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
             guard let self else { return }
             closing = nil
-            if isPulling { stayOpen() } else { open(nil) }
+            if isPulling || hasMenu { stayOpen() } else { open(nil) }
         }
         timer.tolerance = 1
-        // The default mode waits while a menu is open.
         RunLoop.main.add(timer, forMode: .default)
         closing = timer
     }

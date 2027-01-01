@@ -47,6 +47,7 @@ post(.mouseMoved, from)
 usleep(80000)
 switch arguments[1] {
 case "move": break
+case "down": post(.leftMouseDown, from)
 case "up": post(.leftMouseUp, from)
 case "right":
     CGEvent(mouseEventSource: nil, mouseType: .rightMouseDown, mouseCursorPosition: from, mouseButton: .right)!.post(tap: .cghidEventTap)

@@ -271,7 +271,7 @@ fn main() -> std::io::Result<()> {
 /// The pages of the menu, with choices like those the program offers.
 #[cfg(windows)]
 fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpaper: impl Fn(f64, f64) -> [f64; 3]) -> std::io::Result<()> {
-    use quotaglass::menu::{preview, Look, Swatch};
+    use quotaglass::menu::{preview, preview_turn, Look, Swatch};
     use quotaglass::paint::{ring_palette, TextStyle, FONT_COLORS, FONT_COLOR_MENU, FONT_SIZES, MOODS, RING_COLORS, THEMES};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let dials = [("codex", 0.62), ("claude", 0.48), ("antigravity", 0.74)].map(|(id, left)| (ring_palette(id, 0), left)).to_vec();
@@ -351,7 +351,14 @@ fn menus(to: &std::path::Path, scale: f64, mood: quotaglass::paint::Mood, wallpa
     let start = std::time::Instant::now();
     let pages = unsafe { preview(root, &look, scale, behind) };
     println!("all pages of the menu {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
-    for (name, canvas) in pages {
+    let mut all = pages;
+    for (way, forward) in [("进", true), ("退", false)] {
+        let (count, start) = (13, std::time::Instant::now());
+        let steps = unsafe { preview_turn(root, &look, scale, "更多设置", forward, count, behind) };
+        println!("one step of a turning page {:.1} ms", start.elapsed().as_secs_f64() * 1000.0 / count as f64);
+        all.extend(steps.into_iter().enumerate().map(|(i, canvas)| (format!("翻页{way}{i:02}"), canvas)));
+    }
+    for (name, canvas) in all {
         let mut bytes = format!("P6\n{} {}\n255\n", canvas.width, canvas.height).into_bytes();
         for (at, p) in canvas.pixels.iter().enumerate() {
             let back = wallpaper((at % canvas.width) as f64 / scale, (at / canvas.width) as f64 / scale);
