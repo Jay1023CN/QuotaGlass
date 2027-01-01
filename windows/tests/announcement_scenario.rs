@@ -155,13 +155,24 @@ fn predicted_reset_clock_is_actual_local_time() {
     use quotaglass::when::{local, at_hour, HOUR};
     let now=when("2026-12-27T13:22:00Z");
     let tomorrow=at_hour(local(now).day+1,8);
-    assert_eq!(reset_clock(tomorrow,now),"明早8:00");
+    assert_eq!(reset_clock(tomorrow,now),"明天 8:00");
     let night=at_hour(local(now).day+1,0);
-    assert_eq!(reset_clock(night,now),"明天0:00");
-    let date=local(at_hour(local(now).day+2,9));
+    assert_eq!(reset_clock(night,now),"明天 0:00");
+    let date=local(at_hour(local(now).day+3,9));
     let (m,d)=date.month_day();
-    assert_eq!(reset_clock(at_hour(local(now).day+2,9),now),format!("{m}月{d}日 9:00"));
-    assert_eq!(reset_clock(at_hour(local(now).day, local(now).hour)+HOUR/6., now),format!("{}:10",local(now).hour));
+    assert_eq!(reset_clock(at_hour(local(now).day+2,9),now),"后天 9:00");
+    assert_eq!(reset_clock(at_hour(local(now).day+3,9),now),format!("{m}月{d}日 9:00"));
+    let dec31=quotaglass::when::days_from_civil(2026,12,31);
+    let late=at_hour(dec31,23);
+    assert_eq!(reset_clock(at_hour(dec31+1,0),late),"明天 0:00");
+    assert_eq!(compact_reset_clock(at_hour(dec31+2,8),late),"后天 8:00");
+    assert_eq!(reset_clock(at_hour(dec31+3,8),late),"1月3日 8:00");
+    // Construct local clock times around possible DST boundaries; the dates,
+    // not elapsed milliseconds, determine relative labels.
+    for day in [quotaglass::when::days_from_civil(2027,3,13),quotaglass::when::days_from_civil(2027,11,6)]{
+        assert_eq!(reset_clock(at_hour(day+2,8),at_hour(day,23)),"后天 8:00");
+    }
+    assert_eq!(reset_clock(at_hour(local(now).day, local(now).hour)+HOUR/6., now),format!("今天 {}:10",local(now).hour));
 }
 
 #[test]
@@ -179,7 +190,8 @@ fn details_follow_display_scenario_not_conservative_budget_until_expiry() {
     let active=titles(now);
     assert!(active.contains(&"预计重置".into()));assert!(active.contains(&"常规重置".into()));assert!(!active.contains(&"周额可用".into()));
     assert!(!active.contains(&"今日还可用".into()));
-    assert!(titles(now+900_001.).contains(&"今日还可用".into()));
+    assert!(titles(now+15.*60_000.-2000.).contains(&"预计重置".into()));
+    assert!(!titles(now+900_001.).iter().any(|s|s.starts_with("今日")));
 }
 
 

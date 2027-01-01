@@ -61,7 +61,7 @@ import Foundation
             scheduled.scheduleEstimate=now+300000
             let title=scheduled.title(now:now)
             if precision=="by" {precondition(title.hasSuffix("（推算）"))}
-            else if precision=="exact" {precondition(title.contains("后重置"))}
+            else if precision=="exact" {precondition(title.contains("预计 " + resetClock(scheduled.resetAt!,now:now) + "重置"))}
             else {precondition(title.contains("时间未定"))}
             var missed=try event(kind:"schedule-missed"); missed.schedulePrecision=precision
             precondition((current.currentNotice(missed,now:now) != nil) == (precision=="exact"))
@@ -85,7 +85,7 @@ import Foundation
         precondition(activeTitles.contains("预计重置") && activeTitles.contains("常规重置") && !activeTitles.contains("周额可用"))
         precondition(!activeTitles.contains("今日还可用"))
         let expiredReading=Reading(provider,event:nil,now:now+600001)
-        precondition(expiredReading.notes.contains { if case .note("今日还可用", _) = $0 { return true }; return false })
+        precondition(expiredReading.notes.contains { if case .note("今日建议", _) = $0 { return true }; return false })
         let short = try decoder.decode(Quota.self, from: JSONSerialization.data(withJSONObject:[
             "id":"5h","label":"5h","remaining":1,"resetAt":now+3600000,"observedAt":now,"durationMinutes":300]))
         precondition(!planningCaption(provider,window:short,now:now).contains("86%"))
@@ -95,20 +95,20 @@ import Foundation
         let iso=ISO8601DateFormatter()
         let from=iso.date(from:"2026-12-27T13:22:00Z")!.timeIntervalSince1970*1000
         let at=iso.date(from:"2026-12-28T00:00:00Z")!.timeIntervalSince1970*1000
-        precondition(resetClock(at,now:from,calendar:beijing)=="明早8:00")
-        precondition(resetClock(at+25*3600000,now:from,calendar:beijing)=="12月29日 9:00")
+        precondition(resetClock(at,now:from,calendar:beijing)=="明天 8:00")
+        precondition(resetClock(at+25*3600000,now:from,calendar:beijing)=="后天 9:00")
         var utc=Calendar(identifier:.gregorian)
         utc.timeZone=TimeZone(secondsFromGMT:0)!
-        precondition(resetClock(at,now:from,calendar:utc)=="明天0:00")
+        precondition(resetClock(at,now:from,calendar:utc)=="明天 0:00")
         let announcementNow=iso.date(from:"2026-12-29T04:48:00Z")!.timeIntervalSince1970*1000
         let deadline=iso.date(from:"2026-12-30T08:00:00Z")!.timeIntervalSince1970*1000
         let estimate=iso.date(from:"2026-12-30T00:00:00Z")!.timeIntervalSince1970*1000
-        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:announcementNow,calendar:beijing)=="明早8:00（推算）")
-        precondition(compactResetClock(estimate,now:announcementNow,calendar:beijing)=="明早8点")
-        precondition(scheduleText(deadline,precision:"by",estimate:nil,now:announcementNow,calendar:beijing)=="最晚明天16:00")
+        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:announcementNow,calendar:beijing)=="明天 8:00（推算）")
+        precondition(compactResetClock(estimate,now:announcementNow,calendar:beijing)=="明天 8:00")
+        precondition(scheduleText(deadline,precision:"by",estimate:nil,now:announcementNow,calendar:beijing)=="最晚明天 16:00")
         precondition(scheduleText(deadline,precision:nil,estimate:estimate,now:announcementNow,calendar:beijing)=="时间未定")
-        precondition(scheduleText(deadline,precision:"by",estimate:deadline+1,now:announcementNow,calendar:beijing)=="最晚明天16:00")
-        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:estimate,calendar:beijing)=="最晚16:00")
+        precondition(scheduleText(deadline,precision:"by",estimate:deadline+1,now:announcementNow,calendar:beijing)=="最晚明天 16:00")
+        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:estimate,calendar:beijing)=="最晚今天 16:00")
         precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:deadline,calendar:beijing)==nil)
         // Daily reserve comes from a real, same-day anchor; stale, rotated cycle or next day must not draw a marker.
         let start=Calendar.current.startOfDay(for:Date(timeIntervalSince1970:now/1000))
@@ -167,15 +167,43 @@ import Foundation
                 "id":"codex","name":"Codex","status":status,"windows":[window]]))
         }
         let healthy=try weekly(98.0-2.0*160.0/24.0)
-        precondition(planningCaption(healthy,window:healthy.windows[0],now:now)=="今日可用 14%")
+        precondition(planningCaption(healthy,window:healthy.windows[0],now:now)=="今日建议 " + budgetPercent(weeklyDayBudget(98,anchorAt:now,deadline:weeklyReset)))
         precondition(Reading(healthy,event:nil,now:now).notes.contains {
             if case .note("重置时预计剩余","85%") = $0 { return true }; return false
         })
         let shortage=try weekly(-50,30)
         precondition(planningCaption(shortage,window:shortage.windows[0],now:now)=="可能不够用")
         let oldWeekly=try weekly(nil)
-        precondition(planningCaption(oldWeekly,window:oldWeekly.windows[0],now:now)=="今日可用 14%")
+        precondition(planningCaption(oldWeekly,window:oldWeekly.windows[0],now:now)=="今日建议 " + budgetPercent(weeklyDayBudget(98,anchorAt:now,deadline:weeklyReset)))
         precondition(!planningCaption(healthy,window:healthy.windows[0],now:now+900000).contains("今日"))
+        let first=healthy.windows[0]
+        // With no same-day anchor, a number is a recommendation, never an observed daily-use claim.
+        precondition(planningCaption(healthy,window:first,now:now).hasPrefix("今日建议"))
+        let day=Calendar.current.startOfDay(for:Date(timeIntervalSince1970:now/1000))
+        let midnight=day.timeIntervalSince1970*1000
+        let end=Calendar.current.date(byAdding:.day,value:1,to:day)!.timeIntervalSince1970*1000
+        let anchor=max(midnight,now-60000)
+        var measured=first
+        measured.dailyPace=DailyPace(dayStart:midnight,dayEnd:end,resetAt:weeklyReset,horizon:weeklyReset,
+            early:false,anchorAt:anchor,anchorRemaining:99,targetReserve:99-weeklyDayBudget(99,anchorAt:anchor,deadline:weeklyReset))
+        precondition(planningCaption(healthy,window:measured,now:now).hasPrefix(anchor==midnight ? "今日可用" : "今日建议"))
+        // A full, confirmed fresh weekly cycle beginning locally this morning.
+        let cycleStart=midnight+9*3600000+5*60000
+        let fullAnchor=cycleStart+5*60000
+        let newReset=cycleStart+7*86400000
+        let sampleAt=midnight+23*3600000
+        var currentWeekly=try snapshot(reset:newReset,remaining:90).providers[0].windows[0]
+        currentWeekly.observedAt=sampleAt
+        currentWeekly.dailyPace=DailyPace(dayStart:midnight,dayEnd:end,resetAt:newReset,horizon:newReset,
+            early:false,anchorAt:fullAnchor,anchorRemaining:100,targetReserve:87.5)
+        let p=try snapshot(reset:newReset,remaining:90).providers[0]
+        precondition(planningCaption(p,window:currentWeekly,now:sampleAt)=="今日可用 2.5%")
+        currentWeekly.dailyPace=DailyPace(dayStart:midnight,dayEnd:end,resetAt:newReset,horizon:newReset,
+            early:false,anchorAt:sampleAt-60000,anchorRemaining:100,targetReserve:87.5)
+        precondition(planningCaption(p,window:currentWeekly,now:sampleAt)=="今日建议 2.5%")
+        for (value,expected) in [(12.25,"12.3%"),(2.5,"2.5%"),(10.0,"10%"),(0.0,"0%")] {
+            precondition(budgetPercent(value)==expected)
+        }
         print("Quota notice identity, local forecast text and daily reserve marker checks passed")
     }
 }

@@ -22,7 +22,7 @@ fn actual_estimate_relaxes_conditional_budget_not_account_quota(){
  let hint=announcement_scenario(&p,Some(&s),None,now).unwrap();assert!(!hint.exact);assert!(hint.estimated);assert!(hint.valid_until>now);
  let pace=daily_pace(&w,None,&[],now,Some(&hint),true).unwrap();
  assert!(pace.early);assert_eq!(pace.horizon,s.estimate_at.unwrap());assert_eq!(w.reset_at,reset);assert_eq!(w.remaining,96.);
- assert_eq!(pace.target_reserve,0.);assert_eq!(w.budget(),Some(96./7.));
+ assert_eq!(pace.target_reserve,0.);assert_eq!(w.budget(),Some(96./((quotaglass::when::local(reset-1.).day-quotaglass::when::local(now).day+1) as f64)));
  p.announcement_scenario=Some(hint);
  assert!(planning_caption(&p,&w,now).starts_with("预计"));assert!(!announcement_clock(s.at,s.precision.as_deref(),s.estimate_at,None,now).contains("时间未定"));
  let legacy:Feed=serde_json::from_value(json!({"scheduled":{"at":s.at,"url":s.url,"checkedAt":now,"scenarioEligible":true,"global":true}})).unwrap();
@@ -94,7 +94,7 @@ fn estimate_range_uses_local_clock_until_its_end() {
  let start=at_hour(today+1,8);
  let end=at_hour(today+1,13)+0.5*HOUR;
  let label=|now|announcement_clock(at_hour(today+1,16),Some("by"),Some(start),Some(end),now);
- assert_eq!(label(at_hour(today,12)),"明早8:00–13:30（推算）");
- assert_eq!(label(start+HOUR),"8:00–13:30（推算）");
- assert_eq!(announcement_clock(at_hour(today+1,16),Some("by"),None,None,start),"最晚16:00");
+ assert_eq!(label(at_hour(today,12)),"明天 8:00–13:30（推算）");
+ assert_eq!(label(start+HOUR),"今天 8:00–13:30（推算）");
+ assert_eq!(announcement_clock(at_hour(today+1,16),Some("by"),None,None,start),"最晚今天 16:00");
 }

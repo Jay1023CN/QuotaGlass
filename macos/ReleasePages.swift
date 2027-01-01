@@ -74,3 +74,110 @@ enum ReleasePages {
         return .found(digest)
     }
 }
+
+
+/// The GitHub release contract. Update checking and displayed notes use the same
+/// strict tag/version filters; a different platform's latest release is not this Mac's.
+struct ReleaseMetadata: Decodable {
+    struct Asset: Decodable {
+        let name: String
+        let digest: String?
+    }
+    let tag_name: String
+    let assets: [Asset]
+    let draft: Bool
+    let prerelease: Bool
+    let body: String?
+    var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : "" }
+    var parsedVersion: ReleaseVersion? { ReleaseVersion(version) }
+
+    func verifiedAsset(named name: String) -> Asset? {
+        let matching = assets.filter { $0.name == name }
+        guard matching.count == 1, let asset = matching.first, let digest = asset.digest,
+              digest.range(of: #"^sha256:[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil
+        else { return nil }
+        return asset
+    }
+
+    static func newest(in releases: [Self], after installed: ReleaseVersion, asset: String, refused: String? = nil) -> Self? {
+        releases.compactMap { release -> (ReleaseVersion, Self)? in
+            guard !release.draft, !release.prerelease, release.verifiedAsset(named: asset) != nil,
+                  let parsed = release.parsedVersion, parsed > installed, release.version != refused else { return nil }
+            return (parsed, release)
+        }.max { $0.0 < $1.0 }?.1
+    }
+
+    /// The current release's exact heading from the bundled changelog. This
+    /// keeps the installed version's notes available offline, like the Windows
+    /// letter, without accidentally reading a later Windows-only release.
+    static func notes(in markdown: String, for installed: String) -> String? {
+        guard ReleaseVersion(installed) != nil else { return nil }
+        var found = false, lines: [String] = []
+        for line in markdown.components(separatedBy: .newlines) {
+            if line.hasPrefix("## ") {
+                if found { break }
+                let heading = line.dropFirst(3)
+                if heading.hasPrefix(installed) {
+                    let tail = heading.dropFirst(installed.count)
+                    found = tail.isEmpty || tail.first.map { $0.isWhitespace || $0 == "（" || $0 == "(" } == true
+                }
+            } else if found { lines.append(line) }
+        }
+        let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return found && !body.isEmpty ? body : nil
+    }
+
+    /// A UI confirmation names one exact release. The CLI and unattended
+    /// checks deliberately have no expected tag and retain their original behavior.
+    static func matchesExpected(_ candidate: String?, _ expected: String?) -> Bool {
+        expected == nil || candidate == expected
+    }
+
+    func notes(for installed: String) -> String? {
+        guard ReleaseVersion(installed) != nil, tag_name == "v" + installed,
+              !draft, !prerelease, let body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return body
+    }
+}
+
+
+/// Preserve the release's actual wording, but separate an explicitly marked
+/// title from regular body text. No fabricated headings or remote rendering.
+struct ReleaseLetterItem: Equatable {
+    var title: String?
+    var body: String
+
+    static func parse(_ markdown: String) -> [Self] {
+        var items: [Self] = []
+        func plain(_ string: String) -> String {
+            string.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        }
+        for raw in markdown.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            if line.hasPrefix("# ") || line.hasPrefix("## ") || line.hasPrefix("### ") {
+                let title = String(line.drop(while: { $0 == "#" || $0 == " " }))
+                items.append(Self(title: plain(title), body: ""))
+            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                let value = String(line.dropFirst(2))
+                if value.hasPrefix("**"), let end = value.dropFirst(2).range(of: "**") {
+                    let head = String(value[value.index(value.startIndex, offsetBy: 2)..<end.lowerBound])
+                    let tail = String(value[end.upperBound...]).drop(while: { ":：,，。；;".contains($0) || $0.isWhitespace })
+                    items.append(Self(title: plain(head), body: plain(String(tail))))
+                } else { items.append(Self(title: nil, body: plain(value))) }
+            } else if let last = items.indices.last {
+                if items[last].body.isEmpty { items[last].body = plain(line) }
+                else { items[last].body += "\n" + plain(line) }
+            } else { items.append(Self(title: nil, body: plain(line))) }
+        }
+        return items
+    }
+
+    /// Calendar versions encode the Beijing publication day, not an invented time.
+    static func dateLabel(_ version: String) -> String? {
+        guard let parsed = ReleaseVersion(version), parsed.parts[0] >= 2026 else { return nil }
+        let month = parsed.parts[1] / 100, day = parsed.parts[1] % 100
+        return "\(parsed.parts[0])年\(month)月\(day)日"
+    }
+}

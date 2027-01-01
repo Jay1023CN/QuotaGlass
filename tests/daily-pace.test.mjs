@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dailyPace, forecast, HOUR } from '../src/core.mjs';
+import { dailyPace, forecast, weeklyDaySlots, budgetPercent, HOUR } from '../src/core.mjs';
 const now = new Date(2026,11,27,12).getTime();
 const dayStart = new Date(2026,11,27,0).getTime();
 const dayEnd = new Date(2026,11,28,0).getTime();
@@ -82,13 +82,13 @@ function inTimeZone(zone,run){
  finally {if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous;}
 }
 
-test('Beijing screenshot: 99% with 6d17h23m left has a whole-day 14% budget',()=>inTimeZone('Asia/Shanghai',()=>{
+test('Beijing screenshot: 99% with 6d17h23m left counts eight local spending dates',()=>inTimeZone('Asia/Shanghai',()=>{
  const at=Date.parse('2026-12-28T15:25:00+08:00');
  const resetAt=Date.parse('2027-01-04T08:48:00+08:00');
  const a=w(99,at,resetAt);
  const p=pace(a,null,[],at);
- assert.equal(Math.round(a.remaining-p.targetReserve),14);
- assert.equal(forecast(a,[],at).budgetToday,99/7);
+ assert.equal(Math.round(a.remaining-p.targetReserve),12);
+ assert.equal(forecast(a,[],at).budgetToday,99/8);
  // An earlier reading that same afternoon has the same day allocation.
  const earlier=w(99,at-HOUR,resetAt);
  assert.equal(pace(earlier,null,[],at-HOUR).targetReserve,p.targetReserve);
@@ -99,8 +99,8 @@ test('Beijing screenshot: 99% with 6d17h23m left has a whole-day 14% budget',()=
  assert.equal(migrated.anchorAt,at);
  assert.equal(migrated.anchorRemaining,99);
  assert.equal(migrated.targetReserve,p.targetReserve);
- assert.ok(Math.abs(later.remaining-migrated.targetReserve-(99/7-4))<1e-9);
- assert.equal(Math.round(later.remaining-migrated.targetReserve),10);
+ assert.ok(Math.abs(later.remaining-migrated.targetReserve-(99/8-4))<1e-9);
+ assert.equal(Math.round(later.remaining-migrated.targetReserve),8);
 }));
 
 test('same Beijing screenshot instants across Los Angeles midnight start a new local-day baseline',()=>inTimeZone('America/Los_Angeles',()=>{
@@ -133,7 +133,7 @@ test('whole-day budget releases the remaining quota when the final 24 hours star
 test('effective reset uses confirmed day slots while longer announcements stay conditional',()=>{
  const at=dayStart+8*HOUR, a=w(84,at,at+7*24*HOUR);
  const s={exact:true,at:at+30*HOUR,validUntil:at+15*60000,superseded:false,global:true};
- assert.equal(forecast(a,[],at).budgetToday,12);
+ assert.equal(forecast(a,[],at).budgetToday,10.5);
  const p=pace(a,null,[],at,s);
  assert.equal(p.targetReserve,42);
  assert.equal(p.horizon,s.at);
@@ -142,13 +142,59 @@ test('effective reset uses confirmed day slots while longer announcements stay c
  const released=pace(next,{...a,dailyPace:p},[],next.observedAt,{...s,validUntil:next.observedAt+15*60000});
  assert.equal(released.targetReserve,0);
  assert.equal(released.anchorRemaining,84);
- assert.equal(forecast(next,[],next.observedAt).budgetToday,78/7);
+ assert.equal(forecast(next,[],next.observedAt).budgetToday,78/8);
 });
 test('night-time planning uses a day share, and the 5h window retains the existing formula',()=>{
  const at=dayEnd-HOUR;
  const resetAt=at+168*HOUR;
  const a=w(99,at,resetAt);
- assert.equal(forecast(a,[],at).budgetToday,99/7);
+ assert.equal(forecast(a,[],at).budgetToday,99/8);
  const short={...a,durationMinutes:300,resetAt:at+5*HOUR};
  assert.equal(forecast(short,[],at).budgetToday,99/5);
 });
+
+// Synthetic reproduction of the reported New Year preview; not live account data.
+test('New Year preview allocates 4/4/5 local days, then subtracts only observed daily use',()=>inTimeZone('Asia/Shanghai',()=>{
+ const at=1798816972603, rows=[['codex',38,1799031172603,4],['claude',49,1799018572603,4],['antigravity',61,1799140972603,5]];
+ for(const [id,left,deadline,dates] of rows){
+  const first={...w(left,at,deadline),id};
+  const initial=pace(first,null,[],at);
+  assert.equal(initial.anchorAt,at);
+  assert.equal(initial.anchorRemaining,left);
+  assert.equal(weeklyDaySlots(at,deadline),dates);
+  assert.ok(Math.abs(forecast(first,[],at).budgetToday-left/dates)<1e-9);
+  // A separate 5h window with an identical name cannot become a weekly anchor.
+  const wrong={...first,durationMinutes:300,used:1,observedAt:at-HOUR};
+  const fresh=pace(first,null,[wrong],at);
+  assert.equal(fresh.anchorRemaining,left);
+  const later={...first,used:first.used+2,remaining:left-2,observedAt:at+60000};
+  assert.ok(Math.abs(later.remaining-pace(later,{...first,dailyPace:initial},[],at+60000).targetReserve-(left/dates-2))<1e-9);
+ }
+}));
+test('local midnight reset excludes that date, DST cannot create or remove a calendar day',()=>{
+ inTimeZone('Asia/Shanghai',()=>{
+  const at=Date.parse('2027-01-01T23:22:00+08:00');
+  assert.equal(weeklyDaySlots(at,Date.parse('2027-01-04T00:00:00+08:00')),3);
+  assert.equal(weeklyDaySlots(at,Date.parse('2027-01-04T00:00:00.001+08:00')),4);
+ });
+ inTimeZone('America/Los_Angeles',()=>{
+  for(const [from,until] of [['2027-03-13T19:00:00-08:00','2027-03-16T00:00:00-07:00'],
+    ['2027-11-06T19:00:00-07:00','2027-11-09T00:00:00-08:00']]){
+    const at=Date.parse(from),deadline=Date.parse(until);
+    assert.equal(weeklyDaySlots(at,deadline),3);
+    const first=w(75,at,deadline);
+    assert.equal(forecast(first,[],at).budgetToday,25);
+  }
+ });
+});
+
+test('full natural weekly-cycle morning anchor uses measured 10 points and exact 2.5% remainder',()=>inTimeZone('Asia/Shanghai',()=>{
+ const start=Date.parse('2027-01-01T09:05:00+08:00'), reset=start+7*24*HOUR;
+ const initial=w(100,start+5*60000,reset), first=pace(initial,null,[],initial.observedAt);
+ const current=w(90,Date.parse('2027-01-01T23:00:00+08:00'),reset);
+ const measured=pace(current,{...initial,dailyPace:first},[],current.observedAt);
+ assert.equal(measured.anchorRemaining,100);
+ assert.equal(measured.targetReserve,87.5);
+ assert.equal(current.remaining-measured.targetReserve,2.5);
+ for(const [v,s] of [[12.25,'12.3%'],[2.5,'2.5%'],[10,'10%'],[0,'0%'],[NaN,'—']])assert.equal(budgetPercent(v),s);
+}));

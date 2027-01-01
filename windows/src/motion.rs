@@ -59,6 +59,30 @@ pub fn curve(x: f64) -> f64 {
     at(1.0, 1.0, low)
 }
 
+/// Interpolate premultiplied BGRA without compositing one alpha mask over another.
+pub fn blend_pixels(from: &[[u8; 4]], to: &[[u8; 4]], out: &mut [[u8; 4]], t: f64) {
+    let t = t.clamp(0.0, 1.0);
+    let weight = (255.0 * t * t * (3.0 - 2.0 * t)).round() as u32;
+    for ((a, b), dst) in from.iter().zip(to).zip(out) {
+        *dst = std::array::from_fn(|i| ((a[i] as u32 * (255 - weight) + b[i] as u32 * weight + 127) / 255) as u8);
+    }
+}
+
+/// A light transition starts from all the providers already visible (empty = unlit).
+/// Retargeting stores the current mixture, so no provider abruptly jumps to 100%.
+pub fn retarget_light(source: Option<Vec<(String, f64)>>, target: String, progress: f64) -> Vec<(String, f64)> {
+    let mut weights = source.unwrap_or_default();
+    let progress = if weights.is_empty() { 1.0 } else { progress.clamp(0.0, 1.0) };
+    for (_, weight) in &mut weights { *weight *= 1.0 - progress; }
+    if let Some(entry) = weights.iter_mut().find(|entry| entry.0 == target) {
+        entry.1 += progress;
+    } else {
+        weights.push((target, progress));
+    }
+    weights.retain(|(_, weight)| *weight > 0.0);
+    weights
+}
+
 /// Light laid over the rings for a moment. Only one of these plays at a time; see `Panel::step`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Glow {
@@ -214,6 +238,35 @@ impl ShakeSense {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rapid_lights_retarget_from_the_displayed_mixture() {
+        let first = retarget_light(None, String::new(), 0.0);
+        let second = retarget_light(Some(first), "codex".into(), 0.25);
+        let third = retarget_light(Some(second), "claude".into(), 0.40);
+        assert_eq!(third.len(), 3);
+        assert!((third[0].1 - 0.45).abs() < 1e-9);
+        assert!((third[1].1 - 0.15).abs() < 1e-9);
+        assert!((third[2].1 - 0.40).abs() < 1e-9);
+        let reversed = retarget_light(Some(third), "codex".into(), 0.0);
+        assert!((reversed.iter().map(|(_, w)| w).sum::<f64>() - 1.0).abs() < 1e-9);
+        let done = retarget_light(Some(reversed), "gemini".into(), 1.0);
+        assert_eq!(done, vec![("gemini".to_owned(), 1.0)]);
+    }
+
+    #[test]
+    fn appearance_blend_keeps_exact_alpha_and_endpoints() {
+        let a = [[10, 20, 30, 100]];
+        let b = [[100, 120, 160, 200]];
+        let mut out = [[0; 4]];
+        blend_pixels(&a, &b, &mut out, 0.0);
+        assert_eq!(out, a);
+        blend_pixels(&a, &b, &mut out, 1.0);
+        assert_eq!(out, b);
+        blend_pixels(&a, &b, &mut out, 0.5);
+        assert!((149..=151).contains(&out[0][3]));
+        assert!(out[0][..3].iter().all(|c| *c <= out[0][3]));
+    }
 
     #[test]
     fn a_spring_arrives_without_overshoot_at_any_frame_rate() {

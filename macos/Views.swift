@@ -205,7 +205,8 @@ final class PanelView: NSView {
     private(set) var size = NSSize.zero
     /// What the panel may need without asking the window for more.
     private(set) var room = NSSize.zero
-    var zoom: Double { model.zoom }
+    private var zoomMotion: Spring
+    var zoom: Double { zoomMotion.value }
     private(set) var expanded: String?
     /// Stays set while the detail closes, so it does not go blank on the way out.
     private var shown: String?
@@ -275,6 +276,7 @@ final class PanelView: NSView {
 
     init(model: Model, showMenu: @escaping () -> Void) {
         self.model = model
+        zoomMotion = Spring(model.zoom, speed: 25)
         self.showMenu = showMenu
         super.init(frame: .zero)
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -383,8 +385,7 @@ final class PanelView: NSView {
 
     /// Whose light the whole card lies in, if any.
     private var lit: String? {
-        guard let own = light?.backdrop.provider else { return nil }
-        return followsOpen ? model.look.lit ?? own : own
+        MenuInteraction.lit(follows: followsOpen, opened: model.look.lit, selected: light?.backdrop.provider)
     }
 
     /// Skips the opening sweep, for still pictures.
@@ -572,6 +573,15 @@ final class PanelView: NSView {
     private func step(_ seconds: Double) -> Bool {
         let now = CACurrentMediaTime(), dials = self.dials
         var moving = isClock || isPulling
+        let beforeZoom = zoom
+        if reduceMotion || isPulling { zoomMotion.settle() }
+        else { zoomMotion.step(seconds) }
+        if beforeZoom != zoom {
+            onSize?()
+            needsDisplay = true
+            needsFinalDraw = true
+            moving = moving || !zoomMotion.isResting
+        }
 
         let isLow = !isClock && !low.isEmpty
         glow.warning = isLow && !reduceMotion ? Glow.blink(now - warned) : 0
@@ -1098,7 +1108,7 @@ final class PanelView: NSView {
         }
         func resetCaption(_ q:Quota) -> String {
             if q.durationMinutes == 10080, let at=conditionalResetAt { return "预计" + compactResetClock(at,now:now) }
-            return countdown(q.resetAt, now: now) + "重置"
+            return q.resetUnknown == true ? "重置时间未知" : resetClock(q.resetAt,now:now) + "重置"
         }
         let columns = DetailQuotaColumns.fit(width: first.width,
             titles: windows.map { width($0.name, 13.5, .bold) },
@@ -1281,9 +1291,13 @@ final class PanelView: NSView {
 
     /// The card is another size, here or on the other panel.
     func rescale() {
-        onSize?()
-        needsDisplay = true
-        if stretch == nil { sharpen() }
+        zoomMotion.target = model.zoom
+        if window == nil || stretch != nil || reduceMotion {
+            zoomMotion.settle()
+            onSize?()
+            needsDisplay = true
+            if stretch == nil { sharpen() }
+        } else { animate() }
     }
 
     /// Points per second over the last few places.
@@ -1392,9 +1406,9 @@ final class PanelView: NSView {
         let dials = readings.map { reading in
             element(reading.name, reading.dial.hands.map {
                 if $0.remaining == nil { return $0.caption }
-                let plan=$0.targetReserve.map { "，今日建议留到 \(percent($0))" } ?? ""
+                let plan=$0.targetReserve.map { "，今日建议留到 \(budgetPercent($0))" } ?? ""
                 return "\($0.title)剩余 \($0.value)，\($0.caption)" + plan + ($0.planPressure ? "，已超计划" : "")
-            }.joined(separator: "；") + (reading.nextReset.map { "；下次重置 " + $0.label } ?? ""), "展开或收起明细", dialArea(reading.id)) { [weak self] in self?.toggle(reading.id) }
+            }.joined(separator: "；") + (reading.nextReset.map { "；周额重置 " + $0.label } ?? ""), "展开或收起明细", dialArea(reading.id)) { [weak self] in self?.toggle(reading.id) }
         }
         let dots = choices.enumerated().map { index, choice in
             let center = dot(index)

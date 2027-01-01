@@ -118,7 +118,7 @@ fn page_asset(address: &str, files: &str, installed: &str) -> PageAsset {
     let Some((digest, _)) = row[offset+8..].split_once('<') else { return PageAsset::Invalid; };
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) { return PageAsset::Invalid; }
     let update = Update {
-        version: version.to_owned(), tag: tag.to_owned(), digest: digest.to_lowercase(), notes: "- 改了什么，见全部日志".into(),
+        version: version.to_owned(), tag: tag.to_owned(), digest: digest.to_lowercase(), notes: "- 发布页面暂未提供详细正文。已找到符合条件的 Windows 安装包；下载后会核验 SHA-256。".into(),
     };
     PageAsset::Found(if version_numbers > installed_numbers { Answer::Found(update) } else { Answer::Current })
 }

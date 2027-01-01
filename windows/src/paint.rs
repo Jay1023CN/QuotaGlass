@@ -703,7 +703,7 @@ impl<'a> Pen<'a> {
     }
 }
 
-/// Prefer the normal footer spacing and full label, but preserve both useful reset
+/// Prefer the normal footer spacing and full label, but preserve all weekly reset
 /// times before falling back to one. Localized dates can be wider in another time zone.
 #[derive(Debug, PartialEq)]
 struct AgendaFit {
@@ -713,10 +713,10 @@ struct AgendaFit {
     total: f64,
 }
 fn fit_agenda(labels: [f64; 2], items: &[f64], available: f64) -> Option<AgendaFit> {
-    for count in (1..=items.len().min(2)).rev() {
+    for count in (1..=items.len()).rev() {
         let item_width = items[..count].iter().sum::<f64>();
         for (label_index, label_width) in labels.into_iter().enumerate() {
-            for &gap in if label_index == 0 { &[16.0, 12.0][..] } else { &[16.0, 12.0, 8.0][..] } {
+            for &gap in if label_index == 0 { &[16.0, 12.0][..] } else { &[16.0, 12.0, 8.0, 6.0][..] } {
                 let total = label_width + item_width + gap * count as f64;
                 if total <= available {
                     return Some(AgendaFit { short_label: label_index == 1, count, gap, total });
@@ -733,7 +733,7 @@ enum Part {
     Face { provider: String, palette: [[f64; 3]; 2], dark_on_light: bool, rings: Vec<Look>, festival: Festival, age: f64, place: Place, zoom: f64, number: String, low: bool, fit: f64, alpha: f64, empty: bool },
     Rows { palette: [[f64; 3]; 2], lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), low: Vec<bool>, alpha: f64, focus: bool, paler: f64 },
     Dots { chosen: Layout, count: usize, x: f64, y: f64, alpha: f64 },
-    ResetSchedule { label: String, items: Vec<String>, left: f64, across: f64, center: f64, total: f64, widths: Vec<f64>, gap: f64, alpha: f64 },
+    ResetSchedule { label: String, items: Vec<String>, left: f64, across: f64, center: f64, total: f64, widths: Vec<f64>, gap: f64, item_size: f64, alpha: f64 },
     Detail { reading: Reading, updated: String, spin: f64, over: [f64; 2], open: f64, alpha: f64, bottom: f64 },
     Failure(String),
     Handle(f64),
@@ -882,7 +882,7 @@ pub struct Scene<'a> {
     /// The provider in whose light the whole card lies, also when it has no dial. The deep blue has none.
     pub lit: Option<&'a str>,
     /// The one before, and how far the light has gone over from there.
-    pub before: Option<(&'a str, f64)>,
+    pub before: Option<(&'a [(String, f64)], f64)>,
     /// How clearly the dots show, and what lies behind the two buttons of a detail.
     pub dots: f64,
     pub over: [f64; 2],
@@ -1002,10 +1002,23 @@ impl Scene<'_> {
             let mut items = crate::view::reset_schedule(self.readings.iter().filter(|r|self.dials.iter().any(|d|d.provider==r.id)));
             if !items.is_empty() {
                 let measure = |ink: &mut Ink, text: &str,size:f64| (ink.text(text,Font::Text,size).ink.width as f64/scale).ceil();
-                let labels = ["下次重置", "下一次"];
+                let labels = ["周额重置", "周重置"];
                 let label_widths = labels.map(|label| measure(ink,label,11.0));
-                let item_widths: Vec<_> = items.iter().map(|item|measure(ink,item,12.0)).collect();
-                if let Some(fit) = fit_agenda(label_widths, &item_widths, self.across - 2.0 * SIDE) {
+                // Localized dates include a weekday or a full date in some
+                // zones. Measure the actual glyphs and keep each weekly reset
+                // before choosing a more compact but still readable size.
+                let mut best: Option<(AgendaFit, f64, Vec<f64>)> = None;
+                for item_size in [12.0, 11.5, 11.0, 10.5, 10.0] {
+                    let item_widths: Vec<_> = items.iter().map(|item|measure(ink,item,item_size)).collect();
+                    if let Some(fit) = fit_agenda(label_widths, &item_widths, self.across - 2.0 * SIDE) {
+                        let complete = fit.count == items.len();
+                        if best.as_ref().is_none_or(|(old, _, _)| fit.count > old.count) {
+                            best = Some((fit, item_size, item_widths));
+                        }
+                        if complete { break; }
+                    }
+                }
+                if let Some((fit, item_size, item_widths)) = best {
                     let n = usize::from(fit.short_label);
                     let label = labels[n].to_owned();
                     items.truncate(fit.count);
@@ -1013,7 +1026,7 @@ impl Scene<'_> {
                     widths.extend_from_slice(&item_widths[..fit.count]);
                     let center=self.stage-15.0;
                     parts.push((area(self.left+12.0,center-15.0,self.left+self.across-12.0,center+10.0),
-                        Part::ResetSchedule {label,items,left:self.left,across:self.across,center,total:fit.total,widths,gap:fit.gap,alpha:schedule_alpha}));
+                        Part::ResetSchedule {label,items,left:self.left,across:self.across,center,total:fit.total,widths,gap:fit.gap,item_size,alpha:schedule_alpha}));
                 }
             }
         }
@@ -1055,14 +1068,19 @@ impl Scene<'_> {
     fn lights(&self) -> Vec<Light> {
         if self.rings_only { return Vec::new(); }
         let shine = |(dial, pose): (&Dial, &Pose)| {
-            let (reach, strength) = match self.lit {
-                Some(lit) => {
-                    let (from, t) = self.before.unwrap_or((lit, 1.0));
-                    let share = beside(from, &dial.provider) * (1.0 - t) + beside(lit, &dial.provider) * t;
-                    (80.0 + 75.0 * pose.place.scale, 0.46 * share)
-                }
+            let values = |provider: Option<&str>| match provider {
+                Some(lit) => (80.0 + 75.0 * pose.place.scale, 0.46 * beside(lit, &dial.provider)),
                 None => (72.0 + 84.0 * pose.place.scale, BEHIND * pose.presence),
             };
+            let (mut reach, mut strength) = values(self.lit);
+            if let Some((from, t)) = self.before {
+                let (old_reach, old_strength) = from.iter().fold((0.0, 0.0), |(r, s), (provider, weight)| {
+                    let (reach, strength) = values((!provider.is_empty()).then_some(provider.as_str()));
+                    (r + reach * weight, s + strength * weight)
+                });
+                reach = old_reach + (reach - old_reach) * t;
+                strength = old_strength + (strength - old_strength) * t;
+            }
             Light {
                 x: pose.place.x,
                 y: pose.place.y,
@@ -1078,20 +1096,35 @@ impl Scene<'_> {
             let x = lights.iter().zip(self.dials).find(|(_, d)| d.provider == provider).map_or(width * 0.83, |(l, _)| l.x);
             (x, light(provider))
         };
-        if let Some((mut x, mut color)) = self.lit.map(under) {
-            // From one provider to the next, the light goes over instead of jumping.
-            if let Some(((from, old), t)) = self.before.map(|(old, t)| (under(old), t)) {
-                (x, color) = (from + (x - from) * t, mix(old, color, t));
-            }
-            let pool = Light {
+        // The unlit state is a real endpoint as well: no pool. Fade it in/out
+        // without changing the saved glass tint or its wallpaper transmission.
+        let mut pool_share = 0.0;
+        let mut pool_x = 0.0;
+        let mut pool_color = [0.0; 3];
+        let mut add_pool = |provider: &str, weight: f64| {
+            if provider.is_empty() || weight <= 0.0 { return; }
+            let (x, color) = under(provider);
+            pool_share += weight;
+            pool_x += x * weight;
+            for (total, c) in pool_color.iter_mut().zip(color) { *total += c * weight; }
+        };
+        let progress = if let Some((from, t)) = self.before {
+            for (provider, weight) in from { add_pool(provider, weight * (1.0 - t)); }
+            t
+        } else { 1.0 };
+        if let Some(provider) = self.lit { add_pool(provider, progress); }
+        let pool = (pool_share > 0.0).then(|| (
+            pool_x / pool_share, pool_color.map(|c| c / pool_share), POOL * pool_share,
+        ));
+        if let Some((x, color, strength)) = pool {
+            lights.insert(0, Light {
                 x: x * 0.5 + width * 0.25,
                 // High enough to reach behind the dials of a closed card too.
                 y: height * (1.0 - 0.037),
                 reach: (width * 0.95, height + 70.0),
-                strength: POOL,
+                strength,
                 color,
-            };
-            lights.insert(0, pool);
+            });
         }
         lights
     }
@@ -1232,7 +1265,7 @@ impl Scene<'_> {
                     piece.stroke(at(x - 9.0, y), at(x + 9.0, y), 2.0 * scale, chrome, 0.9);
                 }
             }
-            Part::ResetSchedule {label,items,left,across,center,total,widths,gap,alpha} => {
+            Part::ResetSchedule {label,items,left,across,center,total,widths,gap,item_size,alpha} => {
                 piece.stroke(at(left+SIDE,center-14.0),at(left+across-SIDE,center-14.0),0.6*scale,chrome,0.16*alpha);
                 let x=left+(across-total)/2.0;
                 pen.text(label,Font::Text,11.0,MARGIN+x,MARGIN+center,0.0,0.95*alpha,f64::MAX);
@@ -1243,7 +1276,7 @@ impl Scene<'_> {
                         let sep=start-gap/2.0;
                         piece.stroke(at(sep,center-3.5),at(sep,center+3.5),0.8*scale,chrome,0.35*alpha);
                     }
-                    pen.text(item,Font::Text,12.0,MARGIN+start,MARGIN+center,0.0,0.94*alpha,f64::MAX);
+                    pen.text(item,Font::Text,*item_size,MARGIN+start,MARGIN+center,0.0,0.94*alpha,f64::MAX);
                     pen.dye(chrome);
                     start+=widths[i+1]+gap;
                 }
@@ -1527,10 +1560,14 @@ pub struct Letter {
     lines: Vec<(String, Font, f64, f64, f64)>,
     /// Name, left edge and width.
     buttons: Vec<(String, f64, f64)>,
+    /// All wrapped notes are retained; only their viewport is scrolled.
+    scroll: f64,
+    scroll_max: f64,
+    body_bottom: f64,
 }
 
 impl Letter {
-    /// Items that would make it higher than `limit` are left out; the button for all notes has them.
+    /// The sheet keeps its header and buttons visible while long notes scroll.
     pub fn new(title: &str, subtitle: &str, items: &[(String, String)], names: Vec<String>, limit: f64, ink: &mut Ink) -> Self {
         let mut lines = vec![(title.to_owned(), Font::Strong, 20.0, INSET + 11.0, 1.0), (subtitle.to_owned(), Font::Text, 13.5, INSET + 38.0, 0.72)];
         let mut y = INSET + 58.0;
@@ -1543,13 +1580,18 @@ impl Letter {
                     end += 24.0;
                 }
             }
-            if end + 32.0 + BUTTON + INSET > limit {
-                break;
-            }
             lines.extend(item);
             y = end;
         }
-        let height = y + 26.0 + BUTTON + 24.0;
+        let natural = y + 26.0 + BUTTON + 24.0;
+        let overflow = natural > limit;
+        // Leave room for a scrolling hint on short screens. The caller fits the
+        // sheet to the monitor, so this minimum never forces it offscreen.
+        let height = if overflow { limit.max(280.0) } else { natural };
+        let body_bottom = if overflow { height - 24.0 - BUTTON - 36.0 } else { y };
+        let scroll_max = if overflow {
+            (lines.iter().skip(2).map(|line| line.3).fold(0.0, f64::max) - body_bottom).max(0.0)
+        } else { 0.0 };
         // The last button is the one most people want. The first stands apart on the left.
         let mut right = LETTER - INSET + 4.0;
         let count = names.len();
@@ -1565,7 +1607,15 @@ impl Letter {
             })
             .collect();
         buttons.reverse();
-        Self { height, lines, buttons }
+        Self { height, lines, buttons, scroll: 0.0, scroll_max, body_bottom }
+    }
+
+    /// Move through the complete notes in points, without recreating the sheet.
+    pub fn scroll(&mut self, points: f64) -> bool {
+        let next = (self.scroll + points).clamp(0.0, self.scroll_max);
+        let changed = next != self.scroll;
+        self.scroll = next;
+        changed
     }
 
     fn button_y(&self) -> f64 {
@@ -1589,14 +1639,21 @@ impl Letter {
         for (i, (_, left, width)) in self.buttons.iter().enumerate() {
             let at = |x: f64| ((MARGIN + x) * scale, y * scale);
             let is_main = i + 1 == self.buttons.len();
-            let (color, alpha) = if is_main { ([0.18, 0.50, 1.0], 0.92) } else { (WHITE, 0.13) };
-            let color = if hovered == Some(i) { mix(color, WHITE, 0.16) } else { color };
+            let (color, alpha) = if is_main { ([0.10, 0.36, 0.88], 0.96) } else { (WHITE, 0.13) };
+            let color = if hovered == Some(i) { mix(color, WHITE, if is_main { 0.10 } else { 0.16 }) } else { color };
             let alpha = if hovered == Some(i) && !is_main { 0.22 } else { alpha };
             canvas.stroke(at(left + BUTTON / 2.0), at(left + width - BUTTON / 2.0), BUTTON * scale, color, alpha);
         }
         let mut pen = Pen::new(ink);
-        for (text, font, size, middle, alpha) in &self.lines {
+        for (index, (text, font, size, middle, alpha)) in self.lines.iter().enumerate() {
+            let middle = *middle - if index < 2 { 0.0 } else { self.scroll };
+            if index >= 2 && (middle < INSET + 68.0 || middle > self.body_bottom) { continue; }
             pen.text(text, *font, *size, MARGIN + INSET, MARGIN + middle, 0.0, *alpha, LETTER - 2.0 * INSET);
+        }
+        if self.scroll_max > 0.0 {
+            let progress = (100.0 * self.scroll / self.scroll_max).round() as u32;
+            let hint = format!("滚动查看完整日志 · {progress}%");
+            pen.text(&hint, Font::Text, 11.5, MARGIN + INSET, MARGIN + self.body_bottom + 20.0, 0.0, 0.82, LETTER - 2.0 * INSET);
         }
         for (name, left, width) in &self.buttons {
             pen.text(name, Font::Strong, 14.0, MARGIN + left + width / 2.0, y, 0.5, 1.0, f64::MAX);
@@ -1627,7 +1684,20 @@ fn wrapped(text: &str, font: Font, size: f64, limit: f64, ink: &mut Ink) -> Vec<
             lines.push(std::mem::take(&mut line).trim_end().to_owned());
             used = 0.0;
         }
-        if !(line.is_empty() && piece == " ") {
+        if wide > limit {
+            // An exceptionally long URL or code identifier is still readable.
+            for ch in piece.chars() {
+                let mut bytes = [0; 4];
+                let part = ch.encode_utf8(&mut bytes);
+                let n = width(part);
+                if used + n > limit && !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                    used = 0.0;
+                }
+                line.push(ch);
+                used += n;
+            }
+        } else if !(line.is_empty() && piece == " ") {
             line.push_str(&piece);
             used += wide;
         }
@@ -1636,6 +1706,39 @@ fn wrapped(text: &str, font: Font, size: f64, limit: f64, ink: &mut Ink) -> Vec<
         lines.push(line);
     }
     lines
+}
+
+#[cfg(test)]
+mod letter_tests {
+    use super::*;
+
+    struct TestFont;
+    impl Type for TestFont {
+        fn draw(&mut self, line: &[Run], pixels: f64) -> Mask {
+            let width = line.iter().map(|r| r.text.chars().count() as f64 * pixels * r.size).sum::<f64>().ceil().max(1.0) as usize;
+            let height = pixels.ceil().max(1.0) as usize;
+            Mask { width, height, base: height / 2, data: vec![0; width * height] }
+        }
+    }
+
+    #[test]
+    fn long_notes_keep_every_line_and_can_scroll_to_both_ends() {
+        let mut ink = Ink::new(TestFont, 1.0);
+        let items: Vec<_> = (0..35).map(|i| (format!("第{i}项"), "正文".repeat(40))).collect();
+        let mut letter = Letter::new("更新日志", "版本", &items, vec!["好".into()], 320.0, &mut ink);
+        assert_eq!(letter.height, 320.0);
+        assert!(letter.scroll_max > 0.0);
+        assert!(letter.lines.iter().any(|line| line.0 == "第34项"));
+        let last = letter.lines.last().unwrap().3;
+        assert!(letter.scroll(f64::MAX));
+        assert_eq!(last - letter.scroll, letter.body_bottom);
+        assert!(!letter.scroll(72.0));
+        assert!(letter.scroll(-f64::MAX));
+        assert_eq!(letter.scroll, 0.0);
+        assert!(!letter.scroll(-72.0));
+        let token = "x".repeat(150);
+        assert_eq!(wrapped(&token, Font::Text, 14.0, 420.0, &mut ink).concat(), token);
+    }
 }
 
 // ---- Provider marks ----
@@ -1996,7 +2099,10 @@ mod tests {
                     let palette=HashMap::new();
                     let mut scene=Scene{rings_only:false,ring_colors:&palette,readings,dials:&dials,poses:&poses,size:(across,stage),stage,layout,left:0.,across,open_width:layout.open_width(count),is_loose:false,held:None,handle:0.,corner:0.,grows_up:false,from_right:false,detail:None,clarity:1.,is_open:false,focus:Some(0),updated:"",failure:None,is_clock:false,festival:None,age:0.,lit:None,before:None,dots:0.,over:[0.;2],spin:0.};
                     let parts=scene.parts(&mut ink);
-                    assert!(parts.iter().any(|(_,p)|matches!(p,Part::ResetSchedule{total,items,center,..} if *total<=across-2.0*SIDE && items.len()==2 && *center>crate::layout::HEIGHT)));
+                    let expected = crate::view::reset_schedule(readings.iter());
+                    let got = parts.iter().find_map(|(_,part)| if let Part::ResetSchedule{total,items,center,item_size,..}=part { Some((total,items,center,item_size)) } else { None });
+                    assert!(got.is_some_and(|(total,items,center,item_size)| *total<=across-2.0*SIDE && items==&expected && *item_size>=10.0 && *center>crate::layout::HEIGHT), "count={count}, layout={layout:?}, scale={scale}, expected={expected:?}, got={got:?}");
+                    assert_eq!(expected.len(),count);
                     scene.dots=1.;
                     assert!(!scene.parts(&mut ink).iter().any(|(_,p)|matches!(p,Part::ResetSchedule{..})));
                     scene.dots=0.;scene.rings_only=true;scene.stage=crate::view::agenda_height(readings,true);scene.size.1=scene.stage;

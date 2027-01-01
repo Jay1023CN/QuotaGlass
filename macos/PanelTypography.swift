@@ -9,23 +9,25 @@ struct ResetFooterLayout {
     let itemWidths: [Double]
     let gap: Double
     let labelSize = 10.5
-    let itemSize = 11.5
+    let itemSize: Double
 
     var width: Double { labelWidth + itemWidths.reduce(0, +) + gap * Double(items.count) }
 
     static func fit(_ entries: [String], width: Double, measure: (String, Double) -> Double) -> Self? {
-        let entries = Array(entries.prefix(2))
         guard !entries.isEmpty, width > 0 else { return nil }
-        // Preserve both real entries and their full wording first. Shrink the
+        // Preserve all real entries and their full wording first. Shrink the
         // decorative gutters before a shorter heading or a dropped entry.
         for count in stride(from: entries.count, through: 1, by: -1) {
             let items = Array(entries.prefix(count))
-            for label in ["下次重置", "下一次"] {
-                let labelWidth = measure(label, 10.5).rounded(.up)
-                let itemWidths = items.map { measure($0, 11.5).rounded(.up) }
-                let gap = min(16, ((width - labelWidth - itemWidths.reduce(0, +)) / Double(count)).rounded(.down))
-                if gap >= 8 {
-                    return Self(label: label, items: items, labelWidth: labelWidth, itemWidths: itemWidths, gap: gap)
+            // Keep all real timestamps before reducing emphasis or falling back.
+            for itemSize in [11.5,11.0,10.5,10.0] {
+                for label in ["周额重置", "周重置"] {
+                    let labelWidth = measure(label, 10.5).rounded(.up)
+                    let itemWidths = items.map { measure($0, itemSize).rounded(.up) }
+                    let gap = min(16, ((width - labelWidth - itemWidths.reduce(0, +)) / Double(count)).rounded(.down))
+                    if gap >= (itemSize==11.5 ? 8 : 6) {
+                        return Self(label: label, items: items, labelWidth: labelWidth, itemWidths: itemWidths, gap: gap, itemSize:itemSize)
+                    }
                 }
             }
         }

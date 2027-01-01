@@ -3,6 +3,12 @@ export const HOUR=3600000;
 const DAY=24*HOUR;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
+export function budgetPercent(value) {
+ if(!finite(value))return "—";
+ const tenths=Math.round(Math.max(0,value)*10);
+ return tenths%10===0?Math.floor(tenths/10)+'%':Math.floor(tenths/10)+'.'+(tenths%10)+'%';
+}
+
 export function epochMs(v){if(typeof v==='number'&&Number.isFinite(v))return v<1e12?v*1000:v;if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(v)){const t=Date.parse(v);return Number.isFinite(t)?t:null}return null;}
 export function windowOf({id,label,used,reset,duration,at=Date.now()}){const end=epochMs(reset);if(!finite(used)||used<0||used>100||!(end>0)||!finite(at))return null;return{id,label,used,remaining:100-used,resetAt:end,durationMinutes:duration??null,observedAt:at};}
 const bin=x=>Math.floor(x.observedAt/(15*60000));
@@ -28,18 +34,26 @@ export function compactHistory(rows,windows=[]){
  }
  return kept.sort((a,b)=>a.observedAt-b.observedAt).slice(-2000);
 }
-// Treat a partial day as one spending day; do not prorate it to local midnight.
-const weeklyDayBudget=(remaining,anchorAt,deadline)=>remaining/Math.max(1,Math.ceil((deadline-anchorAt)/DAY));
+// Count actual local calendar spending dates, not rolling 24h chunks. The
+// reset date is a spending date unless the reset is exactly at its midnight.
+// Use a UTC ordinal of the *local* date to avoid DST-length days skewing it.
+const localDayOrdinal=t=>{const d=new Date(t);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DAY};
+export const weeklyDaySlots=(anchorAt,deadline)=>Math.max(1,localDayOrdinal(deadline-1)-localDayOrdinal(anchorAt)+1);
+const weeklyDayBudget=(remaining,anchorAt,deadline)=>deadline-anchorAt<=DAY?remaining:remaining/weeklyDaySlots(anchorAt,deadline);
 const weeklyDayReserve=(remaining,anchorAt,deadline,now)=>deadline-now<=DAY?0:remaining-weeklyDayBudget(remaining,anchorAt,deadline);
 export function forecast(window,history,now=Date.now()){
  const r=window.remaining, official=window.resetAt;
  if(official<=now)return {state:'awaiting-reset',remaining:r,deadline:official,eta:null,budgetToday:null};
  // Only the provider-returned reset and current balance may determine the budget.
  const deadline=official, until=(deadline-now)/HOUR;
- if(window.durationMinutes===10080&&window.resetUnknown&&r>0)return {state:'measuring',remaining:r,deadline,conditional:false,eta:null,budgetToday:null};
+ const validWeeklyBudget=!window.resetUnknown&&finite(official)&&finite(r)&&r>=0&&r<=100&&
+   finite(window.observedAt)&&window.observedAt>0&&window.observedAt<=now&&now-window.observedAt<15*60000&&
+   localDayOrdinal(window.observedAt)===localDayOrdinal(now);
+ if(window.durationMinutes===10080&&!validWeeklyBudget&&r!==0&&window.resetUnknown)
+   return {state:'measuring',remaining:r,deadline,conditional:false,eta:null,budgetToday:null};
  const today=new Date(now);today.setHours(24,0,0,0);
- const budgetToday=window.durationMinutes===10080?weeklyDayBudget(r,now,deadline):clamp(r*Math.min(1,(today.getTime()-now)/(deadline-now)),0,r);
- if(r===0)return {state:'empty',remaining:r,deadline,conditional:false,eta:now,budgetToday:0,safeRate:0};
+ const budgetToday=window.durationMinutes===10080?(validWeeklyBudget?weeklyDayBudget(r,now,deadline):null):clamp(r*Math.min(1,(today.getTime()-now)/(deadline-now)),0,r);
+ if(r===0)return {state:'empty',remaining:r,deadline,conditional:false,eta:now,budgetToday:window.durationMinutes===10080?budgetToday:0,safeRate:0};
  if(window.durationMinutes===10080){
   // Weekly percentage is the provider's actual cumulative consumption for this
   // cycle, not a short burst or an assumed midnight balance. An elapsed partial
@@ -98,7 +112,7 @@ export function dailyPace(w, old, history, now, scenario, live) {
  }
  // Horizon changes preserve the actual day anchor; a real balance correction
  // or new account cycle alone starts a fresh baseline.
- const samples=correction?[]:history.filter(x=>x.id===w.id&&
+ const samples=correction?[]:history.filter(x=>x.id===w.id&&(x.durationMinutes==null||x.durationMinutes===10080)&&
    Math.abs(x.resetAt-w.resetAt)<=120000&&finite(x.observedAt)&&x.observedAt>=dayStart&&x.observedAt<w.observedAt&&
    finite(x.used)&&x.used>=0&&x.used<=100).sort((a,b)=>a.observedAt-b.observedAt);
  let begin=0;for(let i=1;i<samples.length;i++)if(samples[i].used<samples[i-1].used)begin=i;

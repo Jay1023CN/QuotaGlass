@@ -23,6 +23,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const MINUTES: usize = 2;
 const FADE: f64 = 0.16;
+const APPEARANCE_TIME: f64 = 0.24;
+
+/// A transient crossfade keeps the exact original glass and drawing at both endpoints.
+struct Appearance {
+    source: Vec<[u8; 4]>,
+    composed: Picture,
+    started: Instant,
+}
+
+struct ZoomMotion {
+    scale: Spring,
+    work: RECT,
+    anchor: Anchor,
+}
+
 /// A light once round a ring, tail included.
 const SWEEP_TIME: f64 = 1.7;
 
@@ -205,6 +220,8 @@ pub struct Panel {
     /// Pixels in a point of the card: the screen's own scale times how large you made the card.
     scale: f64,
     dpi: f64,
+    zoom_motion: Option<ZoomMotion>,
+    appearance: Option<Appearance>,
     /// The provider whose detail shows, also while it closes.
     detail: Option<usize>,
     is_open: bool,
@@ -236,7 +253,7 @@ pub struct Panel {
     over: Option<Hit>,
     /// The provider in whose light the card lies, the one before, and since when it is not.
     lit: Option<String>,
-    before: Option<(String, Instant)>,
+    before: Option<(Vec<(String, f64)>, Instant)>,
     /// How far the arrow of a refresh has turned.
     spin: f64,
     pub focus: Option<usize>,
@@ -332,8 +349,8 @@ impl Content<'_> {
 
     /// Whose light the whole card lies in, if any.
     fn lit(&self) -> Option<String> {
-        let own = self.tint.mood.provider()?;
-        Some(self.look.borrow().lit.clone().filter(|_| self.follows).unwrap_or_else(|| own.to_owned()))
+        self.look.borrow().lit.clone().filter(|_| self.follows)
+            .or_else(|| self.tint.mood.provider().map(str::to_owned))
     }
 
     fn layout(&self) -> Layout {
@@ -388,7 +405,7 @@ impl Panel {
         let now = Instant::now();
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
-            window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
+            window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, zoom_motion: None, appearance: None, detail: None, is_open: false,
             stage: Spring::new(content.stage_height(pinned), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, landing_screen: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
@@ -396,6 +413,7 @@ impl Panel {
             clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None, still: None, drawn_at: now,
             picture: None, shown: (0, 0, 0.0), sky: None,
         };
+        panel.follow_light(content, true);
         panel.notice(content);
         let seen = content.seen.borrow();
         let more = |h: &Hand| h.remaining.unwrap_or(0.0) - seen.get(&h.id).unwrap_or(&100.0) >= 5.0;
@@ -470,7 +488,21 @@ impl Panel {
     fn follow_light(&mut self, content: &Content, at_once: bool) {
         let lit = content.lit();
         if lit != self.lit {
-            self.before = self.lit.take().filter(|_| !at_once && lit.is_some()).map(|old| (old, Instant::now()));
+            self.before = if at_once || reduce_motion() {
+                None
+            } else {
+                let now = Instant::now();
+                // Retarget the currently displayed mixture, including the unlit
+                // material. An uninterrupted animation, reversal and even a
+                // rapid A→B→C switch take the exact same render path.
+                let target = self.lit.take().unwrap_or_default();
+                let (source, progress) = if let Some((old, since)) = self.before.take() {
+                    let elapsed = (since.elapsed().as_secs_f64() / GO_OVER).clamp(0.0, 1.0);
+                    (Some(old), 1.0 - (1.0 - elapsed).powi(3))
+                } else { (None, 1.0) };
+                let source = crate::motion::retarget_light(source, target, progress);
+                Some((source, now))
+            };
             self.lit = lit;
         }
     }
@@ -552,6 +584,7 @@ impl Panel {
 
     /// The button went down on bare glass.
     pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen, rings_only: bool) {
+        self.zoom_motion = None;
         // Caught on its way, it is in the hand already.
         let is_moving = self.slide.take().is_some();
         self.landing_screen = None;
@@ -564,6 +597,7 @@ impl Panel {
 
     /// The button went down on the free corner.
     pub fn stretch(&mut self, at: POINT, screen: &Screen) {
+        self.zoom_motion = None;
         self.stretch = Some(Stretch { start: at, width: self.size().0, zoom: self.zoom() });
         self.look_around(screen);
     }
@@ -574,7 +608,11 @@ impl Panel {
 
     /// Make the whole card larger or smaller around its anchor.
     pub fn resize(&mut self, zoom: f64) {
-        let scale = self.dpi * zoom;
+        self.zoom_motion = None;
+        self.set_scale(self.dpi * zoom);
+    }
+
+    fn set_scale(&mut self, scale: f64) {
         if scale != self.scale {
             self.scale = scale;
             if let Some(ink) = &mut self.ink {
@@ -583,6 +621,69 @@ impl Panel {
             self.renew();
             self.move_on();
         }
+    }
+
+    /// Retarget the actual rendered scale, leaving direct drag and monitor-DPI changes immediate.
+    pub fn animate_zoom_on(&mut self, screen: &Screen, zoom: f64, content: &Content) {
+        if reduce_motion() || self.dpi != screen.scale || self.is_held() {
+            self.fit_on(screen, zoom, content);
+            return;
+        }
+        let target = screen.scale * content.zoom_on(screen, zoom);
+        if target == self.scale && self.zoom_motion.is_none() { return; }
+        // Capture the region at the largest scale once while the menu excludes itself
+        // from capture; the following frames sample that same material in screen coordinates.
+        if !(self.pinned && content.rings_only) && target > self.scale {
+            let (width, height) = content.largest();
+            let Anchor { x, y, from_right, grows_up } = self.anchor;
+            let left = if from_right { x - (width * target).round() as i32 } else { x };
+            let top = if grows_up { y - (height * target).round() as i32 } else { y };
+            self.look((left, top), (width, height), target, true);
+        }
+        let mut motion = self.zoom_motion.take().unwrap_or_else(|| ZoomMotion {
+            scale: Spring::new(self.scale, 31.0), work: screen.work, anchor: self.anchor,
+        });
+        motion.scale.target = target;
+        motion.work = screen.work;
+        self.zoom_motion = Some(motion);
+        self.move_on();
+    }
+
+    fn step_zoom(&mut self, seconds: f64, still: bool) -> bool {
+        let Some(mut motion) = self.zoom_motion.take() else { return false };
+        if still { motion.scale.settle(); } else { motion.scale.step(seconds); }
+        self.set_scale(motion.scale.value);
+        self.anchor = motion.anchor;
+        let RECT { left, top, right, bottom } = self.frame();
+        let work = motion.work;
+        self.stand_at((left.min(work.right - (right - left)).max(work.left),
+            top.min(work.bottom - (bottom - top)).max(work.top)));
+        let moving = !motion.scale.is_resting();
+        if moving {
+            self.zoom_motion = Some(motion);
+        } else {
+            // Re-evaluate the final sampling region once, not during each resized frame.
+            // A subsequent wallpaper capture will correct the region at its normal idle cadence.
+            self.renew();
+        }
+        moving
+    }
+
+    /// Retain the last displayed drawing before a setting changes. The source may have been
+    /// discarded at idle; rebuilding it on this explicit click is the only extra work at rest.
+    pub fn begin_appearance_change(&mut self, content: &Content) {
+        if reduce_motion() { self.appearance = None; return; }
+        if self.appearance.is_none() && self.picture.is_none() {
+            self.renew();
+            self.draw(content);
+        }
+        let current = self.appearance.as_ref().map(|fade| &fade.composed).or(self.picture.as_ref());
+        let Some(current) = current else { return };
+        let Some(mut composed) = Picture::new(current.width, current.height) else { return };
+        let source = current.pixels().to_vec();
+        composed.pixels_mut().copy_from_slice(&source);
+        self.appearance = Some(Appearance { source, composed, started: Instant::now() });
+        self.move_on();
     }
 
     /// Something follows the pointer, or will once it moves.
@@ -1017,6 +1118,8 @@ impl Panel {
         }
         let is_clock = self.clock_until.is_some();
         let mut moving = is_clock || self.alpha() < 1.0;
+        moving |= self.step_zoom(seconds, still);
+        moving |= self.appearance.is_some();
         moving |= self.arrange(content, seconds);
         moving |= self.slide_on(seconds);
         // Ctrl can be pressed or released without a mouse move. Re-evaluate the
@@ -1263,7 +1366,7 @@ impl Panel {
             place: placed(self.movers.get(&d.provider).map_or_else(|| layout::place(Layout::Ring, 0, 1, 1, 0.0, Dress::default()), Mover::place)),
         };
         let held = self.grab.as_ref().filter(|g| g.is_drag);
-        let lit = content.lit().map(|own| self.lit.clone().unwrap_or(own));
+        let lit = self.lit.clone().or_else(|| content.lit());
         use_scene(Scene {
             rings_only: self.pinned && content.rings_only,
             ring_colors: content.ring_colors,
@@ -1293,7 +1396,7 @@ impl Panel {
             lit: lit.as_deref(),
             before: self.before.as_ref().map(|(old, since)| {
                 let left = 1.0 - (since.elapsed().as_secs_f64() / GO_OVER).min(1.0);
-                (old.as_str(), 1.0 - left * left * left)
+                (old.as_slice(), 1.0 - left * left * left)
             }),
             dots: self.value("dots", "").unwrap_or(0.0).clamp(0.0, 1.0),
             over: ["refresh", "more"].map(|b| self.value("over", b).unwrap_or(0.0).clamp(0.0, 1.0)),
@@ -1304,6 +1407,7 @@ impl Panel {
 
     /// Put the present moment on screen, drawing only what changed.
     pub fn draw(&mut self, content: &Content) {
+        self.follow_light(content, false);
         let size = self.size();
         let (width, height) = pixel_size(size, self.scale);
         let margin = self.pixels(MARGIN);
@@ -1341,7 +1445,24 @@ impl Panel {
         });
         (self.ink, self.sheet) = (Some(ink), sheet);
 
-        if touched.is_some() || place != self.shown {
+        let mut touched = touched;
+        let mut did_fade = false;
+        if let Some(fade) = &mut self.appearance {
+            let progress = (fade.started.elapsed().as_secs_f64() / APPEARANCE_TIME).min(1.0);
+            let same = (fade.composed.width, fade.composed.height) == (width, height);
+            if progress < 1.0 && same && !reduce_motion() {
+                crate::motion::blend_pixels(&fade.source, picture.pixels(), fade.composed.pixels_mut(), progress);
+                present(self.window, &fade.composed, place.0, place.1, place.2,
+                    Some(Area { left: 0, top: 0, right: width, bottom: height }));
+                (self.shown, self.drawn_at) = (place, Instant::now());
+                did_fade = true;
+            } else {
+                // Do not leave a ghost of the previous geometry, or skip the final unblended frame.
+                self.appearance = None;
+                touched = Some(Area { left: 0, top: 0, right: width, bottom: height });
+            }
+        }
+        if !did_fade && (touched.is_some() || place != self.shown) {
             present(self.window, &picture, place.0, place.1, place.2, touched);
             (self.shown, self.drawn_at) = (place, Instant::now());
         }

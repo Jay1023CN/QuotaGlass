@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { forecast, HOUR } from '../src/core.mjs';
+import { forecast, weeklyDaySlots, HOUR } from '../src/core.mjs';
 import { announcementScenario, parseAnnouncement, announcementObservation } from '../src/resets.mjs';
 const now=Date.parse('2026-12-27T13:22:00Z');
 const at=Date.parse('2026-12-28T00:00:00Z'); // Beijing 08:00, PST Dec27 16:00
@@ -16,9 +16,9 @@ test('announced horizon is display only, not actual account reset or remaining',
  assert.equal(hint.superseded,false);
  assert.equal(p.windows[0].remaining,86);
  assert.equal(plan.deadline,reset);
- // The confirmed budget uses remaining whole-day slots, independent of local time zone;
+ // The confirmed budget uses actual local spending dates;
  // the public schedule never changes the official balance or deadline.
- const expected=86/Math.max(1,Math.ceil((reset-now)/(24*HOUR)));
+ const expected=86/weeklyDaySlots(now,reset);
  assert.ok(Math.abs(plan.budgetToday-expected)<1e-9);
  assert.equal(plan.conditional,false);
 });

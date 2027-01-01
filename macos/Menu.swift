@@ -15,7 +15,9 @@ final class PictureRow: NSView, MenuLine {
     /// As far in as the system's own lines are marked.
     static let inset = 10.0
     private let name: String, choices: [Choice], picture: Double
-    private var hovered: Int?, pressed: Int?
+    private var hovered: Int? { didSet { if hovered != oldValue { runFeedback() } } }
+    private var pressed: Int? { didSet { if pressed != oldValue { runFeedback() } } }
+    private var feedback: [Int: Spring] = [:]
     /// The choice the arrow keys are at.
     private var cursor: Int?
     /// Where the light under the chosen one is.
@@ -24,7 +26,7 @@ final class PictureRow: NSView, MenuLine {
     private var lastFrame = 0.0
     private var appeared = 0.0
     /// The second half of a double click that turned the page is not meant for what came up under it.
-    private var isFresh: Bool { CACurrentMediaTime() - appeared < 0.3 }
+    private func isFresh(_ event: NSEvent) -> Bool { !MenuInteraction.acceptsClick(count: event.clickCount, age: CACurrentMediaTime() - appeared) }
     private lazy var parts: [Part] = choices.indices.map { Part(row: self, index: $0) }
 
     init(_ name: String, picture: Double, _ choices: [Choice]) {
@@ -71,8 +73,9 @@ final class PictureRow: NSView, MenuLine {
         }
         for (index, choice) in choices.enumerated() {
             let area = cell(Double(index)), isOn = index == on
-            if index == cursor || index == hovered && !isOn {
-                light.withAlphaComponent(index == pressed ? 0.13 : 0.08).setFill()
+            let glow = max(0, feedback[index]?.value ?? 0)
+            if index == cursor || glow > 0.001 {
+                light.withAlphaComponent(index == cursor ? max(0.08, glow) : glow).setFill()
                 NSBezierPath(roundedRect: area, xRadius: 10, yRadius: 10).fill()
             }
             if index == cursor {
@@ -94,7 +97,11 @@ final class PictureRow: NSView, MenuLine {
 
     // MARK: Choosing
 
-    func update() { needsDisplay = true }
+    func update() {
+        if let selected = choices.firstIndex(where: { $0.isOn() }) { plate.target = Double(selected) }
+        runFeedback()
+        needsDisplay = true
+    }
 
     fileprivate func choose(_ index: Int) {
         choices[index].choose()
@@ -102,8 +109,22 @@ final class PictureRow: NSView, MenuLine {
         (window as? MenuPanel)?.refresh()
         needsDisplay = true
         NSAccessibility.post(element: parts[index], notification: .valueChanged)
-        plate.target = Double(index)
-        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return plate.settle() }
+        if let selected = choices.firstIndex(where: { $0.isOn() }) { plate.target = Double(selected) }
+        runFeedback()
+    }
+
+    private func runFeedback() {
+        for index in choices.indices {
+            var value = feedback[index] ?? Spring(0, speed: 40)
+            value.target = index == pressed ? 0.13 : index == hovered && !choices[index].isOn() ? 0.08 : 0
+            feedback[index] = value
+        }
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            plate.settle()
+            for index in feedback.keys { feedback[index]?.settle() }
+            needsDisplay = true
+            return stop()
+        }
         guard frames == nil else { return }
         lastFrame = CACurrentMediaTime()
         let link = displayLink(target: self, selector: #selector(frame(_:)))
@@ -112,10 +133,15 @@ final class PictureRow: NSView, MenuLine {
     }
 
     @objc private func frame(_ link: CADisplayLink) {
-        plate.step(min(1.0 / 20, max(0, link.timestamp - lastFrame)))
+        let seconds = min(1.0 / 20, max(0, link.timestamp - lastFrame))
         lastFrame = link.timestamp
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if still { plate.settle() } else { plate.step(seconds) }
+        for index in feedback.keys {
+            if still { feedback[index]?.settle() } else { feedback[index]?.step(seconds) }
+        }
         needsDisplay = true
-        if plate.isResting { stop() }
+        if plate.isResting && feedback.values.allSatisfy(\.isResting) { stop() }
     }
 
     private func stop() {
@@ -129,6 +155,7 @@ final class PictureRow: NSView, MenuLine {
         if window == nil {
             stop()
             (hovered, pressed, cursor) = (nil, nil, nil)
+            feedback = [:]
         }
         plate = Spring(Double(choices.firstIndex { $0.isOn() } ?? 0), speed: 24)
     }
@@ -160,7 +187,7 @@ final class PictureRow: NSView, MenuLine {
         hover(event)
         pressed = nil
         needsDisplay = true
-        if let hovered, !isFresh { choose(hovered) }
+        if let hovered, !isFresh(event) { choose(hovered) }
     }
     /// The same with the right button held since it opened the menu.
     override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
@@ -195,6 +222,7 @@ final class PictureRow: NSView, MenuLine {
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
     override func accessibilityLabel() -> String? { name }
     override func accessibilityChildren() -> [Any]? { parts }
+    override func isAccessibilityEnabled() -> Bool { window != nil && !choices.isEmpty }
 
     private final class Part: NSAccessibilityElement {
         private weak var row: PictureRow?
@@ -209,14 +237,17 @@ final class PictureRow: NSView, MenuLine {
             setAccessibilityLabel(row.choices[index].title)
         }
 
+        override func isAccessibilityElement() -> Bool { true }
+        override func isAccessibilityEnabled() -> Bool { row?.isAccessibilityEnabled() == true }
         override func accessibilityValue() -> Any? { row?.choices[index].isOn() == true ? 1 : 0 }
         override func accessibilityFrame() -> NSRect {
             guard let row, let window = row.window else { return .zero }
             return window.convertToScreen(row.convert(row.cell(Double(index)), to: nil))
         }
         override func accessibilityPerformPress() -> Bool {
-            row?.choose(index)
-            return row != nil
+            guard let row, isAccessibilityEnabled() else { return false }
+            row.choose(index)
+            return true
         }
     }
 }
@@ -261,17 +292,30 @@ class WordRow: NSView, MenuLine {
     private var isLit = false { didSet { if isLit != oldValue { shine() } } }
     private var isPressed = false { didSet { if isPressed != oldValue { shine() } } }
 
-    private func shine() { lamp.alphaValue = isLit && isEnabled ? (isPressed ? 0.2 : 0.12) : 0 }
+    private func shine() {
+        let target = isLit && isEnabled ? (isPressed ? 0.2 : 0.12) : 0
+        let from = lamp.layer?.presentation()?.opacity ?? Float(lamp.alphaValue)
+        lamp.layer?.removeAnimation(forKey: "menuHighlight")
+        lamp.alphaValue = target
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let move = CABasicAnimation(keyPath: "opacity")
+        move.fromValue = from
+        move.toValue = target
+        move.duration = isPressed ? 0.10 : 0.16
+        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        lamp.layer?.add(move, forKey: "menuHighlight")
+    }
 
     /// The line that led to the page one comes back from is still lit, and goes out while one looks.
     func glowOut() {
-        guard !isLit else { return }
-        lamp.alphaValue = 0.16
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.7
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            lamp.animator().alphaValue = 0
-        }
+        guard !isLit, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        lamp.layer?.removeAnimation(forKey: "menuHighlight")
+        let move = CABasicAnimation(keyPath: "opacity")
+        move.fromValue = 0.16
+        move.toValue = 0
+        move.duration = 0.22
+        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        lamp.layer?.add(move, forKey: "menuHighlight")
     }
 
     init() {
@@ -329,7 +373,7 @@ class WordRow: NSView, MenuLine {
     override func mouseUp(with event: NSEvent) {
         isPressed = false
         // The second half of a double click that turned the page is not meant for what came up under it.
-        guard isEnabled, isInside(event), CACurrentMediaTime() - appeared > 0.3 else { return }
+        guard isEnabled, isInside(event), MenuInteraction.acceptsClick(count: event.clickCount, age: CACurrentMediaTime() - appeared) else { return }
         perform()
     }
     override func keyDown(with event: NSEvent) {
@@ -408,7 +452,7 @@ final class ActionRow: WordRow {
     }
 
     override func keyDown(with event: NSEvent) {
-        if way == .forward, event.keyCode == 124 { perform() } else { super.keyDown(with: event) }
+        if way == .forward, event.keyCode == 124, isEnabled { perform() } else { super.keyDown(with: event) }
     }
 }
 
@@ -443,7 +487,14 @@ final class SwitchRow: WordRow {
     override func update() {
         let state: NSControl.StateValue = isOn() ? .on : .off
         if control.state != state {
-            if window == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { control.state = state } else { control.animator().state = state }
+            if window == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { control.state = state }
+            else {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.18
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    control.animator().state = state
+                }
+            }
         }
         control.isEnabled = isEnabled
         put(title, room: control.frame.minX - PictureRow.inset - 14)
@@ -451,6 +502,23 @@ final class SwitchRow: WordRow {
 
     override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
     override func accessibilityValue() -> Any? { isOn() ? 1 : 0 }
+}
+
+/// Secondary explanatory copy, not a disabled menu command.
+final class NoteRow: NSView {
+    init(_ text: String) {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        let width = PictureRow.width - 2 * (PictureRow.inset + 6)
+        label.preferredMaxLayoutWidth = width
+        let height = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1000)).height ?? 40
+        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: ceil(height) + 9))
+        label.frame = NSRect(x: PictureRow.inset + 6, y: 5, width: width, height: ceil(height))
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 }
 
 /// A thin line between two groups.
@@ -514,6 +582,7 @@ private final class MenuStage: NSView {
     private var tall: Spring
     private var frames: CADisplayLink?
     private var hovered: NSView?
+    private var scrollOffset = 0.0
     /// The last thing that moved was a key, so the pointer does not count until it moves again.
     private var isByKeys = false
     var onHeight: (() -> Void)?
@@ -568,6 +637,7 @@ private final class MenuStage: NSView {
             (page == 0 ? under : self).addSubview(next)
         }
         (hovered, at) = (nil, page)
+        scrollOffset = 0
         window?.makeFirstResponder(self)
         if page == 0 { (pages[0]?.rows.first { ($0 as? ActionRow)?.way == .forward } as? ActionRow)?.glowOut() }
         if isByKeys, let stop = pages[page]?.rows.first(where: { page == 0 ? ($0 as? ActionRow)?.way == .forward : $0.acceptsFirstResponder }) {
@@ -582,7 +652,23 @@ private final class MenuStage: NSView {
     /// Everything says what it is now. Lines that came or went do so with the page growing or shrinking around them.
     func refresh() {
         // Another background was chosen: it changes with the card.
-        shade.colors = colors().map(\.cgColor)
+        let next = colors().map(\.cgColor)
+        if let previous = shade.colors as? [CGColor], previous != next {
+            let from = shade.presentation()?.colors ?? previous
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            shade.colors = next
+            CATransaction.commit()
+            shade.removeAnimation(forKey: "menuColor")
+            if !isStill {
+                let move = CABasicAnimation(keyPath: "colors")
+                move.fromValue = from
+                move.toValue = next
+                move.duration = 0.24
+                move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                shade.add(move, forKey: "menuColor")
+            }
+        }
         guard let now = pages[at] else { return }
         for case let row as MenuLine in now.rows { row.update() }
         guard turn.isResting else { return }
@@ -616,24 +702,25 @@ private final class MenuStage: NSView {
 
     @objc private func frame(_ link: CADisplayLink) {
         let seconds = min(1.0 / 30, max(0, link.targetTimestamp - link.timestamp)) * MenuPanel.pace
-        turn.step(seconds)
-        tall.step(seconds)
+        if isStill { turn.settle(); tall.settle() }
+        else { turn.step(seconds); tall.step(seconds) }
         arrange()
     }
 
     private func arrange() {
         let share = turn.value, width = bounds.width
+        scrollOffset = max(0, min(scrollOffset, height - bounds.height))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shade.frame = NSRect(x: 0, y: 0, width: width, height: height)
         if let main = pages[0] {
-            main.setFrameOrigin(NSPoint(x: -width * 0.3 * share, y: 0))
+            main.setFrameOrigin(NSPoint(x: -width * 0.3 * share, y: -scrollOffset))
             // Both are written on the same glass, so the one below ends where the other begins.
-            under.frame = NSRect(x: 0, y: 0, width: width * (1 - share), height: main.frame.height)
+            under.frame = NSRect(x: 0, y: 0, width: width * (1 - share), height: min(main.frame.height, bounds.height))
             under.alphaValue = max(0, 1 - share * 1.1)
         }
         if let more = pages[1] {
-            more.setFrameOrigin(NSPoint(x: width * (1 - share), y: 0))
+            more.setFrameOrigin(NSPoint(x: width * (1 - share), y: -scrollOffset))
             more.alphaValue = min(1, share * 2.5)
         }
         CATransaction.commit()
@@ -667,7 +754,9 @@ private final class MenuStage: NSView {
         let point = convert(place, from: nil)
         guard bounds.contains(point), let page = pages[at] else { return nil }
         // Pages move sideways, so what is at this height is what will be under the pointer.
-        return page.rows.first { $0.acceptsFirstResponder && point.y >= $0.frame.minY && point.y < $0.frame.maxY }
+        return page.rows.first {
+            $0.acceptsFirstResponder && point.y + scrollOffset >= $0.frame.minY && point.y + scrollOffset < $0.frame.maxY
+        }
     }
 
     private func point(at place: NSPoint, with event: NSEvent?) {
@@ -695,6 +784,12 @@ private final class MenuStage: NSView {
     override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
     override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
 
+    override func scrollWheel(with event: NSEvent) {
+        guard height > bounds.height else { return }
+        scrollOffset = max(0, min(height - bounds.height, scrollOffset - event.scrollingDeltaY))
+        arrange()
+    }
+
     // MARK: Keys
 
     /// Whatever the line with the keys has no use for.
@@ -720,11 +815,17 @@ private final class MenuStage: NSView {
         hovered?.mouseExited(with: NSEvent())
         hovered = nil
         let next = now.map { ($0 + step + stops.count) % stops.count } ?? (step > 0 ? 0 : stops.count - 1)
-        window?.makeFirstResponder(stops[next])
+        let row = stops[next]
+        if row.frame.minY < scrollOffset { scrollOffset = row.frame.minY }
+        else if row.frame.maxY > scrollOffset + bounds.height { scrollOffset = row.frame.maxY - bounds.height }
+        arrange()
+        window?.makeFirstResponder(row)
         NSAccessibility.post(element: stops[next], notification: .focusedUIElementChanged)
     }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityChildren() -> [Any]? { pages[at]?.rows ?? [] }
 }
 
 /// The menu: one piece of glass like the card's. The system's own menu can only swap its lines, never move them.
@@ -735,11 +836,16 @@ final class MenuPanel: NSPanel {
     static let pace = { $0 > 0 ? $0 : 1 }(UserDefaults.standard.double(forKey: "menuPace"))
     private static let margin = 40.0
     private let stage: MenuStage, pane: NSView
-    /// The glass keeps this edge: the lower one when it stands on top of the card.
-    private var edge = 0.0, standsOnCard = false
+    private var anchor: MenuAnchor?
+    private var openingPointer: NSPoint?
+    private var openingDragged = false
     private var monitors: [Any] = []
     private var clock: Timer?
-    private var isClosing = false
+    private(set) var isClosing = false
+    private var visibility = Spring(0, speed: 38)
+    private var entranceFrames: CADisplayLink?
+    private var entranceTime = 0.0
+    private var closingAction: (() -> Void)?
     private var onClose: (() -> Void)?
 
     init(_ pages: [() -> [NSView?]], colors: @escaping () -> [NSColor]) {
@@ -758,6 +864,8 @@ final class MenuPanel: NSPanel {
         stage.onCancel = { [weak self] in self?.close(then: nil) }
     }
 
+    deinit { entranceFrames?.invalidate() }
+
     /// Room for every page.
     var size: NSSize { NSSize(width: PictureRow.width, height: stage.tallest) }
 
@@ -765,6 +873,13 @@ final class MenuPanel: NSPanel {
     func refresh() { stage.refresh() }
 
     override var canBecomeKey: Bool { true }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53 { return close(then: nil) }
+        if isClosing { return }
+        if [.rightMouseDown, .leftMouseDown].contains(event.type) { openingPointer = nil }
+        if !acceptOpeningRelease(event) { return }
+        super.sendEvent(event)
+    }
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 
     /// Something else took the keys: another window, or another app.
@@ -777,36 +892,67 @@ final class MenuPanel: NSPanel {
     }
 
     private func fit() {
-        let height = stage.height, whole = max(stage.tallest, height), margin = Self.margin
-        let bottom = standsOnCard ? edge : edge - whole
-        let needed = NSRect(x: frame.minX, y: bottom - margin, width: PictureRow.width + margin * 2, height: whole + margin * 2)
+        guard let anchor else { return }
+        let whole = min(max(stage.tallest, stage.height), anchor.room.height)
+        let height = min(stage.height, anchor.room.height), width = min(PictureRow.width, anchor.room.width), margin = Self.margin
+        let top = anchor.top(for: height)
+        let progress = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : visibility.value
+        let shownTop = anchor.animatedTop(for: height, progress: progress)
+        let needed = NSRect(x: anchor.x - margin, y: top - whole - margin, width: width + margin * 2, height: whole + margin * 2)
         if needed != frame { setFrame(needed, display: false) }
-        let place = NSRect(x: margin, y: margin + (standsOnCard ? whole - height : 0), width: PictureRow.width, height: height)
+        let place = NSRect(x: margin, y: margin + top - shownTop, width: width, height: height)
         if pane.frame != place { pane.frame = place }
     }
 
-    /// `corner` is the upper left one of a menu as large as `size`.
-    func open(at corner: NSPoint, onCard: Bool, then done: @escaping () -> Void) {
-        standsOnCard = onCard
-        edge = onCard ? corner.y - size.height : corner.y
+    /// The menu appears at the actual click. The nearest fitting screen edge
+    /// anchors its opening and its later page-height changes.
+    func open(at pointer: NSPoint, in room: NSRect, forceDown: Bool, then done: @escaping () -> Void) {
+        anchor = MenuAnchor(pointer: pointer, size: size, room: room, forceDown: forceDown)
+        openingPointer = pointer
+        openingDragged = false
         onClose = done
-        setFrameOrigin(NSPoint(x: corner.x - Self.margin, y: 0))
+        visibility = Spring(0, speed: 38)
         fit()
-        let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let home = frame
         alphaValue = 0
-        // It comes out from under the card.
-        if !isStill { setFrameOrigin(NSPoint(x: home.minX, y: home.minY + (onCard ? -8 : 8))) }
         makeKeyAndOrderFront(nil)
         makeFirstResponder(stage)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = isStill ? 0.01 : 0.2 / Self.pace
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
-            animator().alphaValue = 1
-            if !isStill { animator().setFrame(home, display: false) }
+        animateVisibility(to: 1)
+        startListening()
+    }
+
+    /// Do not activate a row on the stationary mouse-up that originally opened
+    /// the context menu (especially a menu flipped upward over the pointer).
+    private func acceptOpeningRelease(_ event: NSEvent) -> Bool {
+        guard let openingPointer else { return true }
+        if [.rightMouseDragged, .leftMouseDragged].contains(event.type) {
+            let current = NSEvent.mouseLocation
+            openingDragged = openingDragged || hypot(current.x - openingPointer.x, current.y - openingPointer.y) > 5
         }
+        if [.rightMouseUp, .leftMouseUp].contains(event.type) {
+            self.openingPointer = nil
+            return openingDragged
+        }
+        return true
+    }
+
+    /// A second deliberate right-click can reverse a pure dismissal, but not a command
+    /// already committed from a row (such as Exit or opening the update dialog).
+    func reopenIfClosing() -> Bool {
+        guard isClosing, closingAction == nil else { return false }
+        isClosing = false
+        ignoresMouseEvents = false
+        openingPointer = NSEvent.mouseLocation
+        openingDragged = false
+        makeKeyAndOrderFront(nil)
+        animateVisibility(to: 1)
+        startListening()
+        return true
+    }
+
+    private func startListening() {
         listen()
         // What is going on shows in the lines while they are being looked at.
+        clock?.invalidate()
         clock = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.stage.tick() }
     }
 
@@ -828,13 +974,15 @@ final class MenuPanel: NSPanel {
                     timestamp: event.timestamp, windowNumber: windowNumber, context: nil, eventNumber: event.eventNumber,
                     clickCount: event.clickCount, pressure: event.pressure
                 ) else { return event }
+                guard acceptOpeningRelease(event) else { return event }
                 if [.rightMouseUp, .leftMouseUp].contains(event.type) { stage.mouseUp(with: here) } else { stage.mouseDragged(with: here) }
                 return event
             },
         ].compactMap { $0 }
     }
 
-    /// Done with at once, even while it is still fading.
+    /// The panel keeps its owner until the fade finishes; a rapid repeated click never
+    /// leaves a second fading window on screen.
     func close(then action: (() -> Void)?) {
         guard !isClosing else { return }
         isClosing = true
@@ -842,30 +990,48 @@ final class MenuPanel: NSPanel {
         monitors = []
         clock?.invalidate()
         ignoresMouseEvents = true
-        let done = onClose
+        closingAction = action
+        animateVisibility(to: 0)
+    }
+
+    private func animateVisibility(to target: Double) {
+        visibility.target = target
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            visibility.settle()
+            return finishVisibilityFrame()
+        }
+        guard entranceFrames == nil else { return }
+        entranceTime = CACurrentMediaTime()
+        // A window-associated display link advances both opacity and position from
+        // their actual current value, including a close during entrance.
+        let link = stage.displayLink(target: self, selector: #selector(visibilityFrame(_:)))
+        link.add(to: .main, forMode: .common)
+        entranceFrames = link
+    }
+
+    @objc private func visibilityFrame(_ link: CADisplayLink) {
+        let elapsed = min(1.0 / 20, max(0, link.timestamp - entranceTime)) * Self.pace
+        entranceTime = link.timestamp
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { visibility.settle() }
+        else { MenuInteraction.advanceVisibility(&visibility, elapsed: elapsed) }
+        finishVisibilityFrame()
+    }
+
+    private func finishVisibilityFrame() {
+        alphaValue = min(1, max(0, visibility.value))
+        fit()
+        guard visibility.isResting else { return }
+        entranceFrames?.invalidate()
+        entranceFrames = nil
+        guard isClosing else { return }
+        orderOut(nil)
+        let done = onClose, action = closingAction
         onClose = nil
+        closingAction = nil
         done?()
-        fade(to: 0, duration: 0.14 / Self.pace) { [self] in orderOut(nil) }
         if let action { DispatchQueue.main.async(execute: action) }
     }
-}
 
-/// Where the menu goes so the card stays in sight while its look is chosen: beside it, on whichever side is nearest to the pointer.
-/// Returns the menu's top left corner, or nothing if there is no room anywhere.
-func menuPlace(_ size: NSSize, beside card: NSRect, pointer: NSPoint, in room: NSRect) -> NSPoint? {
-    let gap = 12.0
-    guard size.height <= room.height, size.width <= room.width else { return nil }
-    let x = max(room.minX, min(pointer.x - size.width / 2, room.maxX - size.width))
-    let top = max(room.minY + size.height, min(card.maxY, room.maxY))
-    let places = [
-        NSPoint(x: x, y: card.minY - gap), NSPoint(x: card.maxX + gap, y: top),
-        NSPoint(x: card.minX - gap - size.width, y: top), NSPoint(x: x, y: card.maxY + gap + size.height),
-    ].filter { room.insetBy(dx: -1, dy: -1).contains(NSRect(x: $0.x, y: $0.y - size.height, width: size.width, height: size.height)) }
-    func far(_ place: NSPoint) -> Double {
-        let across = max(0, place.x - pointer.x, pointer.x - place.x - size.width)
-        return hypot(across, max(0, pointer.y - place.y, place.y - size.height - pointer.y))
-    }
-    return places.min { far($0) < far($1) }
 }
 
 // MARK: Pictures

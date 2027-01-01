@@ -10,8 +10,8 @@ import Foundation
         func range(_ time:Double) -> String? {
             scheduleText(now+40*hour, precision:"by", estimate:rangeStart, through:finish, now:time, calendar:utc)
         }
-        precondition(range(now) == "明早8:00–13:30（推算）")
-        precondition(range(rangeStart+hour) == "8:00–13:30（推算）")
+        precondition(range(now) == "明天 8:00–13:30（推算）")
+        precondition(range(rangeStart+hour) == "今天 8:00–13:30（推算）")
         precondition(range(finish) == nil)
         func window(_ id:String, _ hours:Double, _ period:Int, observation:Double?=nil, unknown:Bool=false, group:String?=nil)->[String:Any] {
             var w:[String:Any] = ["id":id,"label":"window","remaining":50,"resetAt":now+hours*hour,"observedAt":observation ?? now,"durationMinutes":period,"resetUnknown":unknown]
@@ -29,19 +29,19 @@ import Foundation
         let week=window("w",48,10080), short=window("h",10.5,300)
         let codex=try provider("codex",[week],global:true,at:8)
         let claude=try provider("claude",[week,short])
-        let anti=try provider("antigravity",[window("lower",1,300,group:"Claude and GPT models"),window("upper",18,300,group:"Gemini Models")])
-        precondition(upcomingReset(codex,now:now,calendar:utc)?.label=="Codex 预计8:00")
-        precondition(upcomingReset(claude,now:now,calendar:utc)?.label=="Claude 10:30")
-        precondition(upcomingReset(anti.primaryScoped(now:now),now:now,calendar:utc)?.at==now+18*hour)
+        let anti=try provider("antigravity",[window("lower",1,300,group:"Claude and GPT models"),window("upper",72,10080,group:"Gemini Models")])
+        precondition(upcomingReset(codex,now:now,calendar:utc)?.label=="Codex 预计今天 8:00")
+        precondition(upcomingReset(claude,now:now,calendar:utc)?.label=="Claude 后天 0:00")
+        precondition(upcomingReset(anti.primaryScoped(now:now),now:now,calendar:utc)?.at==now+72*hour)
         let visible=[anti,claude,codex].map{Reading($0,event:nil,now:now)}
         let labels=resetSchedule(visible)
-        precondition(labels.count==2 && labels[0].hasPrefix("Codex 预计") && labels[1].hasPrefix("Claude "))
+        precondition(labels.count==3 && labels[0].hasPrefix("Codex 预计") && labels[1].hasPrefix("Claude ") && labels[2].hasPrefix("Anti "))
         precondition(resetSchedule([visible[0]]).isEmpty)
         for p in [try provider("codex",[week],global:false),try provider("codex",[week],global:true,expires:0),try provider("codex",[week],global:true,superseded:true),try provider("codex",[week],global:true,exact:nil),try provider("codex",[week],global:true,exact:false)] {
             precondition(upcomingReset(p,now:now,calendar:utc)?.at==now+48*hour)
         }
         let earlyShort=try provider("codex",[week,window("h",1,300)],global:true)
-        precondition(upcomingReset(earlyShort,now:now)?.estimated==false)
+        precondition(upcomingReset(earlyShort,now:now)?.estimated==true)
         for p in [try provider("codex",[week],status:"stale"),try provider("codex",[window("w",24,10080,observation:now-900000)]),try provider("codex",[window("w",24,10080,observation:now+1)]),try provider("codex",[window("w",24,10080,unknown:true)]),try provider("codex",[window("w",0,10080)])] {
             precondition(upcomingReset(p,now:now)==nil)
         }
@@ -51,6 +51,11 @@ import Foundation
         precondition(upcomingReset(weekOnly,now:now)?.at == now+48*hour)
         let allFull = try provider("codex",[full])
         precondition(upcomingReset(allFull,now:now)==nil)
+        var weeklyFull = week; weeklyFull["remaining"] = 100
+        let fullWeek=try provider("codex",[weeklyFull])
+        precondition(upcomingReset(fullWeek,now:now,calendar:utc)?.at==now+48*hour)
+        let shortOnly=try provider("claude",[short])
+        precondition(upcomingReset(shortOnly,now:now,calendar:utc)==nil)
         var by=try provider("codex",[week]); by.scheduledReset=now+16*hour
         by.scheduledResetPrecision="by"; by.scheduledResetEstimate=now+8*hour
         precondition(upcomingReset(by,now:now,calendar:utc)?.at==now+48*hour)
@@ -104,7 +109,7 @@ import Foundation
         precondition(retired.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
         precondition(retired.notes.contains {if case .note("公开重置预告",_)=$0{return true};return false})
         precondition(retired.notes.contains {if case .note("本账号已观察到新周期","全局重置尚未证实")=$0{return true};return false})
-        precondition(displayBudget(dateOnly,window:dateOnly.windows[0],now:now)==12.5)
+        precondition(displayBudget(dateOnly,window:dateOnly.windows[0],now:now)==weeklyDayBudget(50,anchorAt:now,deadline:now+176*hour))
         let sleeping=Reading(dateOnly,event:nil,now:now+hour)
         precondition(sleeping.conditionalResetAt==nil)
         precondition(sleeping.notes.contains {if case .note("公开重置预告",_)=$0{return true};return false})
@@ -113,6 +118,30 @@ import Foundation
         let legacyReading=Reading(by,event:nil,now:now)
         precondition(legacyReading.notes.contains { if case .note("预计重置", "时间未定") = $0 {return true}; return false })
         precondition(!legacyReading.dial.hands[0].caption.hasPrefix("预计"))
+        // No user account data: the New Year preview reports a synthetic first observation.
+        var beijing = Calendar(identifier:.gregorian); beijing.timeZone = TimeZone(identifier:"Asia/Shanghai")!
+        let shot = 1798816972603.0
+        for (remaining,deadline,budget) in [(38.0,1799031172603.0,9.5),(49.0,1799018572603.0,12.25),(61.0,1799140972603.0,12.2)] {
+            precondition(abs(weeklyDayBudget(remaining,anchorAt:shot,deadline:deadline,calendar:beijing)-budget)<1e-9)
+        }
+        let midnight = ISO8601DateFormatter().date(from:"2027-01-04T00:00:00+08:00")!.timeIntervalSince1970*1000
+        precondition(abs(weeklyDayBudget(38,anchorAt:shot,deadline:midnight,calendar:beijing)-38.0/3.0)<1e-9)
+        let iso=ISO8601DateFormatter()
+        let yearEnd=iso.date(from:"2026-12-31T23:59:00+08:00")!.timeIntervalSince1970*1000
+        for (date,label) in [("2026-12-31T23:59:00+08:00","今天 23:59"),
+            ("2027-01-01T00:00:00+08:00","明天 0:00"),("2027-01-02T08:00:00+08:00","后天 8:00"),
+            ("2027-01-03T08:00:00+08:00","1月3日 8:00")] {
+            let reset=iso.date(from:date)!.timeIntervalSince1970*1000
+            precondition(resetClock(reset,now:yearEnd,calendar:beijing)==label)
+            precondition(compactResetClock(reset,now:yearEnd,calendar:beijing)==label)
+        }
+        var losAngeles=Calendar(identifier:.gregorian);losAngeles.timeZone=TimeZone(identifier:"America/Los_Angeles")!
+        for (nowString,resetString) in [("2027-03-13T23:59:00-08:00","2027-03-15T08:00:00-07:00"),
+            ("2027-11-06T23:59:00-07:00","2027-11-08T08:00:00-08:00")] {
+            let from=iso.date(from:nowString)!.timeIntervalSince1970*1000
+            let until=iso.date(from:resetString)!.timeIntervalSince1970*1000
+            precondition(resetClock(until,now:from,calendar:losAngeles)=="后天 8:00")
+        }
         print("Reset schedule, precision, confirmed account deadline and compact caption checks passed")
     }
 }

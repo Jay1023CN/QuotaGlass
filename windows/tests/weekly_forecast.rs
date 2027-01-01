@@ -1,4 +1,4 @@
-use quotaglass::{plan::{forecast,Quota},advice::{risk,depleting},view::{planning_caption,weekly_projection},sources::provider,when::{HOUR,DAY}};
+use quotaglass::{plan::{forecast,Quota},advice::{risk,depleting},view::{planning_caption,weekly_projection,budget_percent},sources::provider,when::{HOUR,DAY}};
 const NOW:f64=1_798_444_800_000.;
 fn w(used:f64,elapsed:f64)->Quota{
  Quota::new("weekly".into(),"7d",Some(used),Some(NOW+7.*DAY-elapsed),Some(10080),NOW).unwrap()
@@ -12,7 +12,7 @@ fn near(x:f64,y:f64){assert!((x-y).abs()<1e-8,"{x} != {y}")}
  near(p.projected_remaining_at_reset.unwrap(),98.-2.*160./24.);
  assert_eq!(p,forecast(&q,&[],NOW));q.plan=Some(p);assert_eq!(risk(&q,NOW),0);
  let provider=provider("codex","live",vec![q.clone()]);
- assert_eq!(planning_caption(&provider,&q,NOW),"今日可用 14%");
+ assert_eq!(planning_caption(&provider,&q,NOW),format!("今日建议 {}",budget_percent(q.budget().unwrap())));
  assert_eq!(weekly_projection(&provider,&q,NOW+15.*60_000.),None);
 }
 #[test]fn shortage_and_correction(){

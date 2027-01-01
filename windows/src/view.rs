@@ -9,6 +9,12 @@ use crate::when::{ago, countdown, duration_name, roughly, Local, MINUTE};
 pub fn percent(value: f64) -> String {
     format!("{}%", value.round())
 }
+pub fn budget_percent(value:f64)->String {
+    if !value.is_finite(){return "—".into();}
+    let tenths=(value.max(0.)*10.).round() as u32;
+    if tenths%10==0 {format!("{}%",tenths/10)}else{format!("{}.{}%",tenths/10,tenths%10)}
+}
+
 
 pub fn quota_name(q: &Quota) -> String {
     q.duration_minutes.map_or_else(|| q.label.clone(), duration_name)
@@ -75,13 +81,12 @@ pub struct NextReset { pub at: f64, pub estimated: bool, pub label: String }
 
 pub fn upcoming_reset(p: &Provider, now: f64) -> Option<NextReset> {
     if !matches!(p.status.as_str(), "live" | "demo") || !now.is_finite() { return None; }
-    let valid: Vec<_> = p.windows.iter().filter(|w| w.known_reset().is_some() && w.reset_at.is_finite() &&
-        w.reset_at > now && (0.0..100.0).contains(&w.remaining) && w.observed_at.is_finite() &&
+    let weeks: Vec<_> = p.windows.iter().filter(|w| w.minutes()==10080 && w.known_reset().is_some() && w.reset_at.is_finite() &&
+        w.reset_at > now && (0.0..=100.0).contains(&w.remaining) && w.observed_at.is_finite() &&
         w.observed_at > 0.0 && w.observed_at <= now && now-w.observed_at < 15.*MINUTE).collect();
-    let weeks: Vec<_> = valid.iter().filter(|w| w.minutes()==10080).collect();
     let global = p.announcement_scenario.as_ref().filter(|s| p.id=="codex" && (s.global||s.estimated) && s.at.is_finite() && s.valid_until.is_finite() &&
         scenario_valid(p, now) && weeks.len()==1 && s.at < weeks[0].reset_at).map(|s|s.at);
-    let (at, estimated) = valid.iter().map(|w| if w.minutes()==10080 {global.map_or((w.reset_at,false),|t|(t,true))}else{(w.reset_at,false)})
+    let (at, estimated) = weeks.iter().map(|w| global.map_or((w.reset_at,false),|t|(t,true)))
         .min_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))?;
     Some(NextReset { at, estimated, label:format!("{} {}{}",nickname(&p.id), if estimated{"预计"}else{""}, reset_clock(at,now)) })
 }
@@ -99,7 +104,7 @@ pub fn reset_schedule<'a>(readings: impl Iterator<Item=&'a Reading>) -> Vec<Stri
     if visible.len()<2 {return Vec::new();}
     let mut entries: Vec<_> = visible.iter().filter_map(|r|r.next_reset.as_ref().map(|n|(&r.id,n))).collect();
     entries.sort_by(|(a_id,a),(b_id,b)|a.at.total_cmp(&b.at).then(a_id.cmp(b_id)));
-    entries.into_iter().take(2).map(|(_,n)|n.label.clone()).collect()
+    entries.into_iter().map(|(_,n)|n.label.clone()).collect()
 }
 
 /// What one provider's rings show, and the lines under them once opened.
@@ -154,7 +159,7 @@ impl Reading {
             }
         }
         let row = |w: &&Quota| {
-            let text = [quota_name(w), percent(w.remaining), if let Some(t)=conditional_horizon(p,w,now){format!("预计{}",compact_reset_clock(t,now))}else{w.known_reset().map_or("重置时间未知".into(), |t| countdown(t, now) + "重置")}];
+            let text = [quota_name(w), percent(w.remaining), if let Some(t)=conditional_horizon(p,w,now){format!("预计{}",compact_reset_clock(t,now))}else{w.known_reset().map_or("重置时间未知".into(), |t| reset_clock(t, now) + "重置")}];
             Line::Window { text, is_inner: w.minutes() < 10080, is_low: w.remaining <= 10.0 }
         };
         let (mut windows, mut lines): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
@@ -212,23 +217,24 @@ impl Reading {
                 lines.push(note("照现在的速度","够用到重置"));
             }
             if let Some((w,pace))=main.and_then(|w|active_pace(p,w,now).map(|pace|(*w,pace))) {
-                if pace.early {lines.push(note("若重置，今天可用",percent((w.remaining-pace.target_reserve).max(0.))));}
+                if pace.early {lines.push(note("若重置，今天可用",budget_percent((w.remaining-pace.target_reserve).max(0.))));}
                 else {
                     lines.push(if w.remaining<pace.target_reserve-0.5 {
-                        note("今日已超计划",percent(pace.target_reserve-w.remaining))
+                        note("今日已超计划",budget_percent(pace.target_reserve-w.remaining))
                     } else {
-                        note("今日还可用",percent((w.remaining-pace.target_reserve).max(0.)))
+                        note(if observed_day_spend(w,pace){"今日还可用"}else{"今日建议"},budget_percent((w.remaining-pace.target_reserve).max(0.)))
                     });
-                    lines.push(note("今日建议留到",percent(pace.target_reserve)));
+                    lines.push(note("今日建议留到",budget_percent(pace.target_reserve)));
+                    if !observed_day_spend(w,pace) {lines.push(note("实测起点",reset_clock(pace.anchor_at,now)));}
                 }
-            } else if let Some(budget) = main.filter(|w|conditional_horizon(p,w,now).is_none()).and_then(|w| w.budget()) {
+            } else if let Some(budget) = main.filter(|w|w.minutes()==10080&&conditional_horizon(p,w,now).is_none()).and_then(|w| display_budget(p,w,now)) {
                 // After a change of plan, say what it was before.
-                let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);
-                let value = match before.map(percent).filter(|b| *b != percent(budget)) {
-                    Some(before) => format!("{before} → {}", percent(budget)),
-                    None => percent(budget),
+                let before = event.filter(|e| e.budget_to.map(budget_percent) == Some(budget_percent(budget))).and_then(|e| e.budget_from);
+                let value = match before.map(budget_percent).filter(|b| *b != budget_percent(budget)) {
+                    Some(before) => format!("{before} → {}", budget_percent(budget)),
+                    None => budget_percent(budget),
                 };
-                lines.push(note("今日还可用", value));
+                lines.push(note("今日建议", value));
             }
         }
         let observed_new_cycle=p.status=="live"&&live.iter().filter(|w|w.minutes()==10080).count()==1&&p.announcement_scenario.as_ref().filter(|s|s.superseded).and_then(|s|s.retired_reset_at)
@@ -310,19 +316,23 @@ pub fn reset_clock(ms: f64, now: f64) -> String {
     let date=crate::when::local(ms);
     let current=crate::when::local(now);
     let clock=format!("{}:{:02}",date.hour,date.minute);
-    if date.day==current.day { return clock; }
-    if date.day==current.day+1 {
-        return format!("{}{}",if (6..12).contains(&date.hour) {"明早"} else {"明天"},clock);
+    match date.day-current.day {
+        0=>format!("今天 {clock}"),
+        1=>format!("明天 {clock}"),
+        2=>format!("后天 {clock}"),
+        _=>{let (month,day)=date.month_day();format!("{month}月{day}日 {clock}")}
     }
-    let (month,day)=date.month_day();
-    format!("{month}月{day}日 {clock}")
 }
 /// A source deadline is not a clock prediction. Old cached fields have no precision.
 pub fn announcement_clock(at:f64,precision:Option<&str>,estimate:Option<f64>,through:Option<f64>,now:f64)->String {
     match precision {
         Some("exact") => reset_clock(at,now),
         Some("by") => if let Some((start,end))=estimate.zip(through).filter(|(a,b)|a<b && *b<=at && *b>now) {
-            format!("{}–{}（推算）",reset_clock(start,now),reset_clock(end,start))
+            {
+                let e=crate::when::local(end);
+                let right=if e.day==crate::when::local(start).day {format!("{}:{:02}",e.hour,e.minute)}else{reset_clock(end,now)};
+                format!("{}–{}（推算）",reset_clock(start,now),right)
+            }
         } else if let Some(t)=estimate.filter(|t|t.is_finite()&&*t>now&&*t<at) {
             format!("{}（推算）",reset_clock(t,now))
         } else { format!("最晚{}",reset_clock(at,now)) },
@@ -332,7 +342,7 @@ pub fn announcement_clock(at:f64,precision:Option<&str>,estimate:Option<f64>,thr
 fn schedule_event_line(e:&Event,name:&str,now:f64)->String{
     if let Some(at)=e.reset_at.filter(|t|t.is_finite()&&*t>now) {
         match e.schedule_precision.as_deref(){
-            Some("exact")=>return format!("{name} 预计 {}重置",countdown(at,now)),
+            Some("exact")=>return format!("{name} 预计 {}重置",reset_clock(at,now)),
             Some("by") if e.schedule_estimate_through.is_none_or(|end|end>now)=>return format!("{name} 重置预告：{}",announcement_clock(at,Some("by"),e.schedule_estimate,e.schedule_estimate_through,now)),
             _=>{}
         }
@@ -360,13 +370,7 @@ fn active_pace<'a>(p:&Provider,w:&'a Quota,now:f64)->Option<&'a crate::plan::Dai
     Some(pace)
 }
 pub fn compact_reset_clock(at:f64,now:f64)->String {
-    let d=crate::when::local(at);let n=crate::when::local(now);
-    if d.day==n.day {return if d.minute==0{format!("{}点重置",d.hour)}else{format!("{}:{:02}重置",d.hour,d.minute)};}
-    if d.day==n.day+1 {
-        let prefix=if (6..12).contains(&d.hour){"明早"}else{"明天"};
-        return if d.minute==0{format!("{prefix}{}点",d.hour)}else{format!("明{}:{:02}",d.hour,d.minute)};
-    }
-    roughly(at,now)
+    reset_clock(at,now)
 }
 /// Positive reserve (or negative shortage) at the confirmed weekly reset.
 pub fn weekly_projection(p:&Provider,w:&Quota,now:f64)->Option<f64> {
@@ -376,12 +380,29 @@ pub fn weekly_projection(p:&Provider,w:&Quota,now:f64)->Option<f64> {
     let projected=plan.projected_remaining_at_reset?;
     (plan.deadline==w.reset_at && rate.is_finite() && projected.is_finite() && projected >= -700.0 && projected<=w.remaining).then_some(projected)
 }
+fn observed_day_spend(w:&Quota,pace:&crate::plan::DailyPace)->bool {
+    if w.minutes()!=10080||w.reset_unknown||w.observed_at<pace.anchor_at||pace.anchor_at<pace.day_start||pace.anchor_at>=pace.day_end||
+       !(0.0..=100.0).contains(&pace.anchor_remaining)||w.remaining>pace.anchor_remaining||(w.reset_at-pace.reset_at).abs()>120_000. {return false;}
+    if pace.anchor_at==pace.day_start {return true;}
+    let cycle=w.reset_at-7.*crate::when::DAY;
+    cycle>=pace.day_start&&cycle<pace.day_end&&pace.anchor_remaining==100.&&
+        pace.anchor_at>=cycle-120_000.&&pace.anchor_at<=cycle+15.*MINUTE
+}
+fn display_budget(p:&Provider,w:&Quota,now:f64)->Option<f64> {
+    if w.minutes()!=10080 {return w.budget().filter(|v|v.is_finite());}
+    if w.daily_pace.as_ref().is_some_and(|pace|pace.early) && active_pace(p,w,now).is_none() {return None;}
+    if p.announcement_scenario.as_ref().is_some_and(|s|!s.superseded&&!s.exact&&!s.estimated) {return None;}
+    if p.status!="live" || w.reset_unknown || !w.reset_at.is_finite() || w.reset_at<=now ||
+       !(0.0..=100.0).contains(&w.remaining) || w.observed_at<=0. || !crate::advice::fresh(w,now) ||
+       crate::when::local(w.observed_at).day!=crate::when::local(now).day {return None;}
+    Some(crate::plan::weekly_day_budget(w.remaining,now,w.reset_at))
+}
 pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
-    let fallback = || w.known_reset().map(|t| roughly(t, now)).unwrap_or_default();
+    let fallback = || w.known_reset().map(|t| if w.minutes()==10080{reset_clock(t,now)}else{roughly(t,now)}).unwrap_or_else(||"重置时间未知".into());
     if p.status != "live" || w.minutes() != 10080 || w.observed_at > now ||
        now-w.observed_at >= 15.0*MINUTE || w.known_reset().is_none() { return fallback(); }
     if let Some(at)=conditional_horizon(p,w,now) { return format!("预计{}",compact_reset_clock(at,now)); }
-    let Some(budget) = w.budget().filter(|v| v.is_finite()) else { return fallback(); };
+    let Some(budget) = display_budget(p,w,now) else { return fallback(); };
     let pace=active_pace(p,w,now);
     let pressure=pace.is_some_and(|p|w.remaining<p.target_reserve-0.5);
     let available=pace.map_or(budget,|p|(w.remaining-p.target_reserve).max(0.));
@@ -390,7 +411,7 @@ pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
     if pressure {return "今日超计划".into();}
     if weekly_projection(p,w,now).is_some_and(|v|v<0.0) {return "可能不够用".into();}
     // When all of it may be used today, the balance beside this already says so.
-    if percent(available)==percent(w.remaining) {fallback()} else {format!("今日可用 {}",percent(available))}
+    if budget_percent(available)==budget_percent(w.remaining) {fallback()} else {format!("{} {}",if pace.is_some_and(|p|observed_day_spend(w,p)){"今日可用"}else{"今日建议"},budget_percent(available))}
 }
 fn recent_rate(q: &Quota, now: f64) -> Option<f64> {
     if q.observed_at > now || now-q.observed_at >= 15.0*MINUTE || q.remaining <= 0.0 ||
@@ -465,12 +486,12 @@ pub fn summary(readings: &[Reading]) -> String {
         readings.iter().map(|r| {
             let value=r.headline.map_or("未连接".into(),percent);
             let pace=r.dial.hands.iter().find(|h|h.target_reserve.is_some()).map(|h|
-                format!("，{}，今日建议留到 {}{}",h.caption,percent(h.target_reserve.unwrap()),if h.plan_pressure{"，已超计划"}else{""})).unwrap_or_default();
+                format!("，{}，今日建议留到 {}{}",h.caption,budget_percent(h.target_reserve.unwrap()),if h.plan_pressure{"，已超计划"}else{""})).unwrap_or_default();
             format!("{} {}{}",r.name,value,pace)
         }).collect();
     let mut summary = parts.join("\n");
     let schedule=reset_schedule(readings.iter());
-    if !schedule.is_empty(){summary.push_str("\n下次重置 ");summary.push_str(&schedule.join(" · "));}
+    if !schedule.is_empty(){summary.push_str("\n周额重置 ");summary.push_str(&schedule.join(" · "));}
     summary
 }
 
@@ -619,10 +640,10 @@ mod reset_schedule_tests {
         let mut codex=provider("codex","live",vec![w("w",48.,10080)]);
         codex.announcement_scenario=Some(AnnouncementScenario {retired_reset_at:None,estimated:false,at:now+8.*HOUR,exact:true,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
         let claude=provider("claude","live",vec![w("w",48.,10080),w("h",10.5,300)]);
-        let anti=provider("antigravity","live",vec![w("h",18.,300)]);
+        let anti=provider("antigravity","live",vec![w("h",18.,300),w("w",72.,10080)]);
         let readings=[Reading::new(&anti,None,now),Reading::new(&claude,None,now),Reading::new(&codex,None,now)];
         let ordered=reset_schedule(readings.iter());
-        assert_eq!(ordered.len(),2);assert!(ordered[0].starts_with("Codex 预计"));assert!(ordered[1].starts_with("Claude "));
+        assert_eq!(ordered.len(),3);assert!(ordered[0].starts_with("Codex 预计"));assert!(ordered[1].starts_with("Claude "));assert!(ordered[2].starts_with("Anti "));
         assert!(reset_schedule(readings[..1].iter()).is_empty());
         assert_eq!(agenda_height(&readings,false),crate::layout::HEIGHT+AGENDA);
         assert_eq!(agenda_height(&readings,true),crate::layout::HEIGHT);
@@ -631,7 +652,7 @@ mod reset_schedule_tests {
         assert_eq!(agenda_height(&no_entries,false),crate::layout::HEIGHT);
         let next=upcoming_reset(&codex,now).unwrap();assert_eq!(next.at,now+8.*HOUR);assert!(next.estimated);
         assert_eq!(codex.windows[0].remaining,50.);assert_eq!(codex.windows[0].reset_at,now+48.*HOUR);
-        codex.windows.push(w("h",1.,300));assert!(!upcoming_reset(&codex,now).unwrap().estimated);codex.windows.pop();
+        codex.windows.push(w("h",1.,300));assert!(upcoming_reset(&codex,now).unwrap().estimated);codex.windows.pop();
         { let mut p=codex.clone();
             p.announcement_scenario.as_mut().unwrap().global=false;
             assert_eq!(upcoming_reset(&p,now).unwrap().at,now+48.*HOUR);
@@ -649,5 +670,7 @@ mod reset_schedule_tests {
         let restored=provider("codex","live",vec![full.clone(),w("w",48.,10080)]);
         assert_eq!(upcoming_reset(&restored,now).unwrap().at,now+48.*HOUR);
         assert!(upcoming_reset(&provider("codex","live",vec![full]),now).is_none());
+        let mut full_week=w("w",48.,10080);full_week.remaining=100.;full_week.used=0.;
+        assert_eq!(upcoming_reset(&provider("codex","live",vec![full_week]),now).unwrap().at,now+48.*HOUR);
     }
 }

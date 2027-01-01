@@ -174,7 +174,7 @@ struct QuotaEvent: Decodable, Identifiable {
         case "announcement": return provider == "codex" ? "Tibo 宣布重置额度" : "官方宣布重置额度"
         case "scheduled":
             if schedulePrecision == "exact", let at = resetAt, at.isFinite, at > now {
-                return "\(name) 预计 \(countdown(at, now: now))重置"
+                return "\(name) 预计 \(resetClock(at, now: now))重置"
             }
             return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, through: scheduleEstimateThrough, now: now) ?? "时间未定")
         case "schedule-missed": return "预告的重置还没到账"
@@ -216,7 +216,7 @@ struct QuotaEvent: Decodable, Identifiable {
         case "announcement": return (provider == "codex" ? "Tibo " : "官方") + "宣布重置 \(name)，等到账"
         case "scheduled":
             if schedulePrecision == "exact", let at = resetAt, at.isFinite, at > now {
-                return "\(name) 预计 \(countdown(at, now: now))重置"
+                return "\(name) 预计 \(resetClock(at, now: now))重置"
             }
             return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, through: scheduleEstimateThrough, now: now) ?? "时间未定")
         case "schedule-missed": return "\(name) 预告的重置还没到"
@@ -364,6 +364,12 @@ func durationName(_ minutes: Int) -> String {
 }
 
 func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
+func budgetPercent(_ value:Double)->String {
+    guard value.isFinite else {return "—"}
+    let tenths=Int((max(0,value)*10).rounded())
+    return tenths%10 == 0 ? "\(tenths/10)%" : "\(tenths/10).\(tenths%10)%"
+}
+
 
 /// How long until `ms`, the way a countdown reads.
 func countdown(_ ms: Double, now: Double) -> String {
@@ -431,7 +437,7 @@ struct Ring {
 }
 
 /// What one provider's dial shows, and the lines under them once opened.
-/// A scheduled account refresh, not a balance change. Banked credits never enter this list.
+/// A scheduled weekly account refresh, not a balance change. Short windows and banked credits never enter this list.
 struct NextReset: Equatable {
     let at: Double
     let estimated: Bool
@@ -440,16 +446,15 @@ struct NextReset: Equatable {
 
 func upcomingReset(_ provider: Provider, now: Double, calendar: Calendar = .current) -> NextReset? {
     guard ["live", "demo"].contains(provider.status), now.isFinite else { return nil }
-    let valid = provider.windows.filter { w in
-        w.resetUnknown != true && w.resetAt.isFinite && w.resetAt > now &&
-        (0..<100).contains(w.remaining) && w.observedAt.map { $0.isFinite && $0 > 0 && $0 <= now && now-$0 < 15*60000 } == true
+    let weeks = provider.windows.filter { w in
+        w.durationMinutes == 10080 && w.resetUnknown != true && w.resetAt.isFinite && w.resetAt > now &&
+        (0...100).contains(w.remaining) && w.observedAt.map { $0.isFinite && $0 > 0 && $0 <= now && now-$0 < 15*60000 } == true
     }
-    let weeks = valid.filter { $0.durationMinutes == 10080 }
     let global = provider.announcementScenario.flatMap { scenario in
         provider.id == "codex" && (scenario.global == true || scenario.estimated == true) && scenario.at.isFinite && scenario.validUntil.isFinite && scenario.valid(now: now) && weeks.count == 1 && scenario.at < weeks[0].resetAt ? scenario.at : nil
     }
-    let dates = valid.map { w -> (Double, Bool) in
-        if w.durationMinutes == 10080, let global { return (global, true) }
+    let dates = weeks.map { w -> (Double, Bool) in
+        if let global { return (global, true) }
         return (w.resetAt, false)
     }
     // A known natural reset wins the tie; no announcement changes the actual balance.
@@ -469,7 +474,7 @@ func resetSchedule(_ readings: [Reading]) -> [String] {
         if a.reset.at == b.reset.at { return a.id < b.id }
         return a.reset.at < b.reset.at
     }
-    return sorted.prefix(2).map { $0.reset.label }
+    return sorted.map { $0.reset.label }
 }
 
 struct Reading: Identifiable {
@@ -578,19 +583,22 @@ struct Reading: Identifiable {
                 lines.append(.note("照现在的速度", "够用到重置"))
             }
             if let w = budgetWindow, let pace = activePace(provider, window: w, now: now) {
-                if pace.early { lines.append(.note("若重置，今天可用", percent(max(0,w.remaining-pace.targetReserve)))) }
+                if pace.early { lines.append(.note("若重置，今天可用", budgetPercent(max(0,w.remaining-pace.targetReserve)))) }
                 else {
                     lines.append(w.remaining < pace.targetReserve - 0.5
-                        ? .note("今日已超计划", percent(pace.targetReserve-w.remaining))
-                        : .note("今日还可用", percent(max(0,w.remaining-pace.targetReserve))))
-                    lines.append(.note("今日建议留到", percent(pace.targetReserve)))
+                        ? .note("今日已超计划", budgetPercent(pace.targetReserve-w.remaining))
+                        : .note(observedDaySpend(w, pace:pace) ? "今日还可用" : "今日建议", budgetPercent(max(0,w.remaining-pace.targetReserve))))
+                    lines.append(.note("今日建议留到", budgetPercent(pace.targetReserve)))
+                    if !observedDaySpend(w,pace:pace) {
+                        lines.append(.note("实测起点", resetClock(pace.anchorAt,now:now)))
+                    }
                 }
             } else if conditionalResetAt == nil,
-               let w = budgetWindow, let budget = displayBudget(provider, window: w, now: now) {
+               let w = budgetWindow, w.durationMinutes == 10080, let budget = displayBudget(provider, window: w, now: now) {
                 // For a day after a reset or a new credit, the plan also says where it came from.
-                let before = event?.budgetFrom.map(percent)
+                let before = event?.budgetFrom.map(budgetPercent)
                 lines.append(.note(
-                    "今日还可用", before == nil || before == percent(budget) ? percent(budget) : "\(before!) → \(percent(budget))"
+                    "今日建议", before == nil || before == budgetPercent(budget) ? budgetPercent(budget) : "\(before!) → \(budgetPercent(budget))"
                 ))
             }
         }
@@ -656,12 +664,13 @@ func resetClock(_ ms: Double, now: Double, calendar: Calendar = .current) -> Str
     let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
     let hour = parts.hour ?? 0
     let clock = String(format: "%d:%02d", hour, parts.minute ?? 0)
-    if calendar.isDate(date, inSameDayAs: current) { return clock }
-    if let tomorrow = calendar.date(byAdding: .day, value: 1, to: current),
-       calendar.isDate(date, inSameDayAs: tomorrow) {
-        return (6..<12).contains(hour) ? "明早" + clock : "明天" + clock
+    let today=calendar.startOfDay(for:current), resetDay=calendar.startOfDay(for:date)
+    switch calendar.dateComponents([.day],from:today,to:resetDay).day ?? -1 {
+    case 0: return "今天 " + clock
+    case 1: return "明天 " + clock
+    case 2: return "后天 " + clock
+    default: return "\(parts.month ?? 0)月\(parts.day ?? 0)日 " + clock
     }
-    return "\(parts.month ?? 0)月\(parts.day ?? 0)日 " + clock
 }
 
 /// A deadline or inferred clock is not an exact appointment.
@@ -674,7 +683,12 @@ func scheduleText(_ at: Double?, precision: String?, estimate: Double?, through:
         if let estimate, let through, estimate < through, through <= at {
             guard through > now else { return nil }
             let start = resetClock(estimate, now: now, calendar: calendar)
-            let end = resetClock(through, now: estimate, calendar: calendar)
+            let endDate=Date(timeIntervalSince1970:through/1000)
+            let startDate=Date(timeIntervalSince1970:estimate/1000)
+            let endParts=calendar.dateComponents([.hour,.minute],from:endDate)
+            let end=calendar.isDate(startDate,inSameDayAs:endDate)
+                ? String(format:"%d:%02d",endParts.hour ?? 0,endParts.minute ?? 0)
+                : resetClock(through,now:now,calendar:calendar)
             return start + "–" + end + "（推算）"
         }
         if let estimate, estimate.isFinite, estimate > now, estimate <= at {
@@ -685,12 +699,37 @@ func scheduleText(_ at: Double?, precision: String?, estimate: Double?, through:
     }
 }
 
+/// The day budget is based on today's real local-date slot, not the cached rolling-day estimate.
+func weeklyDayBudget(_ remaining: Double, anchorAt: Double, deadline: Double, calendar: Calendar = .current) -> Double {
+    if deadline-anchorAt<=24*3600000 { return remaining }
+    let start = calendar.startOfDay(for: Date(timeIntervalSince1970:anchorAt/1000))
+    let last = calendar.startOfDay(for: Date(timeIntervalSince1970:(deadline-1)/1000))
+    return remaining / Double(max(1,(calendar.dateComponents([.day], from:start,to:last).day ?? 0)+1))
+}
+func observedDaySpend(_ w:Quota,pace:DailyPace)->Bool {
+    guard w.durationMinutes==10080,w.resetUnknown != true,let seen=w.observedAt,
+          seen>=pace.anchorAt,pace.anchorAt>=pace.dayStart,pace.anchorAt<pace.dayEnd,
+          (0...100).contains(pace.anchorRemaining),w.remaining<=pace.anchorRemaining,
+          abs(w.resetAt-pace.resetAt)<=120000 else {return false}
+    if pace.anchorAt==pace.dayStart {return true}
+    // A confirmed full weekly cycle beginning today also proves the start of
+    // today's usable pool. Two arbitrarily late samples do not.
+    let cycleStart=w.resetAt-7*24*3600000
+    return cycleStart>=pace.dayStart && cycleStart<pace.dayEnd &&
+        pace.anchorRemaining==100 && pace.anchorAt>=cycleStart-120000 && pace.anchorAt<=cycleStart+15*60000
+}
+
 /// Never revive a relaxed early budget from an older snapshot or expired scenario.
 /// The next refresh will compute the baseline budget from the real account cycle.
 func displayBudget(_ provider: Provider, window: Quota, now: Double) -> Double? {
     if window.durationMinutes == 10080 {
         if window.dailyPace?.early == true && activePace(provider, window: window, now: now) == nil { return nil }
         if let scenario = provider.announcementScenario, !scenario.superseded && scenario.exact != true && scenario.estimated != true { return nil }
+        guard provider.status == "live", window.resetUnknown != true, (0...100).contains(window.remaining),
+              window.resetAt.isFinite, window.resetAt>now, let seen=window.observedAt,
+              seen>0, seen<=now, now-seen<15*60000,
+              Calendar.current.isDate(Date(timeIntervalSince1970:seen/1000),inSameDayAs:Date(timeIntervalSince1970:now/1000)) else {return nil}
+        return weeklyDayBudget(window.remaining,anchorAt:now,deadline:window.resetAt)
     }
     guard let budget = window.plan?.budgetToday, budget.isFinite else { return nil }
     return budget
@@ -719,17 +758,7 @@ func activePace(_ provider: Provider, window: Quota, now: Double) -> DailyPace? 
     return p
 }
 func compactResetClock(_ at: Double, now: Double, calendar: Calendar = .current) -> String {
-    let date = Date(timeIntervalSince1970:at/1000), current = Date(timeIntervalSince1970:now/1000)
-    let parts=calendar.dateComponents([.hour,.minute],from:date)
-    let hour=parts.hour ?? 0, minute=parts.minute ?? 0
-    if calendar.isDate(date,inSameDayAs:current) {
-        return minute==0 ? "\(hour)点重置" : String(format:"%d:%02d重置",hour,minute)
-    }
-    if let tomorrow=calendar.date(byAdding:.day,value:1,to:current),calendar.isDate(date,inSameDayAs:tomorrow) {
-        let prefix=(6..<12).contains(hour) ? "明早" : "明天"
-        return minute==0 ? prefix+"\(hour)点" : String(format:"明%d:%02d",hour,minute)
-    }
-    return shortCountdown(at,now:now)
+    resetClock(at,now:now,calendar:calendar)
 }
 /// Positive reserve (or signed shortage) at the confirmed weekly reset.
 func weeklyProjection(_ provider: Provider, window: Quota, now: Double) -> Double? {
@@ -742,7 +771,7 @@ func weeklyProjection(_ provider: Provider, window: Quota, now: Double) -> Doubl
     return projected
 }
 func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String {
-    let countdown = shortCountdown(window.resetAt, now: now)
+    let countdown = window.resetUnknown == true ? "重置时间未知" : (window.durationMinutes == 10080 ? resetClock(window.resetAt,now:now) : shortCountdown(window.resetAt, now: now))
     guard provider.status == "live", window.durationMinutes == 10080,
           let seen = window.observedAt, seen <= now, now-seen < 15*60000 else { return countdown }
     if let at=conditionalHorizon(provider,window:window,now:now) { return "预计" + compactResetClock(at,now:now) }
@@ -750,12 +779,13 @@ func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String
     let pace=activePace(provider,window:window,now:now)
     let pressure=pace.map {window.remaining < $0.targetReserve-0.5} ?? false
     let available=pace.map {max(0,window.remaining-$0.targetReserve)} ?? budget
+    let caption = pace.map { observedDaySpend(window,pace:$0) } == true ? "今日可用 " : "今日建议 "
     // One message per row. The projected balance and the reserve stay in the detail.
     if window.remaining <= 0 { return countdown }
     if pressure { return "今日超计划" }
     if let projected = weeklyProjection(provider, window: window, now: now), projected < 0 { return "可能不够用" }
     // When all of it may be used today, the balance beside this already says so.
-    return percent(available) == percent(window.remaining) ? countdown : "今日可用 " + percent(available)
+    return budgetPercent(available) == budgetPercent(window.remaining) ? countdown : caption + budgetPercent(available)
 }
 func recentRate(_ q: Quota, now: Double) -> Double? {
     guard let at = q.observedAt, at <= now, now-at < 15*60000,

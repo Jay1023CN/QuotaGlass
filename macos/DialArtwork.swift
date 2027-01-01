@@ -420,6 +420,7 @@ final class LightView: NSView {
     private let depth = CAGradientLayer(), sheen = CAGradientLayer(), rim = CAGradientLayer(), edge = CALayer()
     private let pool = CAGradientLayer()
     private var poolColor = ""
+    private var hasShown = false
     var backdrop = Backdrop.purple {
         didSet { if backdrop != oldValue { dress() } }
     }
@@ -446,10 +447,33 @@ final class LightView: NSView {
         dress()
     }
 
+    /// Apply the exact original static property assignment first; only attach
+    /// a presentation animation if this card is already visible.
+    private func transition(_ layer: CALayer, key: String, apply: () -> Void) {
+        let before = layer.presentation()?.value(forKeyPath: key) ?? layer.value(forKeyPath: key)
+        layer.removeAnimation(forKey: "theme." + key)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        apply()
+        CATransaction.commit()
+        guard hasShown, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let before else { return }
+        let motion = CABasicAnimation(keyPath: key)
+        motion.fromValue = before
+        motion.toValue = layer.value(forKeyPath: key)
+        motion.duration = 0.28
+        motion.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(motion, forKey: "theme." + key)
+    }
+
     private func dress() {
         func fill(_ gradient: CAGradientLayer, _ colors: [(NSColor, Double)], at places: [NSNumber]) {
-            gradient.colors = colors.map { $0.0.withAlphaComponent($0.1).cgColor }
-            gradient.locations = places
+            let next = colors.map { $0.0.withAlphaComponent($0.1).cgColor }
+            if gradient.colors as? [CGColor] != next {
+                transition(gradient, key: "colors") { gradient.colors = next }
+            }
+            if gradient.locations != places {
+                transition(gradient, key: "locations") { gradient.locations = places }
+            }
             // From the top left corner down.
             gradient.startPoint = CGPoint(x: 0.3, y: 1)
             gradient.endPoint = CGPoint(x: 0.7, y: 0)
@@ -470,7 +494,9 @@ final class LightView: NSView {
             }
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
-        for (id, light) in lights { Self.shine(light, Tint.light(id), strength: strength) }
+        for (id, light) in lights {
+            transition(light, key: "colors") { Self.shine(light, Tint.light(id), strength: strength) }
+        }
     }
 
     private var strength: Double { backdrop != .deep ? 0.46 : water == .none ? 0.52 : 0.45 }
@@ -504,30 +530,32 @@ final class LightView: NSView {
             light.position = CGPoint(x: dial.spot.x * zoom, y: (size.height - dial.spot.y) * zoom)
             light.opacity = Float(dial.strength * (lit == nil || lit == dial.provider ? 1 : Self.partners[lit!] == dial.provider ? 0.9 : 0.7))
         }
-        pool.opacity = lit == nil ? 0 : 0.73
-        depth.opacity = lit == nil || water != .none ? 1 : 0.3
+        let poolOpacity: Float = lit == nil ? 0 : 0.73
+        let depthOpacity: Float = lit == nil || water != .none ? 1 : 0.3
+        if pool.opacity != poolOpacity { transition(pool, key: "opacity") { pool.opacity = poolOpacity } }
+        if depth.opacity != depthOpacity { transition(depth, key: "opacity") { depth.opacity = depthOpacity } }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            for part in [depth, rim, pool] + Array(lights.values) {
+                for key in part.animationKeys() ?? [] where key.hasPrefix("theme.") { part.removeAnimation(forKey: key) }
+            }
+        }
         if let lit {
-            if poolColor != lit {
-                // From one provider to the next, the light goes over instead of jumping.
-                if !poolColor.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                    for key in ["colors", "position"] {
-                        let move = CABasicAnimation(keyPath: key)
-                        move.fromValue = pool.presentation()?.value(forKeyPath: key) ?? pool.value(forKeyPath: key)
-                        move.duration = 0.4
-                        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                        pool.add(move, forKey: key)
-                    }
-                }
+            let changed = poolColor != lit
+            if changed {
+                transition(pool, key: "colors") { Self.shine(pool, Tint.light(lit), strength: 0.85) }
                 poolColor = lit
-                Self.shine(pool, Tint.light(lit), strength: 0.85)
             }
             // Wide, brightest under its dial, or on the right without one, and high enough to reach behind the dials of a
             // closed card too.
             let x = dials.first { $0.provider == lit }?.spot.x ?? size.width * 0.83
             pool.bounds = CGRect(x: 0, y: 0, width: size.width * 1.9 * zoom, height: (size.height * 2 + 140) * zoom)
-            pool.position = CGPoint(x: (x * 0.5 + size.width * 0.25) * zoom, y: size.height * 0.037 * zoom)
+            let target = CGPoint(x: (x * 0.5 + size.width * 0.25) * zoom, y: size.height * 0.037 * zoom)
+            if changed, pool.position != .zero {
+                transition(pool, key: "position") { pool.position = target }
+            } else { pool.position = target }
         }
         CATransaction.commit()
+        hasShown = true
     }
 
     private static func shine(_ light: CAGradientLayer, _ color: NSColor, strength: Double) {

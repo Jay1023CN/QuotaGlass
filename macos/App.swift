@@ -87,7 +87,7 @@ extension NSPanel {
 
     func fade(to alpha: Double, duration: Double, then finish: (() -> Void)? = nil) {
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = duration
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : duration
             animator().alphaValue = alpha
         }, completionHandler: finish)
     }
@@ -151,17 +151,23 @@ final class GlassPanel: NSPanel {
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 
     func applyGlass(_ style: GlassStyle) {
+        let duration = isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.24 : 0
         if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
-            // The frosted style darkens and greys what is behind it. Clear glass keeps its colors, and the light lays
-            // enough blue in it for the text.
+            // Keep the original system material, tint and palette. Only the
+            // LightView transition animates the appearance of this glass.
             glass.style = style == .shaded ? .regular : .clear
             glass.tintColor = style == .shaded ? .black.withAlphaComponent(0.3) : nil
             view.light?.water = style == .clear ? .shallow : style == .regular ? .full : .none
+            view.needsDisplay = true
         } else if let blur = pane.subviews.first as? NSVisualEffectView {
-            switch style {
-            case .clear: blur.alphaValue = 0.45
-            case .regular: blur.alphaValue = 0.7
-            case .shaded: blur.alphaValue = 1
+            let alpha: Double = style == .clear ? 0.45 : style == .regular ? 0.7 : 1
+            if duration == 0 { blur.alphaValue = alpha }
+            else {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = duration
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    blur.animator().alphaValue = alpha
+                }
             }
         }
     }
@@ -431,11 +437,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var outsideClicks: Any?
     private var floating: Bool { get { defaults.bool(forKey: "floating") } set { defaults.set(newValue, forKey: "floating") } }
     private var lastEvent = 0.0
-    /// What came of looking for an update, for the menu that asked.
-    private var said: String?
     private var menu: MenuPanel?
-    /// When the last one closed: the click on the icon that did it does not open it again.
-    private var menuClosed = 0.0
+    private var updateDialog: UpdateDialog?
     private var screens = NSScreen.screens.map(\.frame)
     private var openingURL: URL?
     private var backdrop: Backdrop { defaults.string(forKey: "backdrop").flatMap(Backdrop.init) ?? .purple }
@@ -483,12 +486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.start()
         if !model.demo {
             updates.say = { [weak self] text in
-                self?.said = text
+                self?.updateDialog?.report(text)
                 self?.icon.say(text, about: "")
             }
             updates.isInUse = { [weak self] in
                 guard let self else { return false }
-                return menu != nil || popup != nil || desktop.map { !$0.view.isAtRest || $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? false
+                return menu != nil || updateDialog != nil || popup != nil || desktop.map { !$0.view.isAtRest || $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? false
             }
             updates.start()
             let arguments = CommandLine.arguments
@@ -557,7 +560,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseDown {
             closePopup()
-            guard CACurrentMediaTime() - menuClosed > 0.3 else { return }
             showMenu()
         } else if popup != nil {
             closePopup()
@@ -713,32 +715,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// What is changed often stands on the first page as it is, and the menu stays open meanwhile.
     /// What is set once and forgotten is on the second.
     private func showMenu(beside card: GlassPanel? = nil) {
-        if let menu { return menu.close(then: nil) }
-        said = nil
+        if let menu {
+            if menu.reopenIfClosing() { return }
+            return menu.close(then: nil)
+        }
         let menu = MenuPanel([
             { [unowned self] in mainPage { [weak self] in self?.menu?.show(1) } },
             { [unowned self] in morePage { [weak self] in self?.menu?.show(0) } },
         ], colors: { [weak self] in (self?.backdrop ?? .deep).sheet.map { NSColor(hex: $0).withAlphaComponent(0.66) } })
-        let pointer = NSEvent.mouseLocation, size = menu.size
-        var place = card.flatMap { card in
-            card.screen.flatMap { menuPlace(size, beside: card.visibleFrame, pointer: pointer, in: $0.visibleFrame) }
-        }
-        // Asked for at the menu bar, it hangs from the icon like any other.
-        if card == nil, let anchor = icon.anchor { place = NSPoint(x: panelX(under: anchor, width: size.width), y: anchor.minY - 6) }
-        if let card, let place, place.y < card.visibleFrame.minY { card.floor = card.visibleFrame.minY }
-        if place == nil, let room = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.visibleFrame {
-            place = NSPoint(
-                x: max(room.minX, min(pointer.x, room.maxX - size.width)), y: min(room.maxY, max(pointer.y, room.minY + size.height))
-            )
-        }
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? card?.screen ?? NSScreen.main
+        guard let room = screen?.visibleFrame else { return }
         self.menu = menu
         card?.view.hasMenu = true
         if card == nil { DispatchQueue.main.async { [weak self] in self?.icon.item.button?.highlight(self?.menu != nil) } }
-        let corner = place ?? pointer
-        menu.open(at: corner, onCard: card.map { corner.y - size.height >= $0.visibleFrame.maxY } ?? false) { [weak self, weak card] in
+        // Status-bar clicks must never place glass over the menu bar. Desktop
+        // clicks use the pointer directly, flipping at screen edges.
+        menu.open(at: pointer, in: room, forceDown: card == nil) { [weak self, weak card] in
             self?.menu = nil
-            self?.menuClosed = CACurrentMediaTime()
-            card?.floor = nil
             card?.view.hasMenu = false
             if card == nil { self?.icon.item.button?.highlight(false) }
             // The card that was open over everything has the keys again.
@@ -751,7 +745,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var lines: [NSView?] = []
         // Updates come by themselves, so this is only here when one is ready.
         if let version = updates.waiting {
-            lines += [ActionRow("更新到 \(version)", enabled: !model.demo) { [weak self] in self?.updates.check() }, nil]
+            lines += [ActionRow("更新到 \(version)", enabled: !model.demo) { [weak self] in self?.showUpdates(notes: false) }, nil]
         }
         return lines + [
             TitleRow("排版"), arrangements(),
@@ -782,9 +776,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ActionRow("更多设置", .back, action: back),
             TitleRow("玻璃"), glasses(),
             SwitchRow(
-                "点开哪家换哪家的颜色", isOn: { [weak self] in self?.backdropFollows == true }, isEnabled: { [weak self] in self?.backdrop != .deep },
-                toggle: { [weak self] in self?.toggleBackdropFollows() }
+                "点开哪家换哪家的颜色", isOn: { [weak self] in self?.backdropFollows == true }, toggle: { [weak self] in self?.toggleBackdropFollows() }
             ),
+            NoteRow("打开哪家的额度就切换为其配色，重新选择背景可恢复。"),
         ]
         if connected > 0, connected < readings.count {
             lines.append(SwitchRow("显示还没连接的", isOn: { model.showsAll }, toggle: { [weak self] in self?.toggleUnconnected() }))
@@ -794,7 +788,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             TitleRow("Gemini"),
             SwitchRow("读取 Gemini 额度", isOn: { model.geminiEnabled }, isEnabled: { !model.demo },
                       toggle: { model.toggleGemini() }),
-            ActionRow("打开辅助功能设置", note: GeminiUsage.trusted ? "已授权" : "可选授权", enabled: !model.demo) {
+            NoteRow("可选权限：只读已打开的 Gemini 用量面板，不读聊天、不发请求。可在系统设置随时关闭。"),
+            ActionRow("打开辅助功能设置", note: GeminiUsage.trusted ? "已授权" : "未授权", enabled: !model.demo) {
                 GeminiUsage.openPermissionSettings()
             },
         ]
@@ -824,13 +819,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SwitchRow("登录时打开", isOn: { SMAppService.mainApp.status == .enabled }, isEnabled: { !model.demo }, toggle: { [weak self] in self?.toggleLogin() }),
             SwitchRow("自动更新", isOn: { updates.automaticallyInstalls }, isEnabled: { !model.demo }, toggle: { [weak self] in self?.toggleAutomaticUpdates() }),
             nil,
-            // The answer takes the place of the question.
-            ActionRow(
-                self.said ?? (updates.hasRefusedNewerVersion ? "检查更新（上次已回退）" : "检查更新"),
-                note: self.said == nil ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String : nil,
-                enabled: !model.demo, .stays
-            ) { updates.check() },
-            ActionRow("更新日志") { NSWorkspace.shared.open(Updates.notesURL) },
+            ActionRow(updates.hasRefusedNewerVersion ? "检查更新（上次已回退）" : "检查更新",
+                note: Updates.installed
+            ) { [weak self] in self?.showUpdates(notes: false) },
+            ActionRow("更新日志") { [weak self] in self?.showUpdates(notes: true) },
             nil,
         ]
         for (title, page) in [
@@ -840,6 +832,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lines.append(ActionRow(title) { if let url = URL(string: page) { NSWorkspace.shared.open(url) } })
         }
         return lines
+    }
+
+    private func showUpdates(notes: Bool) {
+        let dialog = updateDialog ?? UpdateDialog(updates: updates, preview: model.demo)
+        updateDialog = dialog
+        dialog.onClose = { [weak self, weak dialog] in
+            if self?.updateDialog === dialog { self?.updateDialog = nil }
+        }
+        dialog.show(notes: notes)
     }
 
     /// The layouts, each with what the providers have left right now.

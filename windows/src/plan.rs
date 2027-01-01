@@ -52,9 +52,12 @@ pub struct DailyPace {
 }
 
 /// Same stable local-day baseline as JS. No assumed daily consumption.
-// A partial day is a spending day, not only the hours left before local midnight.
-fn weekly_day_budget(remaining:f64,anchor_at:f64,deadline:f64)->f64 {
-    remaining/((deadline-anchor_at)/DAY).ceil().max(1.)
+// Count local calendar spending dates. A reset at local midnight does not
+// consume another date. The established final-24-hour allowance stays intact.
+pub(crate) fn weekly_day_budget(remaining:f64,anchor_at:f64,deadline:f64)->f64 {
+    if deadline-anchor_at<=DAY {return remaining;}
+    let dates=(local(deadline-1.).day-local(anchor_at).day+1).max(1);
+    remaining/dates as f64
 }
 fn weekly_day_reserve(remaining:f64,anchor_at:f64,deadline:f64,now:f64)->f64 {
     if deadline-now<=DAY {0.} else {remaining-weekly_day_budget(remaining,anchor_at,deadline)}
@@ -81,7 +84,7 @@ pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
         return Some(DailyPace {horizon,early:early.is_some(),target_reserve:weekly_day_reserve(p.anchor_remaining,p.anchor_at,horizon,now),..p.clone()});
     }
     let mut samples:Vec<&Quota>=if correction{vec![]}else{
-        history.iter().filter(|x|x.id==w.id&&(x.reset_at-w.reset_at).abs()<=120_000.&&
+        history.iter().filter(|x|x.id==w.id&&x.duration_minutes==Some(10080)&&(x.reset_at-w.reset_at).abs()<=120_000.&&
           x.observed_at.is_finite()&&x.observed_at>=day_start&&x.observed_at<w.observed_at&&
           (0.0..=100.0).contains(&x.used)).collect()
     };
@@ -192,10 +195,13 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
     if window.reset_unknown && left > 0.0 {
         return plan("measuring", deadline, None, None);
     }
-    let budget = if window.duration_minutes==Some(10080) { weekly_day_budget(left,now,deadline) }
-        else { (left * ((next_midnight(now) - now) / (deadline - now)).min(1.0)).clamp(0.0, left) };
+    let budget = if window.duration_minutes==Some(10080) {
+        (!window.reset_unknown&&deadline.is_finite()&&(0.0..=100.0).contains(&left)&&window.observed_at.is_finite()&&
+            window.observed_at>0.&&window.observed_at<=now&&now-window.observed_at<15.*MINUTE&&
+            local(window.observed_at).day==local(now).day).then(||weekly_day_budget(left,now,deadline))
+    } else { Some((left * ((next_midnight(now) - now) / (deadline - now)).min(1.0)).clamp(0.0, left)) };
     if left == 0.0 {
-        return plan("empty", deadline, Some(now), Some(0.0));
+        return plan("empty", deadline, Some(now),budget);
     }
 
     if window.duration_minutes == Some(10080) {
@@ -207,7 +213,7 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
            !elapsed.is_finite() || !(0.0..7.0).contains(&elapsed) ||
            !(0.0..=100.0).contains(&left) || !(0.0..=100.0).contains(&window.used) ||
            (window.used+left-100.0).abs() > 1e-6 {
-            return plan("measuring", deadline, None, Some(budget));
+            return plan("measuring", deadline, None, budget);
         }
         let daily_rate = window.used / elapsed.ceil().max(1.0);
         let projected = left-daily_rate*(deadline-observed)/DAY;
@@ -216,7 +222,7 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
             daily_rate: Some(daily_rate),
             projected_remaining_at_reset: Some(projected),
             confidence: Some(if elapsed>=1.0 {"medium"} else {"low"}.into()),
-            ..plan(if projected<0.0 {"depleting"} else {"lasts-to-reset"}, deadline, eta, Some(budget))
+            ..plan(if projected<0.0 {"depleting"} else {"lasts-to-reset"}, deadline, eta, budget)
         };
     }
     let observed = now.min(window.observed_at);
@@ -243,7 +249,7 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
         true
     });
     let Some(first) = points.first() else {
-        return plan("measuring", deadline, None, Some(budget));
+        return plan("measuring", deadline, None, budget);
     };
 
     let span = (observed - first.observed_at) / HOUR;
@@ -251,10 +257,10 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
     let reliable = points.len() >= 2 && span >= 0.5 && used >= 2.0;
     let rough = points.len() == 1 && span >= 2.0 && used >= 3.0;
     if !reliable && !rough {
-        return plan("measuring", deadline, None, Some(budget));
+        return plan("measuring", deadline, None, budget);
     }
     let eta = observed + left / (used / span) * HOUR;
-    Plan { confidence: Some(if reliable { "medium" } else { "low" }.into()), ..plan(if eta < deadline { "depleting" } else { "lasts-to-reset" }, deadline, Some(eta), Some(budget)) }
+    Plan { confidence: Some(if reliable { "medium" } else { "low" }.into()), ..plan(if eta < deadline { "depleting" } else { "lasts-to-reset" }, deadline, Some(eta), budget) }
 }
 
 /// The quarter hour a reading belongs to.

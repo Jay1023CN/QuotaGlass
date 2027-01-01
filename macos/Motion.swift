@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// The one way anything in the panel moves: toward its target, without overshoot, and from wherever it
 /// already is, so a change halfway through never jumps.
@@ -31,6 +32,62 @@ struct Spring {
         velocity = (velocity - speed * drift) * decay
         value = target + (offset + drift) * decay
         if abs(value - target) < 0.0015, abs(velocity) < 0.02 { settle() }
+    }
+}
+
+/// Small policies shared by the menu and its model tests.
+enum MenuInteraction {
+    static func acceptsClick(count: Int, age: Double) -> Bool {
+        // Only the accidental second half of the click that changed pages is ignored.
+        count <= 1 || age > 0.3
+    }
+
+    static func advanceVisibility(_ spring: inout Spring, elapsed: Double) {
+        spring.step(elapsed)
+        // Retargeting a critically damped spring can briefly extrapolate beyond the
+        // old endpoint. Visibility is physically bounded and cannot overshoot.
+        if spring.value < 0 { spring.value = 0; spring.velocity = max(0, spring.velocity) }
+        if spring.value > 1 { spring.value = 1; spring.velocity = min(0, spring.velocity) }
+    }
+
+    static func lit(follows: Bool, opened: String?, selected: String?) -> String? {
+        follows ? opened ?? selected : selected
+    }
+}
+
+/// Positioning lives in screen coordinates (AppKit's bottom-left origin).
+/// The chosen edge stays tethered to the actual click, not to the desktop card.
+struct MenuAnchor {
+    let x: Double, y: Double, opensUp: Bool
+    let room: CGRect
+
+    init(pointer: CGPoint, size: CGSize, room: CGRect, forceDown: Bool) {
+        self.room = room
+        let width = min(size.width, room.width), height = min(size.height, room.height)
+        let px = min(room.maxX, max(room.minX, pointer.x))
+        y = min(room.maxY, max(room.minY, pointer.y))
+        let right = room.maxX - px, left = px - room.minX
+        let proposed = right >= width || right >= left ? px : px - width
+        x = min(room.maxX - width, max(room.minX, proposed))
+        let below = y - room.minY, above = room.maxY - y
+        opensUp = !forceDown && below < height && above > below
+    }
+
+    func top(for height: Double) -> Double {
+        let actual = min(height, room.height)
+        return min(room.maxY, max(room.minY + actual, opensUp ? y + actual : y))
+    }
+
+    func animatedTop(for height: Double, progress: Double) -> Double {
+        let actual = min(height, room.height)
+        let target = top(for: actual)
+        let preferred = opensUp ? -8.0 : 8.0
+        // At the menu bar the normal entrance direction is clipped. Use the
+        // inward alternative, so the menu can still move without covering it.
+        let available = preferred > 0 ? room.maxY - target : target - room.minY - actual
+        let direction = available >= 4 ? preferred : -preferred
+        let shift = (1 - min(1, max(0, progress))) * direction
+        return min(room.maxY, max(room.minY + actual, target + shift))
     }
 }
 

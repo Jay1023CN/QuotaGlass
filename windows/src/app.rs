@@ -218,9 +218,48 @@ struct Note {
     quota_event: Option<crate::resets::Event>,
 }
 
+/// Keep both reasons for a shared request: opening the update sheet is not
+/// consent to download, and it must not cancel a scheduled background check.
+#[derive(Clone, Copy)]
+struct CheckIntent {
+    asked: bool,
+    background: bool,
+}
+
+impl CheckIntent {
+    fn new(asked: bool) -> Self {
+        Self { asked, background: !asked }
+    }
+
+    fn merge(&mut self, asked: bool) {
+        self.asked |= asked;
+        self.background |= !asked;
+    }
+
+    fn should_stage(self, manual_updates: bool, tried: &str, version: &str) -> bool {
+        self.background && !manual_updates && tried != version
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_update_check_keeps_background_intent_separate_from_manual_query() {
+    let mut manual = CheckIntent::new(true);
+    assert!(manual.asked && !manual.background);
+    assert!(!manual.should_stage(false, "", "2027.0102.1"));
+    manual.merge(false);
+    assert!(manual.asked && manual.background);
+    assert!(manual.should_stage(false, "", "2027.0102.1"));
+    let mut background = CheckIntent::new(false);
+    background.merge(true);
+    assert!(background.asked && background.should_stage(false, "", "2027.0102.1"));
+    assert!(!background.should_stage(true, "", "2027.0102.1"));
+    assert!(!background.should_stage(false, "2027.0102.1", "2027.0102.1"));
+}
+
 /// What a short run of this program is doing about updates.
 enum Job {
-    Check { asked: bool },
+    Check { intent: CheckIntent },
     Download { asked: bool },
 }
 
@@ -530,6 +569,13 @@ impl App {
     }
 
     /// Back to the color of choice, until the next one is opened.
+    fn begin_appearance_change(&mut self) {
+        let content = content!(self);
+        for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
+            panel.begin_appearance_change(&content);
+        }
+    }
+
     fn recolor(&mut self) {
         self.settings.look.borrow_mut().lit = None;
         self.save();
@@ -805,78 +851,127 @@ impl App {
 
     // ---- Updates ----
 
-    fn check_for_update(&mut self, asked: bool) {
-        if self.still() {
-            return;
-        }
-        if self.is_ready {
-            return if asked { self.install() };
-        }
-        match &mut self.job {
-            // One is on its way already; now someone waits for it.
-            Some((_, Job::Check { asked: before } | Job::Download { asked: before })) => *before |= asked,
-            None => self.job = updates::start_check().ok().map(|child| (child, Job::Check { asked })),
-        }
-        if asked {
-            self.tell_progress();
-        }
+    fn update_sheet_open(&self) -> bool {
+        self.letter.as_ref().is_some_and(|l| l.is_update)
     }
 
-    /// Whoever asked for an update hears at once what is going on.
+    fn check_for_update(&mut self, asked: bool) {
+        if self.still() { return; }
+        if self.is_ready {
+            // Checking is not consent to install, even if the file is ready.
+            if asked { self.open_letter(About::Update); }
+            return;
+        }
+        if matches!(self.job.as_ref(), Some((_, Job::Download { .. }))) {
+            // A silent download may already be running. Merely checking must
+            // not upgrade it to an explicitly authorized installation.
+            if asked { self.open_letter(About::Update); }
+            return;
+        }
+        match &mut self.job {
+            Some((_, Job::Check { intent })) => intent.merge(asked),
+            Some((_, Job::Download { .. })) => unreachable!(),
+            None => self.job = updates::start_check().ok().map(|child| (child, Job::Check { intent: CheckIntent::new(asked) })),
+        }
+        if asked { self.tell_progress(); }
+    }
+
+    /// The same glass sheet reports progress and the eventual result.
     fn tell_progress(&mut self) {
-        let text = match (&self.job, &self.found) {
-            (Some((_, Job::Download { .. })), Some(update)) => format!("正在下载 {}，装好会自己回来", update.version),
-            (Some(_), _) => "正在检查更新".into(),
-            (None, _) => "更新没有开始，稍后再试".into(),
+        let (title, body) = match (&self.job, &self.found) {
+            (Some((_, Job::Download { .. })), Some(update)) =>
+                (format!("正在下载 {}", update.version), "下载完成后会核验安装文件，确认无误才替换程序。".to_owned()),
+            (Some(_), _) => ("正在检查更新".into(), "正在获取适用于 Windows 的正式版本。".into()),
+            (None, _) => return self.update_error("更新任务未能启动，请稍后重试。", true),
         };
-        self.tell(About::Card, &text);
+        self.show_sheet(&title, &format!("当前版本 {}", updates::installed()),
+            &[(String::new(), body)], &[("关闭", Choice::Close)], true);
+    }
+
+    fn update_error(&mut self, body: &str, show: bool) {
+        if show {
+            self.show_sheet("更新未完成", &format!("保留当前版本 {}", updates::installed()),
+                &[(String::new(), body.to_owned())], &[("关闭", Choice::Close), ("重新检查", Choice::Retry)], true);
+        }
     }
 
     fn job_done(&mut self) {
         let Some((mut child, job)) = self.job.take() else { return };
         let went_well = child.wait().is_ok_and(|status| status.success());
         match job {
-            Job::Check { asked } => match if went_well { updates::answer() } else { Answer::Failed } {
+            Job::Check { intent: CheckIntent { asked, background } } => match if went_well { updates::answer() } else { Answer::Failed } {
                 Answer::Found(update) => {
                     let version = update.version.clone();
                     self.found = Some(update);
-                    // One that did not start here is not tried again by itself.
-                    if asked || (!self.settings.manual_updates && self.settings.tried != version) {
-                        self.download(asked);
-                    } else if self.settings.manual_updates && self.settings.told != version {
+                    if asked && self.update_sheet_open() {
+                        // A dismissed sheet stays dismissed. The manual
+                        // query alone does not authorize a download.
+                        self.open_letter(About::Update);
+                    }
+                    // A scheduled check may have been joined by the manual
+                    // one. Retain its normal silent staging, but never
+                    // upgrade it to a user-triggered install. The idle guard
+                    // includes the update sheet itself.
+                    if (CheckIntent { asked, background }).should_stage(self.settings.manual_updates, &self.settings.tried, &version) {
+                        self.download(false);
+                    } else if !asked && self.settings.manual_updates && self.settings.told != version {
                         self.settings.told = version.clone();
                         self.save();
                         self.waiting.push(Note { about: About::Update, text: format!("QuotaGlass {version} 可以更新了，点开看看"), quota_event: None });
                         self.show_capsule();
                     }
                 }
-                Answer::Current if asked => self.tell(About::Notes, &format!("已经是最新版 {}", updates::installed())),
-                Answer::Failed if asked => self.tell(About::Card, "连不上 GitHub，稍后再试"),
-                _ => {}
+                Answer::Current => {
+                    self.found = None;
+                    if asked && self.update_sheet_open() {
+                        self.show_sheet("已经是最新版", &format!("QuotaGlass {}", updates::installed()),
+                            &[(String::new(), "当前安装的是最新 Windows 版本。".into())],
+                            &[("查看本版日志", Choice::Notes), ("好", Choice::Close)], true);
+                    }
+                }
+                Answer::Failed => {
+                    self.found = None;
+                    if asked { self.update_error("暂时无法确认最新版本，请检查网络后重试。", self.update_sheet_open()); }
+                }
             },
             Job::Download { asked: true } if went_well => self.install(),
             Job::Download { .. } if went_well => {
                 self.is_ready = true;
                 self.resting = None;
                 unsafe { SetCoalescableTimer(self.main, RESTING, 10_000, None, 2_000) };
+                // If a user is reviewing the version while a silent download
+                // finishes, reflect ready status without initiating install.
+                if self.update_sheet_open() { self.open_letter(About::Update); }
             }
-            Job::Download { asked: true } => self.tell(About::Card, "新版本没有下载完整，稍后再试"),
-            // The next look is in half a day.
+            Job::Download { asked: true } => {
+                if self.update_sheet_open() {
+                    self.update_error("新版本未下载完整或未通过校验，当前版本未被替换。", true);
+                } else {
+                    self.tell(About::Card, "新版本未下载完整或未通过校验，稍后再试");
+                }
+            }
+            // The next automatic look is in half a day.
             Job::Download { .. } => {}
         }
     }
 
     fn download(&mut self, asked: bool) {
         if self.is_ready {
-            return self.install();
+            if asked { self.install(); }
+            return;
         }
-        if self.job.is_some() {
-            return self.check_for_update(asked);
+        if let Some((_, job)) = &mut self.job {
+            if let Job::Download { asked: before } = job {
+                *before |= asked;
+                if asked { self.tell_progress(); }
+            } else if asked {
+                // A new check is running; wait for its version confirmation.
+                self.check_for_update(true);
+            }
+            return;
         }
         self.job = updates::start_download().ok().map(|child| (child, Job::Download { asked }));
-        if asked {
-            self.tell_progress();
-        }
+        if asked { self.tell_progress(); }
     }
 
     /// A new version takes over once the card has been closed, still and without the pointer for a minute.
@@ -889,7 +984,7 @@ impl App {
         let mut pointer = POINT::default();
         unsafe { GetCursorPos(&mut pointer) };
         let is_at = |r: RECT| (r.left..r.right).contains(&pointer.x) && (r.top..r.bottom).contains(&pointer.y);
-        let is_used = self.popup.is_some() || self.letter.is_some() || self.capsule.is_some() || self.refresh.is_some() || system::is_busy()
+        let is_used = self.is_in_menu || self.popup.is_some() || self.letter.is_some() || self.capsule.is_some() || self.refresh.is_some() || system::is_busy()
             || self.pinned.as_ref().is_some_and(|p| p.is_open() || p.is_held() || p.is_moving() || is_at(p.frame()));
         if is_used {
             self.resting = None;
@@ -906,37 +1001,35 @@ impl App {
         // Persist the attempted version before leaving the current program. Without this,
         // a failed upgrade would be silently retried on every replacement startup.
         if write_json(&settings_file(), &self.settings).is_err() {
-            self.tell(About::Card, "无法保存更新状态，本次没有安装");
+            if self.update_sheet_open() {
+                self.update_error("无法保存更新状态，本次没有安装。", true);
+            } else {
+                self.tell(About::Card, "无法保存更新状态，本次没有安装");
+            }
             return;
         }
         match updates::start_install() {
             Ok(()) => unsafe { PostQuitMessage(0) },
+            Err(_) if self.update_sheet_open() => self.update_error("无法安全安装新版本，请检查写入权限后重试。", true),
             Err(_) => self.tell(About::Card, "新版本装不上，QuotaGlass 所在的文件夹不能写入"),
         }
     }
 
-    /// The sheet with what changed, in the middle of the screen.
-    fn open_letter(&mut self, about: About) {
+    /// Both explicit checking and version notes use the original in-app glass.
+    fn show_sheet(&mut self, title: &str, subtitle: &str, items: &[(String, String)], buttons: &[(&str, Choice)], is_update: bool) {
+        if let Some(sheet) = &mut self.letter {
+            sheet.replace(title, subtitle, items, buttons, is_update);
+            return;
+        }
         self.close_popup();
-        self.letter = None;
         self.capsule = None;
         system::wait_for_screen();
         let mut pointer = POINT::default();
         unsafe { GetCursorPos(&mut pointer) };
         let screen = system::screen_at(pointer);
         let screen = Screen { scale: screen.scale * self.settings.letter_zoom(), ..screen };
-        let installed = updates::installed();
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("QuotaGlass"));
-        let letter = match self.found.as_ref().filter(|_| about == About::Update) {
-            Some(u) => LetterWindow::new(
-                window, &format!("QuotaGlass {} 可以更新了", u.version), &format!("现在用的是 {installed}"), &updates::items(&u.notes),
-                &[("全部日志", Choice::All), ("以后再说", Choice::Close), ("下载并安装", Choice::Install)], &screen,
-            ),
-            None => LetterWindow::new(
-                window, &format!("QuotaGlass {installed}"), "这个版本的变化", &updates::items(updates::own_notes()),
-                &[("全部日志", Choice::All), ("好", Choice::Close)], &screen,
-            ),
-        };
+        let letter = LetterWindow::new(window, title, subtitle, items, buttons, &screen, is_update);
         unsafe {
             ShowWindow(window, SW_SHOW);
             SetForegroundWindow(window);
@@ -944,11 +1037,32 @@ impl App {
         self.letter = Some(letter);
     }
 
+    fn open_letter(&mut self, about: About) {
+        let installed = updates::installed();
+        if let Some(u) = self.found.as_ref().filter(|_| about == About::Update) {
+            let title = format!("QuotaGlass {} 可以更新了", u.version);
+            let mut notes = updates::items(&u.notes);
+            if notes.is_empty() {
+                notes.push((String::new(), "暂时没有详细发布说明。安装前会核验 Windows 安装文件。".into()));
+            }
+            let install = if self.is_ready { "安装新版本" } else { "下载并安装" };
+            self.show_sheet(&title, &format!("现在用的是 {installed}"), &notes,
+                &[("以后再说", Choice::Close), (install, Choice::Install)], true);
+        } else {
+            let mut notes = updates::items(updates::own_notes());
+            if notes.is_empty() {
+                notes.push((String::new(), "这个版本的日志未随程序附带。".into()));
+            }
+            self.show_sheet(&format!("QuotaGlass {installed}"), "这个版本的变化", &notes,
+                &[("关闭", Choice::Close)], false);
+        }
+    }
+
     fn choose(&mut self, choice: Choice) {
-        self.letter = None;
         match choice {
-            Choice::Close => {}
-            Choice::All => system::open_link(&format!("https://github.com/{}/releases", updates::REPOSITORY)),
+            Choice::Close => { self.letter = None; }
+            Choice::Notes => self.open_letter(About::Notes),
+            Choice::Retry => self.check_for_update(true),
             Choice::Install => self.download(true),
         }
     }
@@ -1265,15 +1379,27 @@ impl App {
     }
 
     fn key(&mut self, window: HWND, key: VIRTUAL_KEY) -> After {
-        if let Some(l) = self.letter.as_ref().filter(|l| l.window == window) {
-            match key {
-                VK_ESCAPE => self.choose(Choice::Close),
-                VK_RETURN => {
-                    let choice = l.main_choice();
-                    self.choose(choice);
+        if let Some(l) = self.letter.as_mut().filter(|l| l.window == window) {
+            let choice = match key {
+                VK_ESCAPE => Some(Choice::Close),
+                VK_RETURN | VK_SPACE => Some(l.main_choice()),
+                VK_LEFT | VK_RIGHT | VK_TAB => {
+                    let backwards = key == VK_LEFT || key == VK_TAB && unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
+                    l.move_focus(backwards);
+                    None
                 }
-                _ => {}
-            }
+                VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
+                    let points = match key {
+                        VK_UP => -48.0, VK_DOWN => 48.0,
+                        VK_PRIOR => -180.0, VK_NEXT => 180.0,
+                        VK_HOME => -f64::MAX, _ => f64::MAX,
+                    };
+                    l.scroll(points);
+                    None
+                }
+                _ => None,
+            };
+            if let Some(choice) = choice { self.choose(choice); }
             return After::Nothing;
         }
         match key {
@@ -1391,14 +1517,20 @@ impl App {
                     }
                 }
             }
-            17 => self.download(true),
+            17 => self.open_letter(About::Update),
             10..=12 => self.lay_out(LAYOUTS[command as usize - 10].0),
             20..=23 => {
-                self.settings.zoom = Some(SIZES[command as usize - 20].0);
-                self.settle_pinned();
+                let zoom = SIZES[command as usize - 20].0;
+                self.settings.zoom = Some(zoom);
+                let content = content!(self);
+                for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
+                    let screen = system::screen_at(corner(panel.frame()));
+                    panel.animate_zoom_on(&screen, zoom, &content);
+                }
                 self.save();
             }
             18 => {
+                self.begin_appearance_change();
                 self.settings.rings_only ^= true;
                 if let Some(p) = &mut self.pinned {
                     p.forget_backdrop();
@@ -1408,6 +1540,7 @@ impl App {
                 self.redraw();
             }
             50..=54 | 60..=75 => {
+                self.begin_appearance_change();
                 if command < 60 {
                     self.settings.text_style.size = command as usize - 50;
                 } else {
@@ -1434,6 +1567,7 @@ impl App {
                     })
                 };
                 if let Some(theme) = theme {
+                    self.begin_appearance_change();
                     self.settings.apply_theme(theme);
                     if let Some(p) = &mut self.pinned {
                         p.forget_backdrop();
@@ -1446,17 +1580,20 @@ impl App {
                 }
             }
             30..=32 => {
+                self.begin_appearance_change();
                 self.settings.glass = Some(command as usize - 30);
                 self.save();
                 self.redraw();
             }
             40..=44 => {
                 if let Some((mood, _)) = MOODS.get(command as usize - 40) {
+                    self.begin_appearance_change();
                     self.settings.background = *mood;
                     self.recolor();
                 }
             }
             49 => {
+                self.begin_appearance_change();
                 self.settings.background_follows ^= true;
                 self.recolor();
             }
@@ -1601,11 +1738,50 @@ fn settings_file() -> PathBuf {
     data_dir().join("settings.json")
 }
 
+/// A child whose status is available (even a failed status) is ready to be
+/// reaped. Unlike wait(), this never holds up a UI frame.
+fn child_has_ended(child: &mut Child) -> bool {
+    !matches!(child.try_wait(), Ok(None))
+}
+
+#[cfg(test)]
+#[test]
+fn a_finished_menu_child_is_detected_without_blocking() {
+    let mut child = Command::new("cmd.exe").args(["/D", "/C", "exit", "0"])
+        .creation_flags(0x0800_0000).spawn().expect("hidden test helper");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !child_has_ended(&mut child) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(child.wait().unwrap().success());
+}
+
+/// The custom menu runs a nested native message loop. Treat the same child
+/// completions and animation clock as the main loop, without polling at idle.
+/// The caller waits on the returned handles and the Win32 message queue.
+pub(crate) fn animate_while_menu() -> (bool, [HANDLE; 2], usize) {
+    with_app(|app| {
+        if app.refresh.as_mut().is_some_and(|(child, _)| child_has_ended(child)) { app.refreshed(); }
+        if app.job.as_mut().is_some_and(|(child, _)| child_has_ended(child)) { app.job_done(); }
+        if app.is_moving() { app.next_frame(); }
+        let mut handles = [null_mut(); 2];
+        let mut n = 0;
+        for child in [app.refresh.as_ref().map(|(c, _)| c), app.job.as_ref().map(|(c, _)| c)].into_iter().flatten() {
+            handles[n] = child.as_raw_handle() as HANDLE;
+            n += 1;
+        }
+        (app.is_moving(), handles, n)
+    }).unwrap_or((false, [null_mut(); 2], 0))
+}
+
 fn show_menu(owner: HWND) {
+    let mut at = POINT::default();
+    unsafe { GetCursorPos(&mut at); }
     if with_app(|app| app.is_in_menu).unwrap_or(true) { return }
     let mut session = None;
     // Choices about the look keep the menu open, so it is read again with the new ones marked.
-    while menu_round(owner, &mut session) {}
+    while menu_round(owner, at, &mut session) {}
     if let Some(open) = session { open.close(); }
     with_app(|app| app.is_in_menu = false);
 }
@@ -1613,7 +1789,7 @@ fn show_menu(owner: HWND) {
 const FIRST_COLOR: usize = 100;
 
 /// One choice in the menu. True while the menu stays open for another.
-fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
+fn menu_round(owner: HWND, mut at: POINT, session: &mut Option<crate::menu::Session>) -> bool {
     // Keep the menu's provider IDs stable even if a refresh completes while it is open.
     let Some(dials) = with_app(|app| {
         let mut all = crate::view::readings_for(app.state.as_ref(), when::now(), app.settings.hidden_when_full());
@@ -1688,7 +1864,7 @@ fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
 
         let appearance = group(menu, "更多外观", true);
         choices(appearance, "玻璃", 30, &GLASS, Some(glass));
-        add(appearance, 49, "点开哪家换哪家的颜色", follows, mood.provider().is_some());
+        add(appearance, 49, "点开哪家换哪家的颜色", follows, true);
         add(appearance, 18, "桌面只显示圆环和数字", rings_only, true);
         let themes = choices(appearance, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
         let slots = with_app(|app| {
@@ -1749,8 +1925,6 @@ fn menu_round(owner: HWND, session: &mut Option<crate::menu::Session>) -> bool {
         line(menu);
         add(menu, 9, "退出 QuotaGlass", false, true);
 
-        let mut at = POINT::default();
-        GetCursorPos(&mut at);
         // Apps/Shift+F10 can arrive with the pointer on a different screen.
         // In that case anchor the menu to the card, not wherever the pointer was left.
         let mut card = RECT::default();
@@ -1808,6 +1982,7 @@ fn choose(chosen: u32, owner: HWND, dials: &[(String, &str, usize)]) {
         if let Some((id, _, _)) = dials.get(offset / RING_COLORS.len()) {
             with_app(|app| {
                 let color = offset % RING_COLORS.len();
+                app.begin_appearance_change();
                 if color == 0 {
                     app.settings.ring_colors.remove(id);
                 } else {
@@ -1884,6 +2059,12 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
         WM_LBUTTONUP => with_app(|app| app.let_go()).map(|_| After::Nothing),
         WM_CAPTURECHANGED => with_app(|app| app.cancel()).map(|_| After::Nothing),
         WM_MOUSEMOVE => with_app(|app| app.pointer(window, point(lparam))).map(|_| After::Nothing),
+        WM_MOUSEWHEEL => with_app(|app| {
+            if let Some(l) = app.letter.as_mut().filter(|l| l.window == window) {
+                let delta = (wparam >> 16) as i16;
+                l.scroll(-f64::from(delta) * 0.6);
+            }
+        }).map(|_| After::Nothing),
         WM_MOUSELEAVE => with_app(|app| {
             app.hover(window, Hit::Outside);
             app.keep_open();

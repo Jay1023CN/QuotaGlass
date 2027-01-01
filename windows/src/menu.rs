@@ -13,6 +13,7 @@ use windows_sys::core::w;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::Accessibility::{HIGHCONTRASTW, HCF_HIGHCONTRASTON};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -41,15 +42,18 @@ const INK: [f64; 3] = [0.12, 0.14, 0.26];
 const WHITE: [f64; 3] = [1.0; 3];
 
 /// Everything that moves takes this long, in milliseconds.
-const OPENING: f64 = 130.0;
-const TURNING: f64 = 380.0;
-const GLIDING: f64 = 90.0;
+const OPENING: f64 = 190.0;
+const CLOSING: f64 = 135.0;
+const TURNING: f64 = 260.0;
+const GLIDING: f64 = 95.0;
+const CHOICE: f64 = 175.0;
+const PRESS: f64 = 75.0;
 
 /// What the card looks like now, so the menu is made of the same glass and can show each color it offers.
 #[derive(Default)]
 pub struct Look {
     pub mood: Mood,
-    /// Where the card is on the screen, for the menu to stand beside it.
+    /// Where the card is on the screen (retained for keyboard invocation and preview).
     pub card: Option<RECT>,
     pub swatches: HashMap<u32, Swatch>,
     /// The dials on the card from left to right: their colors, and how much is left from 0 to 1.
@@ -78,6 +82,7 @@ thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static ARMED: Cell<bool> = const { Cell::new(false) };
     static CANCELED: Cell<bool> = const { Cell::new(false) };
+    static CLOSING_WINDOW: Cell<HWND> = const { Cell::new(null_mut()) };
 }
 
 #[derive(Clone, Debug, Default)]
@@ -326,6 +331,8 @@ struct Cursor {
 struct Navigation {
     pages: Vec<Page>,
     stack: Vec<Cursor>,
+    pressed: bool,
+    switches: HashMap<u32, f64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -333,7 +340,7 @@ enum Selection { None, Page, Command(u32) }
 
 impl Navigation {
     fn new(pages: Vec<Page>) -> Self {
-        Self { pages, stack: vec![Cursor { page: 0, focus: None, scroll: 0 }] }
+        Self { pages, stack: vec![Cursor { page: 0, focus: None, scroll: 0 }], pressed: false, switches: HashMap::new() }
     }
     fn cursor(&self) -> Cursor { *self.stack.last().unwrap() }
     fn current(&self) -> &Page { &self.pages[self.cursor().page] }
@@ -456,37 +463,19 @@ impl Positioner {
         ((screen.work.right - screen.work.left) as f64 / screen.scale - inset,
          (screen.work.bottom - screen.work.top) as f64 / screen.scale - inset)
     }
-    fn new(screen: Screen, at: POINT, card: Option<RECT>, root: &Page) -> Option<Self> {
+    fn new(screen: Screen, at: POINT, _card: Option<RECT>, root: &Page) -> Option<Self> {
         let (mw, mh) = Self::limit(screen);
         if mw < 168.0 || mh < 120.0 { return None }
         let px = |v: f64| (v * screen.scale).round() as i32;
         let (width, height) = (px(root.width(mw)), px(root.height(mh)));
         let margin = px(SHADOW + 5.0);
-        if let Some(beside) = card.and_then(|c| Self::beside(screen, at, c, (width, height))) { return Some(beside) }
-        // Prefer just beyond the pointer; flip to the opposite side if needed.
-        let x = if at.x + width + margin + px(5.0) <= screen.work.right { at.x + px(5.0) } else { at.x - width - px(5.0) };
-        let y = if at.y + height + margin + px(5.0) <= screen.work.bottom { at.y + px(5.0) } else { at.y - height - px(5.0) };
-        Some(Self { screen, root: (x, y), leftwards: false, upwards: false })
-    }
-    /// Next to the card, on the side nearest to the pointer, so the card stays in sight while its look is chosen.
-    fn beside(screen: Screen, at: POINT, card: RECT, (width, height): (i32, i32)) -> Option<Self> {
-        let px = |v: f64| (v * screen.scale).round() as i32;
-        let (gap, margin, work) = (px(8.0), px(SHADOW + 5.0), screen.work);
-        // The shadow may lie over the card, but not leave the screen.
-        let room = (work.left + margin, work.top + margin, work.right - margin - width, work.bottom - margin - height);
-        if room.2 < room.0 || room.3 < room.1 { return None }
-        let (x, y) = ((at.x - width / 2).clamp(room.0, room.2), card.top.clamp(room.1, room.3));
-        let far = |(x, y): (i32, i32)| {
-            let (dx, dy) = ((x - at.x).max(at.x - x - width).max(0) as f64, (y - at.y).max(at.y - y - height).max(0) as f64);
-            dx.hypot(dy)
-        };
-        [((x, card.bottom + gap), false, false), ((card.right + gap, y), false, false),
-            ((card.left - gap - width, y), true, false), ((x, card.top - gap - height), false, true)]
-            .into_iter().filter(|((x, y), ..)| (room.0..=room.2).contains(x) && (room.1..=room.3).contains(y))
-            .min_by(|a, b| far(a.0).total_cmp(&far(b.0)))
-            .map(|((x, y), leftwards, upwards)| Self {
-                screen, root: (if leftwards { x + width } else { x }, if upwards { y + height } else { y }), leftwards, upwards,
-            })
+        // Both the desktop and the tray open at the pointer. Only screen
+        // bounds may move the menu; each subsequent page keeps this corner.
+        let leftwards = at.x + width + margin + px(5.0) > screen.work.right;
+        let upwards = at.y + height + margin + px(5.0) > screen.work.bottom;
+        let x = at.x + if leftwards { -px(5.0) } else { px(5.0) };
+        let y = at.y + if upwards { -px(5.0) } else { px(5.0) };
+        Some(Self { screen, root: (x, y), leftwards, upwards })
     }
     fn page(&self, page: &Page) -> Placement {
         let (mw, mh) = Self::limit(self.screen);
@@ -758,14 +747,15 @@ fn tick(canvas: &mut Canvas, p: Placement, center: (f64, f64), color: [f64; 3]) 
     trace(canvas, p, center, &[vec![(-5.2, 0.4), (-1.7, 3.9), (5.4, -3.9)]], 1.8, color, 1.0);
 }
 
-fn switch(canvas: &mut Canvas, p: Placement, (right, y): (f64, f64), on: bool, enabled: bool) {
+fn switch(canvas: &mut Canvas, p: Placement, (right, y): (f64, f64), value: f64, enabled: bool) {
     let share = if enabled { 1.0 } else { 0.45 };
     let (left, reach) = (right - 30.0, 9.0);
-    let (color, alpha) = if on { (SWITCH, share) } else { (WHITE, 0.20 * share) };
+    let value = value.clamp(0.0, 1.0);
+    let (color, alpha) = (mixed(WHITE, SWITCH, value), (0.20 + 0.80 * value) * share);
     line(canvas, p, (left + reach, y), (right - reach, y), 2.0 * reach, color, alpha);
-    let knob = if on { right - reach } else { left + reach };
+    let knob = left + reach + (right - left - 2.0 * reach) * value;
     line(canvas, p, (knob, y + 0.7), (knob, y + 0.7), 15.0, [0.0, 0.02, 0.10], 0.22 * share);
-    line(canvas, p, (knob, y), (knob, y), 14.0, WHITE, if on { share } else { 0.92 * share });
+    line(canvas, p, (knob, y), (knob, y), 14.0, WHITE, (0.92 + 0.08 * value) * share);
 }
 
 /// The one in use wears a frame.
@@ -838,7 +828,7 @@ fn draw(canvas: &mut Canvas, nav: &Navigation, p: Placement, typeface: &mut Typo
     for (top, bottom) in beds {
         rounded(canvas, p, (PADDING, top, p.width - PADDING, bottom), HIGHLIGHT, [0.0, 0.01, 0.10], (0.19, 0.13));
     }
-    if let Some(area) = light { highlight(canvas, p, area, 1.0); }
+    if let Some(area) = light { highlight(canvas, p, area, if nav.pressed { 1.28 } else { 1.0 }); }
     if !root {
         let y = PADDING + (HEADER - 4.0) / 2.0;
         chevron(canvas, p, (22.0, y), -1.0, SECONDARY, 1.0);
@@ -968,7 +958,7 @@ fn draw(canvas: &mut Canvas, nav: &Navigation, p: Placement, typeface: &mut Typo
                 free -= width.min(112.0) + 10.0;
             }
         } else if is_switch(item.command) {
-            switch(canvas, p, (end + 1.0, y), item.checked, item.enabled);
+            switch(canvas, p, (end + 1.0, y), nav.switches.get(&item.command).copied().unwrap_or(item.checked as u8 as f64), item.enabled);
             free -= 38.0;
         } else if item.checked {
             tick(canvas, p, (end - 6.0, y), if item.enabled { ACCENT } else { DISABLED });
@@ -1045,6 +1035,33 @@ fn turning(leaving: &Leaving, t: f64, place: Placement, base: &Canvas, full: &Ca
 
 fn eased(t: f64) -> f64 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
 
+fn crossfade(from: &Canvas, to: &Canvas, share: f64) -> Canvas {
+    if (from.width, from.height) != (to.width, to.height) || share >= 1.0 {
+        return to.clone();
+    }
+    if share <= 0.0 { return from.clone(); }
+    let weight = (share * 256.0).round() as u32;
+    let mut result = to.clone();
+    for (pixel, old) in result.pixels.iter_mut().zip(from.pixels.iter()) {
+        for index in 0..4 {
+            pixel[index] = ((old[index] as u32 * (256 - weight) + pixel[index] as u32 * weight + 128) >> 8) as u8;
+        }
+    }
+    result
+}
+
+// The first few pixels of a menu move toward its chosen anchor, never across
+// the edge of the work area, including monitors with negative coordinates.
+fn opening_place(mut p: Placement, positions: &Positioner, amount: f64) -> Placement {
+    let offset = (6.0 * p.scale * amount).round() as i32;
+    let work = positions.screen.work;
+    let margin = p.margin();
+    p.top = (p.top + if positions.upwards { offset } else { -offset })
+        .clamp(work.top + margin, work.bottom - margin - (p.height * p.scale).round() as i32);
+    p
+}
+
+
 unsafe fn publish_picture(window: HWND, p: Placement, canvas: &Canvas, alpha: f64) -> bool {
     let Some(mut picture) = Picture::new(canvas.width, canvas.height) else { return false };
     picture.pixels_mut().copy_from_slice(&canvas.pixels);
@@ -1074,7 +1091,61 @@ unsafe fn cancel(window: HWND) {
     }
 }
 
+/// A dismissed window has no capture, actions, or focus. Its final image
+/// fades independently while the real application message loop keeps running.
+struct Dismissing {
+    since: Instant,
+    picture: Canvas,
+    place: Placement,
+    positions: Positioner,
+    alpha: f64,
+}
+const DISMISS_TIMER: usize = 1;
+
+unsafe fn stop_dismissal() {
+    let old = CLOSING_WINDOW.with(|slot| slot.replace(null_mut()));
+    if !old.is_null() && IsWindow(old) != 0 { DestroyWindow(old); }
+}
+
+unsafe fn dismiss(window: HWND, picture: Canvas, place: Placement, positions: Positioner, alpha: f64) {
+    stop_dismissal();
+    if !moves() || alpha <= 0.0 { DestroyWindow(window); return; }
+    let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+    SetWindowLongW(window, GWL_EXSTYLE, (style | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as i32);
+    let state = Box::new(Dismissing { since: Instant::now(), picture, place, positions, alpha });
+    SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(state) as isize);
+    CLOSING_WINDOW.with(|slot| slot.set(window));
+    if SetTimer(window, DISMISS_TIMER, 15, None) == 0 { DestroyWindow(window); }
+}
+
 unsafe extern "system" fn window_message(window: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut Dismissing;
+    if !state.is_null() {
+        match message {
+            WM_TIMER if wp == DISMISS_TIMER => {
+                let state = &*state;
+                let t = state.since.elapsed().as_secs_f64() * 1000.0 / CLOSING;
+                let p = opening_place(state.place, &state.positions, eased(t));
+                if t >= 1.0 || !moves() || !publish_picture(window, p, &state.picture, state.alpha * (1.0 - eased(t))) {
+                    DestroyWindow(window);
+                }
+                return 0;
+            }
+            WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_CLOSE => {
+                DestroyWindow(window);
+                return 0;
+            }
+            WM_NCDESTROY => {
+                KillTimer(window, DISMISS_TIMER);
+                SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+                drop(Box::from_raw(state));
+                CLOSING_WINDOW.with(|slot| if slot.get() == window { slot.set(null_mut()) });
+                return DefWindowProcW(window, message, wp, lp);
+            }
+            WM_NCHITTEST => return HTTRANSPARENT as LRESULT,
+            _ => return DefWindowProcW(window, message, wp, lp),
+        }
+    }
     match message {
         WM_ACTIVATE if wp & 0xffff == WA_INACTIVE as usize => {
             cancel(window);
@@ -1129,6 +1200,9 @@ pub struct Session {
     typeface: Typography,
     path: Vec<(String, Cursor)>,
     hovered: Hit,
+    picture: Canvas,
+    place: Placement,
+    switches: HashMap<u32, f64>,
 }
 
 impl Session {
@@ -1161,8 +1235,8 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
     arrange(&mut pages);
     let animated = moves();
     let is_new = before.is_none();
-    let (mut kept, path, mut hovered) = match before {
-        Some(b) => ((b.window, b.positions, b.frost, b.typeface), b.path, b.hovered),
+    let (mut kept, path, mut hovered, previous) = match before {
+        Some(b) => ((b.window, b.positions, b.frost, b.typeface), b.path, b.hovered, Some((b.picture, b.place, b.switches))),
         None => {
             let positions = Positioner::new(system::screen_at(anchor), anchor, look.card, &pages[0])?;
             let frost = Frost::new(&positions, &pages);
@@ -1177,7 +1251,7 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
             }
             let window = make_window(owner);
             if window.is_null() { return None }
-            ((window, positions, frost, typeface), Vec::new(), Hit::Outside)
+            ((window, positions, frost, typeface), Vec::new(), Hit::Outside, None)
         }
     };
     let (window, positions, frost, typeface) = (kept.0, &kept.1, &kept.2, &mut kept.3);
@@ -1185,20 +1259,41 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
     nav.resume(&path);
     let mut placement = positions.page(nav.current());
     nav.reveal(placement.height);
+    let mut switch_motion = Vec::new();
+    if animated {
+        if let Some((_, _, old)) = &previous {
+            for item in &nav.current().items {
+                let target = item.checked as u8 as f64;
+                if is_switch(item.command) {
+                    if let Some(from) = old.get(&item.command).copied().filter(|from| *from != target) {
+                        switch_motion.push((item.command, from, target));
+                    }
+                }
+            }
+        }
+    }
+    nav.switches.extend(switch_motion.iter().map(|(id, from, _)| (*id, *from)));
+    let mut switched = (!switch_motion.is_empty()).then(Instant::now);
     let mut base = surface(placement, Some(frost), look.mood);
     let mut last_pointer = cursor_position();
     let mut pressed = None;
     let mut light = chosen_area(&nav, placement, hovered);
     let initial = paint(&nav, placement, typeface, light, look, &base);
     let opening = is_new && animated;
-    if !publish_picture(window, placement, &initial, if opening { 0.0 } else { 1.0 }) {
+    let start_place = if opening { opening_place(placement, positions, 1.0) } else { placement };
+    let mut fade = previous.filter(|(picture, at, _)| animated && switched.is_none() && picture.width == initial.width && picture.height == initial.height
+        && at.left == placement.left && at.top == placement.top)
+        .map(|(picture, _, _)| (Instant::now(), CHOICE, picture));
+    let mut displayed = fade.as_ref().map_or_else(|| initial.clone(), |(_, _, old)| old.clone());
+    let mut display_place = start_place;
+    let mut display_alpha = if opening { 0.0 } else { 1.0 };
+    if !publish_picture(window, display_place, &displayed, display_alpha) {
         DestroyWindow(window);
         return None;
     }
     // What still moves: the menu coming up, a page coming in from one side, the highlight on its way to another row.
     let mut opened = opening.then(Instant::now);
     let mut turned: Option<Leaving> = None;
-    let mut page_turned = None;
     let mut glided: Option<(Instant, (f64, f64, f64, f64))> = None;
     let mut full = initial;
     CANCELED.with(|v| v.set(false));
@@ -1219,14 +1314,18 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
     let mut restore_focus = true;
     let mut message = MSG::default();
     while !CANCELED.with(Cell::get) && IsWindow(window) != 0 {
-        if opened.is_some() || turned.is_some() || glided.is_some() {
+        let frame_started = Instant::now();
+        let (moving_behind, handles, handle_count) = crate::app::animate_while_menu();
+        if CANCELED.with(Cell::get) { break; }
+        let moving_menu = opened.is_some() || turned.is_some() || glided.is_some() || fade.is_some() || switched.is_some();
+        if moving_menu {
             let since = |start: Instant, whole: f64| start.elapsed().as_secs_f64() * 1000.0 / whole;
             let mut p = placement;
             let mut alpha = 1.0;
             if let Some(start) = opened {
                 let t = since(start, OPENING);
                 alpha = eased(t);
-                p.top -= ((1.0 - eased(t)) * 6.0 * p.scale).round() as i32;
+                p = opening_place(p, positions, 1.0 - eased(t));
                 if t >= 1.0 { opened = None; }
             }
             if let Some((start, from)) = glided {
@@ -1241,21 +1340,67 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
                 if t >= 1.0 || to.is_none() { glided = None; light = to; }
                 relight(&mut full, before, &nav, placement, typeface, light, look, &base);
             }
+            if let Some(start) = switched {
+                let t = since(start, CHOICE);
+                for (id, from, to) in &switch_motion {
+                    nav.switches.insert(*id, from + (to - from) * eased(t));
+                }
+                if t >= 1.0 {
+                    nav.switches.clear();
+                    switched = None;
+                }
+                full = paint(&nav, placement, typeface, light, look, &base);
+            }
             if turned.as_ref().is_some_and(|l| since(l.start, TURNING) >= 1.0) { turned = None; }
-            let ok = if let Some(leaving) = &turned {
+            if let Some(leaving) = &turned {
                 let (now, canvas) = turning(leaving, since(leaving.start, TURNING), placement, &base, &full);
-                publish_picture(window, now, &canvas, alpha)
+                display_place = now;
+                displayed = canvas;
             } else {
-                publish_picture(window, p, &full, alpha)
-            };
+                display_place = p;
+                displayed = if let Some((start, duration, old)) = &fade {
+                    let t = since(*start, *duration);
+                    let picture = crossfade(old, &full, eased(t));
+                    if t >= 1.0 { fade = None; }
+                    picture
+                } else { full.clone() };
+            }
+            display_alpha = alpha;
+            let ok = publish_picture(window, display_place, &displayed, display_alpha);
             if !ok { break }
+        }
+        if moving_menu || moving_behind {
             // One step for each picture the screen shows. Anything the hand does comes first.
             if PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE) == 0 {
-                if !system::wait_for_screen() { std::thread::sleep(std::time::Duration::from_millis(10)); }
+                let flush_started = Instant::now();
+                let showed = system::wait_for_screen();
+                // A DwmFlush that returns immediately does not pace this
+                // window. Bound fallback frame rate, but don't penalize an
+                // actual high-refresh display which is waiting for v-sync.
+                if !showed || flush_started.elapsed() < std::time::Duration::from_millis(2) {
+                    if let Some(left) = std::time::Duration::from_millis(12).checked_sub(frame_started.elapsed()) {
+                        std::thread::sleep(left);
+                    }
+                }
                 continue;
             }
+        } else if handle_count > 0 {
+            // With no moving pixels, wake only for input or child completion;
+            // otherwise a quiet menu could defer a completed refresh until it
+            // closes. The next iteration reaps whichever child has finished.
+            let woke = MsgWaitForMultipleObjectsEx(handle_count as u32, handles.as_ptr(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if woke.wrapping_sub(WAIT_OBJECT_0) < handle_count as u32 { continue; }
+            if woke == WAIT_FAILED { break; }
+            if CANCELED.with(Cell::get) { break; }
         }
-        let got = GetMessageW(&mut message, null_mut(), 0, 0);
+        let got = if handle_count > 0 || moving_menu || moving_behind {
+            // MsgWait can wake for a synchronous sent message; do not enter
+            // an uninterruptible GetMessage wait in that case.
+            if PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) == 0 { continue; }
+            if message.message == WM_QUIT { 0 } else { 1 }
+        } else {
+            GetMessageW(&mut message, null_mut(), 0, 0)
+        };
         if got == 0 { restore_focus = false; PostQuitMessage(message.wParam as i32); break }
         if got < 0 || CANCELED.with(Cell::get) { restore_focus = false; break }
         if message.hwnd != window {
@@ -1267,12 +1412,31 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
         let mut changed_page = false;
         let depth = nav.stack.len();
         let mut selected = Selection::None;
+        let hit_now = |at: POINT| {
+            if let Some(leaving) = &turned {
+                if matches!(hit(&nav, display_place, at), Hit::Outside) { return Hit::Outside; }
+                let share = pushed(leaving.start.elapsed().as_secs_f64() * 1000.0 / TURNING);
+                let inward = if leaving.forward { share } else { 1.0 - share };
+                let mut p = placement;
+                p.left = display_place.left + (if leaving.forward { display_place.width * (1.0 - inward) } else { -0.3 * display_place.width * inward } * p.scale).round() as i32;
+                p.top = display_place.top;
+                // Back may be visible on the new page immediately, but don't
+                // activate any covered row or the old page underneath it.
+                let local_x = (at.x - display_place.left) as f64 / p.scale;
+                if !leaving.forward && local_x >= display_place.width * (1.0 - inward) {
+                    return Hit::Empty;
+                }
+                match hit(&nav, p, at) { Hit::Outside => Hit::Empty, hit => hit }
+            } else {
+                hit(&nav, display_place, at)
+            }
+        };
         match message.message {
             WM_MOUSEMOVE => {
                 let at = message.pt;
                 if (at.x, at.y) != (last_pointer.x, last_pointer.y) {
                     last_pointer = at;
-                    let over = hit(&nav, placement, at);
+                    let over = hit_now(at);
                     if over != hovered || matches!(over, Hit::Row(i) if nav.cursor().focus != Some(i)) {
                         hovered = over;
                         nav.focus(if let Hit::Row(i) = over { Some(i) } else { None });
@@ -1281,18 +1445,26 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
                 }
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
-                let over = hit(&nav, placement, message.pt);
+                let over = hit_now(message.pt);
                 if over == Hit::Outside { restore_focus = false; break }
-                // The second half of a double click that turned the page is not meant for what came up under it.
-                if page_turned.is_some_and(|t: Instant| t.elapsed().as_millis() < 300) { continue }
                 pressed = match message.message {
                     WM_LBUTTONDOWN => Some((WM_LBUTTONUP, over)),
                     WM_RBUTTONDOWN => Some((WM_RBUTTONUP, over)),
                     _ => None,
                 };
+                hovered = over;
+                nav.focus(if let Hit::Row(i) = over { Some(i) } else { None });
+                nav.pressed = pressed.is_some() && match over {
+                    Hit::Row(i) => nav.current().items[i].enabled,
+                    Hit::Back => true,
+                    _ => false,
+                };
+                redraw = true;
             }
             WM_LBUTTONUP | WM_RBUTTONUP => {
-                let over = hit(&nav, placement, message.pt);
+                let over = hit_now(message.pt);
+                nav.pressed = false;
+                redraw = true;
                 if pressed.take() == Some((message.message, over)) {
                     match over {
                         Hit::Back => changed_page = nav.back(),
@@ -1357,33 +1529,54 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
             if animated {
                 let forward = nav.stack.len() > depth;
                 // Turned back halfway, it goes back from where it is.
-                let done = turned.take().filter(|l: &Leaving| l.forward != forward)
-                    .map_or(0.0, |l| turned_back(l.start.elapsed().as_secs_f64() * 1000.0 / TURNING));
+                let interrupted = turned.take();
+                let (done, place, base, full) = match interrupted {
+                    Some(l) if l.forward != forward => (
+                        turned_back(l.start.elapsed().as_secs_f64() * 1000.0 / TURNING), old, old_base, full.clone(),
+                    ),
+                    Some(_) => (0.0, display_place, surface(display_place, Some(frost), look.mood), displayed.clone()),
+                    None => (0.0, old, old_base, full.clone()),
+                };
                 let start = Instant::now().checked_sub(std::time::Duration::from_secs_f64(done * TURNING / 1000.0)).unwrap_or_else(Instant::now);
-                turned = Some(Leaving { start, forward, base: old_base, full: full.clone(), place: old });
+                turned = Some(Leaving { start, forward, base, full, place });
             }
             pressed = None;
-            page_turned = Some(Instant::now());
+            nav.pressed = false;
+            fade = None;
+            nav.switches.clear();
+            switched = None;
             redraw = true;
         }
         if redraw && !CANCELED.with(Cell::get) {
             let to = chosen_area(&nav, placement, hovered);
             // To the next row it glides. Over a whole page, or from nowhere, it is simply there.
-            glided = light.zip(to).filter(|(a, b)| animated && !changed_page && a != b && (a.1 - b.1).abs() < 3.0 * ROW)
+            glided = light.zip(to).filter(|(a, b)| animated && !changed_page && !nav.pressed && a != b && (a.1 - b.1).abs() < 3.0 * ROW)
                 .map(|(from, _)| (Instant::now(), from));
             if glided.is_none() {
                 light = to;
                 full = paint(&nav, placement, typeface, light, look, &base);
-                if opened.is_none() && turned.is_none() && !publish_picture(window, placement, &full, 1.0) { break }
+                if opened.is_none() && turned.is_none() {
+                    if animated && switched.is_none() && displayed.width == full.width && displayed.height == full.height && displayed.pixels != full.pixels {
+                        fade = Some((Instant::now(), PRESS, displayed.clone()));
+                    } else {
+                        display_place = placement;
+                        display_alpha = 1.0;
+                        displayed = full.clone();
+                        if !publish_picture(window, display_place, &displayed, display_alpha) { break }
+                    }
+                } else if changed_page { fade = None; }
             }
         }
     }
     if stay && !CANCELED.with(Cell::get) && IsWindow(window) != 0 {
         ARMED.with(|v| v.set(false));
-        publish_picture(window, placement, &full, 1.0);
+        // The next modal round begins at the actual last visible frame, so a
+        // fast reversal of a choice never flickers back to an old selection.
         let path = nav.path();
+        let switches = nav.current().items.iter().filter(|item| is_switch(item.command)).map(|item|
+            (item.command, nav.switches.get(&item.command).copied().unwrap_or(item.checked as u8 as f64))).collect();
         let (window, positions, frost, typeface) = kept;
-        *session = Some(Session { window, positions, frost, typeface, path, hovered });
+        *session = Some(Session { window, positions, frost, typeface, path, hovered, picture: displayed, place: display_place, switches });
         return Some(command);
     }
     // Releasing capture itself sends WM_CAPTURECHANGED; disarm first.
@@ -1391,7 +1584,11 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
     ARMED.with(|v| v.set(false));
     let was_active = GetForegroundWindow() == window;
     if GetCapture() == window { ReleaseCapture(); }
-    if IsWindow(window) != 0 { DestroyWindow(window); }
+    if IsWindow(window) != 0 {
+        if animated && message.message != WM_QUIT {
+            dismiss(window, displayed, display_place, *positions, display_alpha);
+        } else { DestroyWindow(window); }
+    }
     if restore_focus && was_active && IsWindow(owner) != 0 { SetForegroundWindow(owner); }
     Some(command)
 }
@@ -1400,6 +1597,7 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
 pub unsafe fn track(menu: HMENU, owner: HWND, at: POINT, look: &Look, session: &mut Option<Session>) -> u32 {
     if menu.is_null() { return 0 }
     if ACTIVE.with(|active| active.replace(true)) { DestroyMenu(menu); return 0 }
+    stop_dismissal();
     let chosen = if native_needed() && session.is_none() { None } else { custom(menu, owner, at, look, session) }.unwrap_or_else(|| {
         SetForegroundWindow(owner);
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, null()) as u32
@@ -1653,24 +1851,37 @@ mod tests {
     }
 
     #[test]
-    fn stands_beside_the_card_without_covering_it() {
-        let root = page((0..13).map(|i| action("选项", i + 1, true)).collect());
+    fn desktop_and_tray_use_the_same_pointer_anchor_at_multiple_dpis() {
+        let root = page((0..9).map(|i| action("选项", i + 1, true)).collect());
         let wide = Page { title: "颜色".into(), items: vec![action("一个长得多的名字，比第一页的都要长，还要更长", 100, true)] };
         for scale in [1.0, 1.5, 2.0] {
-            let px = |v: f64| (v * scale) as i32;
-            let work = RECT { left: 0, top: 0, right: px(1920.0), bottom: px(1040.0) };
+            let px = |v: f64| (v * scale).round() as i32;
+            let work = RECT { left: -px(1920.0), top: 0, right: 0, bottom: px(1040.0) };
             let screen = Screen { full: work, work, scale, device: [0; 32] };
-            for (x, y) in [(300.0, 60.0), (1380.0, 16.0), (16.0, 830.0), (1380.0, 830.0), (700.0, 420.0)] {
-                let card = RECT { left: px(x), top: px(y), right: px(x + 524.0), bottom: px(y + 190.0) };
-                let at = POINT { x: px(x + 180.0), y: px(y + 60.0) };
-                let positions = Positioner::new(screen, at, Some(card), &root).unwrap();
-                for page in [&root, &wide] {
-                    let p = positions.page(page);
-                    let (right, bottom) = (p.left + px(p.width), p.top + px(p.height));
-                    assert!(p.left >= card.right || right <= card.left || p.top >= card.bottom || bottom <= card.top, "{scale} {x} {y}");
-                    assert!(p.left >= 0 && p.top >= 0 && right <= work.right && bottom <= work.bottom);
-                }
+            let card = RECT { left: -px(1100.0), top: px(180.0), right: -px(576.0), bottom: px(370.0) };
+            let at = POINT { x: -px(850.0), y: px(250.0) };
+            let desktop = Positioner::new(screen, at, Some(card), &root).unwrap();
+            let tray = Positioner::new(screen, at, None, &root).unwrap();
+            for page in [&root, &wide] {
+                let p = desktop.page(page);
+                let q = tray.page(page);
+                assert_eq!((p.left, p.top), (at.x + px(5.0), at.y + px(5.0)));
+                assert_eq!((p.left, p.top), (q.left, q.top));
+                assert!(opening_place(p, &desktop, 1.0).outer().1 >= work.top);
             }
+        }
+    }
+
+    #[test]
+    fn choice_fade_preserves_endpoints_and_premultiplied_alpha() {
+        let p = Placement { left: 40, top: 40, width: WIDTH, height: 160.0, scale: 1.0 };
+        let a = surface(p, None, Mood::Blue);
+        let b = surface(p, None, Mood::Orange);
+        assert_eq!(crossfade(&a, &b, 0.0).pixels, a.pixels);
+        assert_eq!(crossfade(&a, &b, 1.0).pixels, b.pixels);
+        for t in [0.1, 0.5, 0.9] {
+            let c = crossfade(&a, &b, t);
+            assert!(c.pixels.iter().all(|p| p[..3].iter().all(|&color| color <= p[3])));
         }
     }
 
