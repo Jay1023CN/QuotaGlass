@@ -34,9 +34,6 @@ final class PictureRow: NSView, MenuLine {
         plate = Spring(Double(choices.firstIndex { $0.isOn() } ?? 0), speed: 24)
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: picture + 31))
         autoresizingMask = [.width]
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag], owner: self
-        ))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -102,7 +99,7 @@ final class PictureRow: NSView, MenuLine {
     fileprivate func choose(_ index: Int) {
         choices[index].choose()
         // One choice can change what other lines may offer.
-        for item in enclosingMenuItem?.menu?.items ?? [] { (item.view as? MenuLine)?.update() }
+        (window as? MenuPanel)?.refresh()
         needsDisplay = true
         NSAccessibility.post(element: parts[index], notification: .valueChanged)
         plate.target = Double(index)
@@ -260,18 +257,37 @@ class WordRow: NSView, MenuLine {
     /// Leads to the page before, on pages that have one.
     var back: (() -> Void)?
     private var appeared = 0.0
-    private var isLit = false { didSet { if isLit != oldValue { needsDisplay = true } } }
-    private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
+    private let lamp = NSView()
+    private var isLit = false { didSet { if isLit != oldValue { shine() } } }
+    private var isPressed = false { didSet { if isPressed != oldValue { shine() } } }
+
+    private func shine() { lamp.alphaValue = isLit && isEnabled ? (isPressed ? 0.2 : 0.12) : 0 }
+
+    /// The line that led to the page one comes back from is still lit, and goes out while one looks.
+    func glowOut() {
+        guard !isLit else { return }
+        lamp.alphaValue = 0.16
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.7
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            lamp.animator().alphaValue = 0
+        }
+    }
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: Self.height))
         autoresizingMask = [.width]
         label.font = .menuFont(ofSize: 0)
         label.lineBreakMode = .byTruncatingTail
+        lamp.frame = bounds.insetBy(dx: PictureRow.inset - 4, dy: 1)
+        lamp.autoresizingMask = [.width]
+        lamp.wantsLayer = true
+        lamp.layer?.cornerRadius = 8
+        lamp.layer?.cornerCurve = .continuous
+        lamp.layer?.backgroundColor = NSColor.paper.cgColor
+        lamp.alphaValue = 0
+        addSubview(lamp)
         addSubview(label)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag], owner: self
-        ))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -287,12 +303,6 @@ class WordRow: NSView, MenuLine {
         label.frame = NSRect(x: x, y: ((Self.height - label.frame.height) / 2).rounded(), width: min(label.frame.width, room), height: label.frame.height)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard isLit, isEnabled else { return }
-        NSColor.labelColor.withAlphaComponent(isPressed ? 0.2 : 0.12).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: PictureRow.inset - 4, dy: 1), xRadius: 8, yRadius: 8).fill()
-    }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         appeared = CACurrentMediaTime()
@@ -300,13 +310,12 @@ class WordRow: NSView, MenuLine {
     }
 
     private func isInside(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
-    /// Words do not take the click away from the line they stand on.
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override var acceptsFirstResponder: Bool { isEnabled }
     override func becomeFirstResponder() -> Bool { isLit = true; return true }
     override func resignFirstResponder() -> Bool { isLit = false; return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { isLit = true }
+    override func mouseMoved(with event: NSEvent) { isLit = true }
     override func mouseExited(with event: NSEvent) { (isLit, isPressed) = (false, false) }
     override func mouseDown(with event: NSEvent) { (isLit, isPressed) = (true, true) }
     override func mouseDragged(with event: NSEvent) { isLit = isInside(event); isPressed = isLit }
@@ -338,7 +347,8 @@ class WordRow: NSView, MenuLine {
 /// Something to do, or the way to another page. What it is about to say can change while the menu is open.
 final class ActionRow: WordRow {
     enum Way { case closes, stays, forward, back }
-    private let title: () -> String, note: () -> String?, enabled: () -> Bool, way: Way, action: () -> Void
+    let way: Way
+    private let title: () -> String, note: () -> String?, enabled: () -> Bool, action: () -> Void
     private let side = NSTextField(labelWithString: "")
 
     init(
@@ -389,9 +399,8 @@ final class ActionRow: WordRow {
             action()
             return update()
         }
-        let action = self.action
-        enclosingMenuItem?.menu?.cancelTracking()
-        DispatchQueue.main.async(execute: action)
+        guard let menu = window as? MenuPanel else { return action() }
+        menu.close(then: action)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -423,7 +432,7 @@ final class SwitchRow: WordRow {
     override func perform() {
         toggle()
         // One switch can decide whether another one means anything.
-        for item in enclosingMenuItem?.menu?.items ?? [] { (item.view as? MenuLine)?.update() }
+        (window as? MenuPanel)?.refresh()
         NSAccessibility.post(element: self, notification: .valueChanged)
     }
 
@@ -440,53 +449,374 @@ final class SwitchRow: WordRow {
     override func accessibilityValue() -> Any? { isOn() ? 1 : 0 }
 }
 
-/// The menu as one window whose pages take each other's place, so nothing flies out sideways over the card.
-final class PagedMenu {
-    let menu = NSMenu()
-    /// The lines of each page; nothing stands for a line between them.
-    private var pages: [() -> [NSView?]] = []
+/// A thin line between two groups.
+final class RuleRow: NSView {
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: 11))
+        autoresizingMask = [.width]
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.paper.withAlphaComponent(0.16).setFill()
+        NSRect(x: PictureRow.inset + 6, y: 5, width: bounds.width - PictureRow.inset * 2 - 12, height: 1).fill()
+    }
+}
+
+/// The lines of one page, one below the other.
+private final class MenuPage: NSView {
+    static let padding = 5.0
+    let rows: [NSView]
+    override var isFlipped: Bool { true }
+
+    /// Nothing stands for a line between groups.
+    init(_ lines: [NSView?]) {
+        rows = lines.map { $0 ?? RuleRow() }
+        super.init(frame: NSRect(x: 0, y: 0, width: PictureRow.width, height: rows.reduce(Self.padding * 2) { $0 + $1.frame.height }))
+        // It is drawn once and then only moved.
+        wantsLayer = true
+        var y = Self.padding
+        for row in rows {
+            row.setFrameOrigin(NSPoint(x: 0, y: y))
+            addSubview(row)
+            y += row.frame.height
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// The pages of the menu and who is pointed at. Pages push each other aside the way they do in the system's own settings:
+/// the next one comes in from the right over one that gives way, and goes back out the way it came.
+private final class MenuStage: NSView {
+    private let builders: [() -> [NSView?]]
+    private var pages: [Int: MenuPage] = [:]
+    private(set) var at = 0
+    /// How far the second page is in.
+    private var turn = Spring(0, speed: 17)
+    private var tall: Spring
+    private var frames: CADisplayLink?
+    private var hovered: NSView?
+    /// The last thing that moved was a key, so the pointer does not count until it moves again.
+    private var isByKeys = false
+    var onHeight: (() -> Void)?
+    var onCancel: (() -> Void)?
+
+    init(_ builders: [() -> [NSView?]]) {
+        self.builders = builders
+        let first = MenuPage(builders[0]())
+        tall = Spring(first.frame.height, speed: 17)
+        super.init(frame: first.frame)
+        pages[0] = first
+        addSubview(first)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerRadius = MenuPanel.radius
+        layer?.cornerCurve = .continuous
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag], owner: self
+        ))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+    deinit { frames?.invalidate() }
+
+    var height: Double { tall.value.rounded() }
+    /// The most room any page needs.
+    lazy var tallest = builders.map { MenuPage($0()).frame.height }.max() ?? 0
+
+    // MARK: Turning
+
+    private var isStill: Bool { window == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    func show(_ page: Int) {
+        guard page != at, builders.indices.contains(page) else { return }
+        // Turned back halfway, the page that was leaving is still there and comes back from where it is.
+        if pages[page] == nil {
+            let next = MenuPage(builders[page]())
+            pages[page] = next
+            addSubview(next)
+        }
+        (hovered, at) = (nil, page)
+        window?.makeFirstResponder(self)
+        if page == 0 { (pages[0]?.rows.first { ($0 as? ActionRow)?.way == .forward } as? ActionRow)?.glowOut() }
+        if isByKeys, let stop = pages[page]?.rows.first(where: { page == 0 ? ($0 as? ActionRow)?.way == .forward : $0.acceptsFirstResponder }) {
+            window?.makeFirstResponder(stop)
+        }
+        turn.target = Double(page)
+        tall.target = pages[page]!.frame.height
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+        run()
+    }
+
+    /// Everything says what it is now. Lines that came or went do so with the page growing or shrinking around them.
+    func refresh() {
+        guard let now = pages[at] else { return }
+        for case let row as MenuLine in now.rows { row.update() }
+        guard turn.isResting else { return }
+        let fresh = MenuPage(builders[at]())
+        guard fresh.rows.count != now.rows.count else { return }
+        hovered = nil
+        window?.makeFirstResponder(self)
+        addSubview(fresh)
+        now.removeFromSuperview()
+        pages[at] = fresh
+        tall.target = fresh.frame.height
+        run()
+    }
+
+    func tick() {
+        for case let row as ActionRow in pages[at]?.rows ?? [] { row.update() }
+    }
+
+    private func run() {
+        guard !isStill else {
+            turn.settle()
+            tall.settle()
+            return arrange()
+        }
+        arrange()
+        guard frames == nil else { return }
+        let link = displayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        frames = link
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        let seconds = min(1.0 / 30, max(0, link.targetTimestamp - link.timestamp)) * MenuPanel.pace
+        turn.step(seconds)
+        tall.step(seconds)
+        arrange()
+    }
+
+    private func arrange() {
+        let share = turn.value, width = bounds.width
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let main = pages[0] {
+            main.setFrameOrigin(NSPoint(x: -width * 0.3 * share, y: 0))
+            // Both stand on the same glass, so the one that leaves is gone before the other lies over it.
+            main.alphaValue = pow(1 - min(1, share * 1.5), 1.4)
+        }
+        if let more = pages[1] {
+            more.setFrameOrigin(NSPoint(x: width * (1 - share), y: 0))
+            more.alphaValue = min(1, max(0, share * 1.6 - 0.25))
+        }
+        CATransaction.commit()
+        onHeight?()
+        guard turn.isResting, tall.isResting else { return }
+        frames?.invalidate()
+        frames = nil
+        for (index, page) in pages where index != at {
+            page.removeFromSuperview()
+            pages[index] = nil
+        }
+        if let window, !isByKeys { point(at: window.mouseLocationOutsideOfEventStream, with: nil) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window == nil else { return }
+        frames?.invalidate()
+        frames = nil
+    }
+
+    // MARK: The pointer
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// The lines hear of the pointer from here, so that a button held down can wander over all of them, as in any menu.
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+
+    private func row(at place: NSPoint) -> NSView? {
+        let point = convert(place, from: nil)
+        guard bounds.contains(point), let page = pages[at] else { return nil }
+        // Pages move sideways, so what is at this height is what will be under the pointer.
+        return page.rows.first { $0.acceptsFirstResponder && point.y >= $0.frame.minY && point.y < $0.frame.maxY }
+    }
+
+    private func point(at place: NSPoint, with event: NSEvent?) {
+        let over = row(at: place)
+        guard over !== hovered else { return }
+        let any = event ?? NSEvent()
+        hovered?.mouseExited(with: any)
+        hovered = over
+        if let event { over?.mouseEntered(with: event) } else { (over as? WordRow)?.mouseEntered(with: any) }
+        if over != nil, window?.firstResponder !== self { window?.makeFirstResponder(self) }
+    }
+
+    private func follow(_ event: NSEvent) {
+        isByKeys = false
+        point(at: event.locationInWindow, with: event)
+    }
+
+    override func mouseEntered(with event: NSEvent) { follow(event) }
+    override func mouseMoved(with event: NSEvent) { follow(event); hovered?.mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { hovered?.mouseExited(with: event); hovered = nil }
+    override func mouseDragged(with event: NSEvent) { follow(event); hovered?.mouseDragged(with: event) }
+    override func mouseDown(with event: NSEvent) { follow(event); hovered?.mouseDown(with: event) }
+    override func mouseUp(with event: NSEvent) { follow(event); hovered?.mouseUp(with: event) }
+    override func rightMouseDown(with event: NSEvent) { mouseDown(with: event) }
+    override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+    override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
+
+    // MARK: Keys
+
+    /// Whatever the line with the keys has no use for.
+    override func keyDown(with event: NSEvent) {
+        let isShifted = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        case 53: onCancel?()
+        case 125: walk(1)
+        case 126: walk(-1)
+        case 48: walk(isShifted ? -1 : 1)
+        case 115, 116: walk(1, fromEnd: true)
+        case 119, 121: walk(-1, fromEnd: true)
+        case 51, 123: if at > 0 { show(0) }
+        default: break
+        }
+    }
+
+    private func walk(_ step: Int, fromEnd: Bool = false) {
+        let stops = (pages[at]?.rows ?? []).filter(\.acceptsFirstResponder)
+        guard !stops.isEmpty else { return }
+        let now = fromEnd ? nil : stops.firstIndex { $0 === window?.firstResponder || $0 === hovered }
+        isByKeys = true
+        hovered?.mouseExited(with: NSEvent())
+        hovered = nil
+        let next = now.map { ($0 + step + stops.count) % stops.count } ?? (step > 0 ? 0 : stops.count - 1)
+        window?.makeFirstResponder(stops[next])
+        NSAccessibility.post(element: stops[next], notification: .focusedUIElementChanged)
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+}
+
+/// The menu: one piece of glass like the card's. The system's own menu can only swap its lines, never move them.
+/// Like the card, the window has room for the largest page and only the glass in it changes size.
+final class MenuPanel: NSPanel {
+    static let radius = 16.0
+    /// Slower than it is, to look at what moves: `-menuPace 0.05`.
+    static let pace = { $0 > 0 ? $0 : 1 }(UserDefaults.standard.double(forKey: "menuPace"))
+    private static let margin = 40.0
+    private let stage: MenuStage, pane: NSView
+    /// The glass keeps this edge: the lower one when it stands on top of the card.
+    private var edge = 0.0, standsOnCard = false
+    private var monitors: [Any] = []
     private var clock: Timer?
+    private var isClosing = false
+    private var onClose: (() -> Void)?
 
     init(_ pages: [() -> [NSView?]]) {
-        self.pages = pages
-        menu.autoenablesItems = false
-        // Dark like the card it belongs to.
-        menu.appearance = NSAppearance(named: .darkAqua)
-        fill(0)
+        stage = MenuStage(pages)
+        pane = glass(around: stage, radius: Self.radius)
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        title = "QuotaGlass 菜单"
+        colorSpace = .sRGB
+        makeClear()
+        level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
+            glass.tintColor = NSColor(hex: 0x1C2270).withAlphaComponent(0.35)
+        }
+        let root = PaneView(frame: .zero)
+        root.addSubview(pane)
+        contentView = root
+        stage.onHeight = { [weak self] in self?.fit() }
+        stage.onCancel = { [weak self] in self?.close(then: nil) }
     }
 
-    private func fill(_ page: Int) {
-        guard pages.indices.contains(page) else { return }
-        menu.removeAllItems()
-        for view in pages[page]() {
-            guard let view else {
-                menu.addItem(.separator())
-                continue
-            }
-            if page > 0 { (view as? WordRow)?.back = { [weak self] in self?.turn(to: 0) } }
-            let entry = NSMenuItem()
-            entry.view = view
-            // Nothing to stop at with the arrow keys.
-            entry.isEnabled = !(view is TitleRow)
-            menu.addItem(entry)
+    /// Room for every page.
+    var size: NSSize { NSSize(width: PictureRow.width, height: stage.tallest) }
+
+    func show(_ page: Int) { stage.show(page) }
+    func refresh() { stage.refresh() }
+
+    override var canBecomeKey: Bool { true }
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+
+    /// Something else took the keys: another window, or another app.
+    override func resignKey() {
+        super.resignKey()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isVisible, !isKeyWindow else { return }
+            close(then: nil)
         }
     }
 
-    /// Once the click is through, as the line that was clicked goes away with its page.
-    func turn(to page: Int) {
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.fill(page) }
+    private func fit() {
+        let height = stage.height, whole = max(stage.tallest, height), margin = Self.margin
+        let bottom = standsOnCard ? edge : edge - whole
+        let needed = NSRect(x: frame.minX, y: bottom - margin, width: PictureRow.width + margin * 2, height: whole + margin * 2)
+        if needed != frame { setFrame(needed, display: false) }
+        let place = NSRect(x: margin, y: margin + (standsOnCard ? whole - height : 0), width: PictureRow.width, height: height)
+        if pane.frame != place { pane.frame = place }
     }
 
-    /// Comes back when the menu is closed.
-    func open(at place: NSPoint) {
+    /// `corner` is the upper left one of a menu as large as `size`.
+    func open(at corner: NSPoint, onCard: Bool, then done: @escaping () -> Void) {
+        standsOnCard = onCard
+        edge = onCard ? corner.y - size.height : corner.y
+        onClose = done
+        setFrameOrigin(NSPoint(x: corner.x - Self.margin, y: 0))
+        fit()
+        let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let home = frame
+        alphaValue = 0
+        // It comes out from under the card.
+        if !isStill { setFrameOrigin(NSPoint(x: home.minX, y: home.minY + (onCard ? -8 : 8))) }
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(stage)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = isStill ? 0.01 : 0.2 / Self.pace
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
+            animator().alphaValue = 1
+            if !isStill { animator().setFrame(home, display: false) }
+        }
+        listen()
         // What is going on shows in the lines while they are being looked at.
-        let clock = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            for item in self?.menu.items ?? [] { (item.view as? ActionRow)?.update() }
-        }
-        RunLoop.main.add(clock, forMode: .common)
-        menu.popUp(positioning: nil, at: place, in: nil)
-        clock.invalidate()
-        pages = []
+        clock = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.stage.tick() }
+    }
+
+    private func listen() {
+        let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let held: NSEvent.EventTypeMask = [.rightMouseDragged, .rightMouseUp, .leftMouseDragged, .leftMouseUp]
+        monitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: downs) { [weak self] _ in self?.close(then: nil) },
+            NSEvent.addLocalMonitorForEvents(matching: downs) { [weak self] event in
+                guard let self, event.window !== self else { return event }
+                // Away with the menu, and nothing else yet.
+                close(then: nil)
+                return nil
+            },
+            // The button that opened the menu may still be down. It can be let go over a line.
+            NSEvent.addLocalMonitorForEvents(matching: held) { [weak self] event in
+                guard let self, event.window !== self, frame.contains(NSEvent.mouseLocation), let here = NSEvent.mouseEvent(
+                    with: event.type, location: convertPoint(fromScreen: NSEvent.mouseLocation), modifierFlags: event.modifierFlags,
+                    timestamp: event.timestamp, windowNumber: windowNumber, context: nil, eventNumber: event.eventNumber,
+                    clickCount: event.clickCount, pressure: event.pressure
+                ) else { return event }
+                if [.rightMouseUp, .leftMouseUp].contains(event.type) { stage.mouseUp(with: here) } else { stage.mouseDragged(with: here) }
+                return event
+            },
+        ].compactMap { $0 }
+    }
+
+    /// Done with at once, even while it is still fading.
+    func close(then action: (() -> Void)?) {
+        guard !isClosing else { return }
+        isClosing = true
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        clock?.invalidate()
+        ignoresMouseEvents = true
+        let done = onClose
+        onClose = nil
+        done?()
+        fade(to: 0, duration: 0.14 / Self.pace) { [self] in orderOut(nil) }
+        if let action { DispatchQueue.main.async(execute: action) }
     }
 }
 

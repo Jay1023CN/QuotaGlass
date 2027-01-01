@@ -40,10 +40,9 @@ const SWITCH: [f64; 3] = [0.25, 0.62, 1.0];
 const INK: [f64; 3] = [0.12, 0.14, 0.26];
 const WHITE: [f64; 3] = [1.0; 3];
 
-/// Pages slide this far, and everything that moves takes this long, in milliseconds.
-const SLIDE: f64 = 14.0;
+/// Everything that moves takes this long, in milliseconds.
 const OPENING: f64 = 130.0;
-const TURNING: f64 = 150.0;
+const TURNING: f64 = 380.0;
 const GLIDING: f64 = 90.0;
 
 /// What the card looks like now, so the menu is made of the same glass and can show each color it offers.
@@ -989,25 +988,59 @@ fn draw(canvas: &mut Canvas, nav: &Navigation, p: Placement, typeface: &mut Typo
     }
 }
 
-/// What is written on the glass, `shift` pixels to the side and only partly there yet.
-fn slid(base: &Canvas, full: &Canvas, shift: i32, share: f64) -> Canvas {
-    let mut canvas = base.clone();
+/// A page on its way out: what it was painted on, how it looked, and where.
+struct Leaving { start: Instant, forward: bool, base: Canvas, full: Canvas, place: Placement }
+
+/// Lays what one page has painted on its glass onto another piece of glass, moved sideways and fainter.
+/// Nothing leaves the glass, and its edge stays as it is.
+fn carry_over(canvas: &mut Canvas, to: Placement, (base, full, from): (&Canvas, &Canvas, Placement), shift: f64, share: f64) {
     let share = (share.clamp(0.0, 1.0) * 256.0) as i32;
-    for y in 0..canvas.height {
-        for x in 0..canvas.width {
-            let from = x as i32 - shift;
-            if !(0..canvas.width as i32).contains(&from) { continue }
-            let at = y * canvas.width + from as usize;
-            if base.pixels[at] == full.pixels[at] { continue }
-            let pixel = &mut canvas.pixels[y * canvas.width + x];
-            let alpha = pixel[3];
+    if share == 0 { return }
+    let (shift, rim) = ((shift * to.scale).round() as i32, (2.0 * to.scale).ceil() as i32);
+    let (margin, inner) = (to.margin(), from.margin());
+    let (width, height) = ((to.width * to.scale).round() as i32, (to.height * to.scale).round() as i32);
+    let (old_width, old_height) = ((from.width * from.scale).round() as i32, (from.height * from.scale).round() as i32);
+    for y in rim..(height - rim).min(old_height) {
+        for x in rim.max(shift)..(width - rim).min(old_width + shift) {
+            let at = (y + inner) as usize * base.width + (x - shift + inner) as usize;
+            let (was, is) = (base.pixels[at], full.pixels[at]);
+            if was == is { continue }
+            let pixel = &mut canvas.pixels[(y + margin) as usize * canvas.width + (x + margin) as usize];
+            let alpha = pixel[3] as i32;
             for i in 0..3 {
-                let added = (full.pixels[at][i] as i32 - base.pixels[at][i] as i32) * share / 256;
-                pixel[i] = (pixel[i] as i32 + added).clamp(0, alpha as i32) as u8;
+                pixel[i] = (pixel[i] as i32 + (is[i] as i32 - was[i] as i32) * share / 256).clamp(0, alpha) as u8;
             }
         }
     }
-    canvas
+}
+
+/// How far a page is in, `t` from 0 to 1: a spring that comes to rest without swinging over, as the card's own on the Mac.
+fn pushed(t: f64) -> f64 {
+    let (t, pull) = (t.clamp(0.0, 1.0), 8.0);
+    let at = |t: f64| 1.0 - (1.0 + pull * t) * (-pull * t).exp();
+    at(t) / at(1.0)
+}
+
+/// Between two pages. The next one comes in from the right over one that gives way a little and fades, and goes back out the way
+/// it came; the glass grows or shrinks with them.
+fn turning(leaving: &Leaving, t: f64, place: Placement, base: &Canvas, full: &Canvas, frost: &Frost, mood: Mood) -> (Placement, Canvas) {
+    let share = pushed(t);
+    let mid = |a: f64, b: f64| a + (b - a) * share;
+    let whole = |a: i32, b: i32| mid(a as f64, b as f64).round() as i32;
+    let old = leaving.place;
+    let now = Placement {
+        left: whole(old.left, place.left), top: whole(old.top, place.top),
+        width: mid(old.width, place.width), height: mid(old.height, place.height), scale: place.scale,
+    };
+    let mut canvas = surface(now, Some(frost), mood);
+    // The page that lies deeper is the one that only gives way. `inward` is how far the other one is in.
+    let inward = if leaving.forward { share } else { 1.0 - share };
+    let under = (-0.3 * now.width * inward, (1.0 - (inward * 1.5).min(1.0)).powf(1.4));
+    let over = (now.width * (1.0 - inward), inward * 1.6 - 0.25);
+    let (gone, come) = if leaving.forward { (under, over) } else { (over, under) };
+    carry_over(&mut canvas, now, (&leaving.base, &leaving.full, old), gone.0, gone.1);
+    carry_over(&mut canvas, now, (base, full, place), come.0, come.1);
+    (now, canvas)
 }
 
 fn eased(t: f64) -> f64 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
@@ -1164,7 +1197,7 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
     }
     // What still moves: the menu coming up, a page coming in from one side, the highlight on its way to another row.
     let mut opened = opening.then(Instant::now);
-    let mut turned: Option<(Instant, f64)> = None;
+    let mut turned: Option<Leaving> = None;
     let mut page_turned = None;
     let mut glided: Option<(Instant, (f64, f64, f64, f64))> = None;
     let mut full = initial;
@@ -1208,11 +1241,10 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
                 if t >= 1.0 || to.is_none() { glided = None; light = to; }
                 relight(&mut full, before, &nav, placement, typeface, light, look, &base);
             }
-            let ok = if let Some((start, side)) = turned {
-                let t = since(start, TURNING);
-                if t >= 1.0 { turned = None; }
-                let shift = ((1.0 - eased(t)) * side * SLIDE * p.scale).round() as i32;
-                publish_picture(window, p, &slid(&base, &full, shift, eased(t * 1.3)), alpha)
+            if turned.as_ref().is_some_and(|l| since(l.start, TURNING) >= 1.0) { turned = None; }
+            let ok = if let Some(leaving) = &turned {
+                let (now, canvas) = turning(leaving, since(leaving.start, TURNING), placement, &base, &full, frost, look.mood);
+                publish_picture(window, now, &canvas, alpha)
             } else {
                 publish_picture(window, p, &full, alpha)
             };
@@ -1316,12 +1348,15 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
             Selection::None => {}
         }
         if changed_page {
+            let old = placement;
             placement = positions.page(nav.current());
             nav.reveal(placement.height);
-            base = surface(placement, Some(frost), look.mood);
+            let old_base = std::mem::replace(&mut base, surface(placement, Some(frost), look.mood));
             hovered = Hit::Empty;
             glided = None;
-            if animated { turned = Some((Instant::now(), if nav.stack.len() > depth { 1.0 } else { -1.0 })); }
+            if animated {
+                turned = Some(Leaving { start: Instant::now(), forward: nav.stack.len() > depth, base: old_base, full: full.clone(), place: old });
+            }
             pressed = None;
             page_turned = Some(Instant::now());
             redraw = true;
@@ -1392,9 +1427,63 @@ pub unsafe fn preview(menu: HMENU, look: &Look, scale: f64, behind: impl Fn(f64,
     }).collect()
 }
 
+/// The way from the first page to the one called `title`, or back, in `count` steps, for the gallery.
+pub unsafe fn preview_turn(menu: HMENU, look: &Look, scale: f64, title: &str, forward: bool, count: usize,
+    behind: impl Fn(f64, f64) -> [u8; 4]) -> Vec<Canvas> {
+    let mut pages = Vec::new();
+    if read_page(menu, String::new(), &mut pages).is_none() { return Vec::new() }
+    arrange(&mut pages);
+    let mut typeface = Typography::new(&pages);
+    let mut nav = Navigation::new(pages);
+    let Some(target) = nav.pages.iter().position(|p| p.title == title) else { return Vec::new() };
+    let (w, h) = Backdrop::size(400.0, 760.0);
+    let cells: Vec<_> = (0..w * h).map(|i| behind((i % w) as f64 * crate::paint::CELL, (i / w) as f64 * crate::paint::CELL)).collect();
+    let frost = Frost { picture: Some(Backdrop::new(w, h, &cells)), origin: (0, 0) };
+    let mut show = |page: usize| {
+        nav.stack = vec![Cursor { page, focus: None, scroll: 0 }];
+        let current = nav.current();
+        let p = Placement { left: 0, top: 0, width: current.width(400.0), height: current.height(760.0), scale };
+        let base = surface(p, Some(&frost), look.mood);
+        let full = paint(&nav, p, &mut typeface, None, look, &base);
+        (p, base, full)
+    };
+    let (from, to) = if forward { (0, target) } else { (target, 0) };
+    let ((place, base, full), (p, new_base, new_full)) = (show(from), show(to));
+    let leaving = Leaving { start: Instant::now(), forward, base, full, place };
+    (0..count).map(|i| turning(&leaving, i as f64 / (count - 1).max(1) as f64, p, &new_base, &new_full, &frost, look.mood).1).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_turning_page_starts_as_the_old_one_ends_as_the_new_one_and_stays_on_the_glass() {
+        let words = |title: &str, count: u32| Page { title: title.into(), items: (0..count).map(|i| action("更多设置", 200 + i, true)).collect() };
+        let frost = Frost { picture: None, origin: (0, 0) };
+        for (scale, old, new) in [(1.0, words("", 9), words("更多设置", 5)), (1.5, words("更多设置", 4), words("", 8))] {
+            let mut show = |page: &Page| {
+                let p = Placement { left: 40, top: 60, width: 262.0, height: page.height(900.0), scale };
+                let nav = Navigation::new(vec![Page { title: page.title.clone(), items: page.items.clone() }]);
+                let base = surface(p, Some(&frost), Mood::Blue);
+                let full = paint(&nav, p, &mut Typography::new(std::slice::from_ref(page)), None, &Look::default(), &base);
+                (p, base, full)
+            };
+            let ((place, base, full), (p, new_base, new_full)) = (show(&old), show(&new));
+            let (first, last) = (full.pixels.clone(), new_full.pixels.clone());
+            let leaving = Leaving { start: Instant::now(), forward: new.title.len() > old.title.len(), base, full, place };
+            let at = |t: f64| turning(&leaving, t, p, &new_base, &new_full, &frost, Mood::Blue);
+            assert!(at(0.0).1.pixels == first && at(1.0).1.pixels == last, "no jump at either end");
+            let mut before = place.height;
+            for i in 1..=20 {
+                let (now, canvas) = at(i as f64 / 20.0);
+                assert!((now.height - before) * (p.height - place.height) >= 0.0, "it only grows or only shrinks");
+                before = now.height;
+                let bare = surface(now, Some(&frost), Mood::Blue);
+                assert!(canvas.pixels.iter().zip(&bare.pixels).all(|(a, b)| a[3] == b[3]), "nothing leaves the glass");
+            }
+        }
+    }
+
     fn action(label: &str, command: u32, enabled: bool) -> Item {
         Item { label: label.into(), command, enabled, ..Default::default() }
     }

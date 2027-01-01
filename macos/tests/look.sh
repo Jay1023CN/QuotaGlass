@@ -128,6 +128,11 @@ menu click 60 368; screencapture -x "$out/menu-refresh.png"
 menu down 60 396; screencapture -x "$out/menu-pressed.png"; menu up 60 396; screencapture -x "$out/menu-more.png"
 menu click 60 19; screencapture -x "$out/menu-back.png"
 menu click 157 243; mouse key 53 0; sleep 1; screencapture -x "$out/menu-closed.png"; stop
+# One page giving way to the next, and turned back halfway, slow enough to be caught.
+start 平时 -menuPace 0.03; at right 180 100; sleep 9; mouse click $((left + 180 - 128 + 60)) $((top + under + 396))
+for frame in 1 2 3 4 5 6 7; do screencapture -x "$out/turn-$frame.png"; sleep 0.5; done
+mouse click $((left + 180 - 128 + 60)) $((top + under + 19))
+for frame in 1 2 3 4 5 6; do screencapture -x "$out/turn-back-$frame.png"; sleep 0.8; done; stop
 # The same without a pointer.
 start 平时; at right 180 100; sleep 1; for key in 125 124 124 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys.png"
 for key in 125 125 125 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop

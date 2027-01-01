@@ -38,7 +38,7 @@ enum GlassStyle: String, CaseIterable {
     }
 }
 
-private func glass(around content: NSView, radius: Double) -> NSView {
+func glass(around content: NSView, radius: Double) -> NSView {
     let frame = content.frame
     content.autoresizingMask = [.width, .height]
 
@@ -233,7 +233,7 @@ private extension NSScreen {
 }
 
 /// Holds its content from the top left corner.
-private final class PaneView: NSView {
+final class PaneView: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 }
@@ -423,7 +423,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastEvent = 0.0
     /// What came of looking for an update, for the menu that asked.
     private var said: String?
-    private var isInMenu = false
+    private var menu: MenuPanel?
+    /// When the last one closed: the click on the icon that did it does not open it again.
+    private var menuClosed = 0.0
     private var screens = NSScreen.screens.map(\.frame)
     private var openingURL: URL?
     private var backdrop: Backdrop { defaults.string(forKey: "backdrop").flatMap(Backdrop.init) ?? .purple }
@@ -476,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             updates.isInUse = { [weak self] in
                 guard let self else { return false }
-                return isInMenu || popup != nil || desktop.map { !$0.view.isAtRest || $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? false
+                return menu != nil || popup != nil || desktop.map { !$0.view.isAtRest || $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? false
             }
             updates.start()
             let arguments = CommandLine.arguments
@@ -545,6 +547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseDown {
             closePopup()
+            guard CACurrentMediaTime() - menuClosed > 0.3 else { return }
             showMenu()
         } else if popup != nil {
             closePopup()
@@ -590,7 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             // The menu bar button closes the panel itself.
-            guard let self, !self.icon.contains(NSEvent.mouseLocation) else { return }
+            guard let self, menu == nil, !self.icon.contains(NSEvent.mouseLocation) else { return }
             self.closePopup()
         }
     }
@@ -700,22 +703,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// What is changed often stands on the first page as it is, and the menu stays open meanwhile.
     /// What is set once and forgotten is on the second.
     private func showMenu(beside card: GlassPanel? = nil) {
-        var book: PagedMenu?
+        if let menu { return menu.close(then: nil) }
         said = nil
-        book = PagedMenu([{ [unowned self] in mainPage { book?.turn(to: 1) } }, { [unowned self] in morePage { book?.turn(to: 0) } }])
-        guard let open = book else { return }
-        let pointer = NSEvent.mouseLocation, size = open.menu.size
+        let menu = MenuPanel([
+            { [unowned self] in mainPage { [weak self] in self?.menu?.show(1) } },
+            { [unowned self] in morePage { [weak self] in self?.menu?.show(0) } },
+        ])
+        let pointer = NSEvent.mouseLocation, size = menu.size
         var place = card.flatMap { card in
             card.screen.flatMap { menuPlace(size, beside: card.visibleFrame, pointer: pointer, in: $0.visibleFrame) }
         }
         // Asked for at the menu bar, it hangs from the icon like any other.
         if card == nil, let anchor = icon.anchor { place = NSPoint(x: panelX(under: anchor, width: size.width), y: anchor.minY - 6) }
-        isInMenu = true
         if let card, let place, place.y < card.visibleFrame.minY { card.floor = card.visibleFrame.minY }
-        open.open(at: place ?? pointer)
-        card?.floor = nil
-        isInMenu = false
-        book = nil
+        if place == nil, let room = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.visibleFrame {
+            place = NSPoint(
+                x: max(room.minX, min(pointer.x, room.maxX - size.width)), y: min(room.maxY, max(pointer.y, room.minY + size.height))
+            )
+        }
+        self.menu = menu
+        card?.view.hasMenu = true
+        if card == nil { DispatchQueue.main.async { [weak self] in self?.icon.item.button?.highlight(self?.menu != nil) } }
+        let corner = place ?? pointer
+        menu.open(at: corner, onCard: card.map { corner.y - size.height >= $0.visibleFrame.maxY } ?? false) { [weak self, weak card] in
+            self?.menu = nil
+            self?.menuClosed = CACurrentMediaTime()
+            card?.floor = nil
+            card?.view.hasMenu = false
+            if card == nil { self?.icon.item.button?.highlight(false) }
+            // The card that was open over everything has the keys again.
+            if let popup = self?.popup { popup.makeKey() }
+        }
     }
 
     private func mainPage(more: @escaping () -> Void) -> [NSView?] {
