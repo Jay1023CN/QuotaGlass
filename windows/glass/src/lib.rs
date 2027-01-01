@@ -775,6 +775,50 @@ impl Area {
     }
 }
 
+/// A piece of bare glass on its way from one size to another. Corners, rims and shadows, `edge` pixels from each side, stay as
+/// they are; only what lies between them is stretched.
+pub fn stretched(from: &Canvas, to: &Canvas, (w, h): (usize, usize), edge: usize, share: f64) -> Canvas {
+    let mut canvas = Canvas::new(w, h);
+    let places = |now: usize, then: usize| -> Vec<usize> {
+        let edge = edge.min(now / 2).min(then / 2);
+        (0..now).map(|i| if i < edge { i } else if i >= now - edge { then - (now - i) }
+            else { edge + (i - edge) * (then - 2 * edge) / (now - 2 * edge) }).map(|i| i.min(then - 1)).collect()
+    };
+    let (rows, columns) = ((places(h, from.height), places(h, to.height)), (places(w, from.width), places(w, to.width)));
+    let new = (share.clamp(0.0, 1.0) * 256.0).round() as u32;
+    side_by_side(&mut canvas.pixels, w, 0..h, |row, line| {
+        let (a, b) = (&from.pixels[rows.0[row] * from.width..][..from.width], &to.pixels[rows.1[row] * to.width..][..to.width]);
+        for (col, pixel) in line.iter_mut().enumerate() {
+            let (a, b) = (a[columns.0[col]], b[columns.1[col]]);
+            *pixel = std::array::from_fn(|i| ((a[i] as u32 * (256 - new) + b[i] as u32 * new + 128) >> 8) as u8);
+        }
+    });
+    canvas
+}
+
+/// Lays what was painted on one piece of glass (`bare`, then `painted`) onto another, `shift` pixels to the side and fainter.
+/// `inner` is the part of the new one that may be painted on: left, top, right, bottom.
+pub fn carry_over(canvas: &mut Canvas, (bare, painted): (&Canvas, &Canvas), shift: i32, share: f64, inner: (usize, usize, usize, usize)) {
+    let share = (share.clamp(0.0, 1.0) * 256.0) as i32;
+    let (left, top, right, bottom) = inner;
+    let first = (left as i32 + shift.max(0)).max(shift) as usize;
+    let last = (right as i32).min(right as i32 + shift).min(bare.width as i32 + shift).min(canvas.width as i32).max(0) as usize;
+    let rows = top..bottom.min(bare.height).min(canvas.height);
+    if share == 0 || first >= last || rows.start >= rows.end { return }
+    let w = canvas.width;
+    side_by_side(&mut canvas.pixels, w, rows, |row, line| {
+        for (col, pixel) in line.iter_mut().enumerate().take(last).skip(first) {
+            let at = row * bare.width + (col as i32 - shift) as usize;
+            let (was, is) = (bare.pixels[at], painted.pixels[at]);
+            if was == is { continue }
+            let alpha = pixel[3] as i32;
+            for i in 0..3 {
+                pixel[i] = (pixel[i] as i32 + (is[i] as i32 - was[i] as i32) * share / 256).clamp(0, alpha) as u8;
+            }
+        }
+    });
+}
+
 /// The glass of a menu: `margin` pixels of room for its shadow, two colors from top to bottom, and a light in two corners.
 /// `frost` is what lies behind it, and how many pixels into that picture the canvas starts.
 pub fn sheet((width, height): (f64, f64), radius: f64, scale: f64, margin: f64, (w, h): (usize, usize),
