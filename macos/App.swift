@@ -15,6 +15,16 @@ enum Backdrop: String, CaseIterable {
         }
     }
 
+    /// The menu beside the card: its color at the top and at the bottom.
+    var sheet: [Int] {
+        switch self {
+        case .purple: [0x4038A8, 0x56208A]
+        case .blue: [0x1F52B8, 0x38289A]
+        case .orange: [0x93443F, 0x4A2A78]
+        case .deep: [0x2647B8, 0x242C96]
+        }
+    }
+
     /// Whose light it is.
     var provider: String? {
         switch self {
@@ -708,7 +718,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = MenuPanel([
             { [unowned self] in mainPage { [weak self] in self?.menu?.show(1) } },
             { [unowned self] in morePage { [weak self] in self?.menu?.show(0) } },
-        ])
+        ], colors: { [weak self] in (self?.backdrop ?? .deep).sheet.map { NSColor(hex: $0).withAlphaComponent(0.66) } })
         let pointer = NSEvent.mouseLocation, size = menu.size
         var place = card.flatMap { card in
             card.screen.flatMap { menuPlace(size, beside: card.visibleFrame, pointer: pointer, in: $0.visibleFrame) }

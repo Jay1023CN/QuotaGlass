@@ -309,7 +309,11 @@ class WordRow: NSView, MenuLine {
         (isLit, isPressed) = (false, false)
     }
 
-    private func isInside(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
+    /// By its height alone: while its page still slides in, a line can already be clicked where it is going to be.
+    private func isInside(_ event: NSEvent) -> Bool {
+        let y = convert(event.locationInWindow, from: nil).y
+        return y >= bounds.minY && y < bounds.maxY && window.map { NSRect(origin: .zero, size: $0.frame.size).contains(event.locationInWindow) } == true
+    }
     override var acceptsFirstResponder: Bool { isEnabled }
     override func becomeFirstResponder() -> Bool { isLit = true; return true }
     override func resignFirstResponder() -> Bool { isLit = false; return true }
@@ -513,10 +517,13 @@ private final class MenuStage: NSView {
     /// The last thing that moved was a key, so the pointer does not count until it moves again.
     private var isByKeys = false
     var onHeight: (() -> Void)?
+    /// The color of the card, so the menu is never grey, whatever lies behind it.
+    private let shade = CAGradientLayer(), colors: () -> [NSColor]
     var onCancel: (() -> Void)?
 
-    init(_ builders: [() -> [NSView?]]) {
+    init(_ builders: [() -> [NSView?]], colors: @escaping () -> [NSColor]) {
         self.builders = builders
+        self.colors = colors
         let first = MenuPage.with(builders[0]())
         tall = Spring(first.frame.height, speed: 17)
         super.init(frame: first.frame)
@@ -529,6 +536,11 @@ private final class MenuStage: NSView {
         addSubview(under)
         wantsLayer = true
         layer?.masksToBounds = true
+        shade.startPoint = CGPoint(x: 0.35, y: 0)
+        shade.endPoint = CGPoint(x: 0.65, y: 1)
+        shade.frame = bounds
+        shade.colors = colors().map(\.cgColor)
+        layer?.insertSublayer(shade, at: 0)
         layer?.cornerRadius = MenuPanel.radius
         layer?.cornerCurve = .continuous
         addTrackingArea(NSTrackingArea(
@@ -569,6 +581,8 @@ private final class MenuStage: NSView {
 
     /// Everything says what it is now. Lines that came or went do so with the page growing or shrinking around them.
     func refresh() {
+        // Another background was chosen: it changes with the card.
+        shade.colors = colors().map(\.cgColor)
         guard let now = pages[at] else { return }
         for case let row as MenuLine in now.rows { row.update() }
         guard turn.isResting else { return }
@@ -611,6 +625,7 @@ private final class MenuStage: NSView {
         let share = turn.value, width = bounds.width
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        shade.frame = NSRect(x: 0, y: 0, width: width, height: height)
         if let main = pages[0] {
             main.setFrameOrigin(NSPoint(x: -width * 0.3 * share, y: 0))
             // Both are written on the same glass, so the one below ends where the other begins.
@@ -727,8 +742,8 @@ final class MenuPanel: NSPanel {
     private var isClosing = false
     private var onClose: (() -> Void)?
 
-    init(_ pages: [() -> [NSView?]]) {
-        stage = MenuStage(pages)
+    init(_ pages: [() -> [NSView?]], colors: @escaping () -> [NSColor]) {
+        stage = MenuStage(pages, colors: colors)
         pane = glass(around: stage, radius: Self.radius)
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "QuotaGlass 菜单"
@@ -736,9 +751,6 @@ final class MenuPanel: NSPanel {
         makeClear()
         level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        if #available(macOS 26.0, *), let glass = pane as? NSGlassEffectView {
-            glass.tintColor = NSColor(hex: 0x1C2270).withAlphaComponent(0.35)
-        }
         let root = PaneView(frame: .zero)
         root.addSubview(pane)
         contentView = root
