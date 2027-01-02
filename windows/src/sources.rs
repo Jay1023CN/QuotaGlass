@@ -688,6 +688,7 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, bytes: &mut Vec<u8>, out: 
     // Skip a partial first line and decode only quota events.
     let mut start = if skipped > 0 { memchr::memchr(b'\n', bytes).map_or(bytes.len(), |i| i + 1) } else { 0 };
     let token = memchr::memmem::Finder::new(b"\"token_count\"");
+    let mut slots = Vec::with_capacity(2);
     while let Some(hit) = token.find(&bytes[start..]) {
         let from = memchr::memrchr(b'\n', &bytes[start..start + hit]).map_or(start, |i| start + i + 1);
         start = memchr::memchr(b'\n', &bytes[start + hit..]).map_or(bytes.len(), |i| start + hit + i + 1);
@@ -717,9 +718,17 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, bytes: &mut Vec<u8>, out: 
                     Some("edu") => Some("Edu"),
                     _ => None,
                 }.map(str::to_owned);
-                out.push(quota);
+                slots.push(quota);
             }
         }
+        // Reconcile only this event. Keep expired history unless it competes with a live slot.
+        if let [first, second] = slots.as_slice() {
+            if first.id == second.id && (first.reset_at > now || second.reset_at > now) {
+                slots.retain(|q| q.reset_at > now);
+            }
+        }
+        reconcile_codex(&mut slots);
+        out.append(&mut slots);
     }
     Ok(())
 }
@@ -943,6 +952,41 @@ mod tests {
         assert!(read(json!({"rateLimits":{"primary":primary,"secondary":later}})).is_empty());
         let both = read(json!({"rateLimitsByLimitId":{"codex":{"primary":primary,"secondary":window(10080,40)}}}));
         assert_eq!(both.iter().map(|q| q.remaining).collect::<Vec<_>>(), [100.,60.]);
+    }
+
+    #[test]
+    fn codex_log_reconciles_slots_per_event_before_building_history() {
+        let path = env::temp_dir().join(format!("quota-tail-pair-{}.jsonl", std::process::id()));
+        let stamp = "2026-12-24T12:00:00Z";
+        let now = parse_iso(stamp).unwrap();
+        let slot = |used: i32, until: f64, minutes: i64| json!({
+            "window_minutes":minutes, "used_percent":used, "resets_at":now+until
+        });
+        let event = |at: &str, a: &Value, b: &Value| json!({"timestamp":at, "type":"event_msg",
+            "payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":a,"secondary":b}}});
+        let read = |lines: String| {
+            fs::write(&path, lines).unwrap();
+            let mut out = Vec::new();
+            read_codex_log(&path, now - HOUR, now, &mut Vec::new(), &mut out).unwrap();
+            out.into_iter().map(|w| (w.observed_at, w.duration_minutes.unwrap(), w.used)).collect::<Vec<_>>()
+        };
+        let valid = slot(25, MINUTE, 300);
+        let one = [(now, 300, 25.)];
+        for other in [slot(99, MINUTE, 300), slot(25, 2.*MINUTE, 300)] {
+            assert!(read(event(stamp, &valid, &other).to_string()).is_empty());
+            assert!(read(event(stamp, &other, &valid).to_string()).is_empty());
+        }
+        let identical = event(stamp, &valid, &valid);
+        assert_eq!(read(identical.to_string()), one);
+        for expired in [slot(99, -1., 300), slot(99, 0., 300)] {
+            assert_eq!(read(event(stamp, &expired, &valid).to_string()), one);
+            assert_eq!(read(event(stamp, &valid, &expired).to_string()), one);
+        }
+        let separate = event(stamp, &valid, &slot(99, -1., 10080));
+        assert_eq!(read(separate.to_string()), [one[0], (now, 10080, 99.)]);
+        let earlier = event("2026-12-24T11:59:59Z", &slot(10, MINUTE, 300), &slot(20, MINUTE, 10080));
+        assert_eq!(read(format!("{earlier}\n{identical}")), [(now-1000., 300, 10.), (now-1000., 10080, 20.), one[0]]);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
