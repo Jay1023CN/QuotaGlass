@@ -50,19 +50,8 @@ impl AccountQuota {
     }
 }
 fn entitled_answer(raw: &Value, now: f64) -> Option<AccountQuota> {
-    // The account reply can contain other limit IDs; never substitute one for Codex.
-    let by_id = &raw["rateLimitsByLimitId"];
-    let limits = if by_id.is_object() {
-        by_id.get("codex")?.as_object()?;
-        &by_id["codex"]
-    } else {
-        &raw["rateLimits"]
-    };
-    if !limits.is_object() || !limits["limitId"].is_null() && limits["limitId"] != "codex" {
-        return None;
-    }
-    let mut windows = sources::parse_codex(raw, now);
-    windows.retain(|w| {
+    let limits = sources::codex_limits(raw)?;
+    let mut windows = sources::codex_windows(limits, now, |w| {
         matches!(w.duration_minutes, Some(300 | 10080))
             && w.reset_at.is_finite()
             && w.reset_at > now
@@ -232,6 +221,12 @@ fn receive_reply(rx: &mpsc::Receiver<Value>, id: u64, deadline: Instant) -> Opti
     }
 }
 
+fn cached_account(file: &Path) -> Option<AccountQuota> {
+    let mut cached: AccountQuota = read_json(file)?;
+    sources::reconcile_codex(&mut cached.windows);
+    Some(cached)
+}
+
 fn not_due(state: &AccountQuota, now: f64, local_at: f64) -> bool {
     (0.0..INTERVAL).contains(&(now - state.attempted_at))
         || (0.0..FRESH_LOCAL).contains(&(now - local_at)) && local_at > 0.
@@ -242,7 +237,7 @@ fn refresh_cached(
     local_at: f64,
     query: impl FnOnce() -> Option<Value>,
 ) -> AccountQuota {
-    let old: AccountQuota = read_json(file).unwrap_or_default();
+    let old = cached_account(file).unwrap_or_default();
     if not_due(&old, now, local_at) {
         return old;
     }
@@ -262,7 +257,7 @@ fn refresh_cached(
     if lock.try_lock().is_err() {
         return old;
     }
-    let mut current: AccountQuota = read_json(file).unwrap_or(old);
+    let mut current = cached_account(file).unwrap_or(old);
     if not_due(&current, now, local_at) {
         return current;
     }
@@ -283,7 +278,7 @@ pub(crate) fn read(now: f64, local_at: f64) -> AccountQuota {
         return AccountQuota::default();
     }
     let file = data_dir().join("codex-account-quota.json");
-    let old: AccountQuota = read_json(&file).unwrap_or_default();
+    let old = cached_account(&file).unwrap_or_default();
     if not_due(&old, now, local_at) {
         return old;
     }
@@ -297,6 +292,18 @@ pub(crate) fn read(now: f64, local_at: f64) -> AccountQuota {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn duplicate_account_windows_must_agree() {
+        let now = 1_798_000_000_000.;
+        let w = |used, reset| json!({"usedPercent":used,"windowDurationMins":300,"resetsAt":reset});
+        let read = |secondary| entitled_answer(&json!({"rateLimits":{"limitId":"codex",
+            "primary":w(0,now+MINUTE),"secondary":secondary}}), now);
+        assert!(read(w(99,now+MINUTE)).is_none());
+        assert!(read(w(0,now+2.*MINUTE)).is_none());
+        assert_eq!(read(w(0,now+MINUTE)).unwrap().windows.len(), 1);
+        assert_eq!(read(w(99,now-MINUTE)).unwrap().windows[0].remaining, 100.);
+    }
     fn raw(used: f64, now: f64) -> Value {
         json!({"rateLimitsByLimitId":{"codex":{"limitId":"codex","planType":"pro","primary":{"usedPercent":used,"windowDurationMins":10080,"resetsAt":(now+5.*MINUTE)/1000.}},"other":{"primary":{"usedPercent":1,"windowDurationMins":300,"resetsAt":(now+MINUTE)/1000.}}}})
     }
@@ -379,6 +386,12 @@ mod tests {
         });
         assert_eq!(calls.get(), 2);
         assert_eq!(local.windows[0].observed_at, now);
+        // Caches written by earlier releases can contain both conflicting slots.
+        let mut old = first;
+        old.windows.push(entitled_answer(&raw(99., now), now).unwrap().windows.remove(0));
+        write_json(&file, &old).unwrap();
+        let cached = refresh_cached(&file, now + 1., 0., || panic!("still cooling down"));
+        assert!(cached.windows.is_empty());
         let _ = fs::remove_file(&file);
         let _ = fs::remove_file(file.with_extension("lock"));
         let _ = fs::remove_dir(dir);
