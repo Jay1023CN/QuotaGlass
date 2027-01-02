@@ -52,10 +52,25 @@ fn label(minutes: Option<i64>, fallback: &str) -> String {
     }
 }
 
-pub fn parse_codex(raw: &Value, at: f64) -> Vec<Quota> {
-    let by_id = &raw["rateLimitsByLimitId"]["codex"];
-    let limits = if by_id.is_null() { &raw["rateLimits"] } else { by_id };
-    ["primary", "secondary"]
+pub(crate) fn codex_limits(raw: &Value) -> Option<&Value> {
+    // A pool map rules out falling back to some other service's default limits.
+    let by_id = &raw["rateLimitsByLimitId"];
+    let limits = if by_id.is_null() { &raw["rateLimits"] } else { &by_id["codex"] };
+    (limits.is_object() && (limits["limitId"].is_null() || limits["limitId"] == "codex")).then_some(limits)
+}
+
+pub(crate) fn reconcile_codex(windows: &mut Vec<Quota>) {
+    // Both slots can describe the same duration. Never choose between conflicting balances.
+    if let [first, second] = windows.as_slice() {
+        if first.id == second.id {
+            let same = first.used == second.used && first.reset_at == second.reset_at;
+            windows.truncate(if same { 1 } else { 0 });
+        }
+    }
+}
+
+pub(crate) fn codex_windows(limits: &Value, at: f64, accept: impl Fn(&Quota) -> bool) -> Vec<Quota> {
+    let mut windows = ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| {
             let w = &limits[key];
@@ -63,7 +78,14 @@ pub fn parse_codex(raw: &Value, at: f64) -> Vec<Quota> {
             let id = minutes.map_or(format!("codex:{key}"), |n| format!("codex:{n}"));
             Quota::new(id, &label(minutes, key), w["usedPercent"].as_f64(), epoch_ms(&w["resetsAt"]), minutes, at)
         })
-        .collect()
+        .filter(accept)
+        .collect();
+    reconcile_codex(&mut windows);
+    windows
+}
+
+pub fn parse_codex(raw: &Value, at: f64) -> Vec<Quota> {
+    codex_limits(raw).map(|limits| codex_windows(limits, at, |_| true)).unwrap_or_default()
 }
 
 pub fn parse_banked(raw: &Value) -> Option<Banked> {
@@ -570,6 +592,7 @@ pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Pro
     let raw = file(data_dir().join("codex-status.json"));
     let at = epoch_ms(&raw["observedAt"]).unwrap_or_default();
     let local = parse_codex(&raw, at);
+    let manual_wins = latest_open(&local, now) > latest_open(&logged, now);
     let snap = snapshot("codex");
     #[cfg(windows)]
     let local_at = latest_open(&logged,now).max(latest_open(&local,now)).max(latest_open(&snap,now));
@@ -581,7 +604,7 @@ pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Pro
     #[cfg(windows)]
     candidates.push(account.windows.clone());
     let mut codex = newest("codex", candidates, now);
-    if codex.status == "live" && codex.windows[0].observed_at == at {
+    if manual_wins && codex.status == "live" && codex.windows[0].observed_at == at {
         codex.banked = parse_banked(&raw);
     }
     #[cfg(windows)]
@@ -902,6 +925,25 @@ mod desktop_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_codex_imports_require_the_right_pool_and_unambiguous_windows() {
+        let now = 1_798_000_000_000.;
+        let window = |minutes, used| json!({"windowDurationMins":minutes,"usedPercent":used,"resetsAt":now+HOUR});
+        let primary = window(300, 0);
+        let read = |raw| parse_codex(&raw, now);
+        assert!(read(json!({"rateLimits":{"limitId":"other","primary":primary}})).is_empty());
+        assert!(read(json!({"rateLimitsByLimitId":{"other":{}},"rateLimits":{"primary":primary}})).is_empty());
+        assert!(read(json!({"rateLimitsByLimitId":{"codex":{"limitId":"other","primary":primary}}})).is_empty());
+        assert_eq!(read(json!({"rateLimits":{"primary":primary}}))[0].remaining,100.);
+        assert_eq!(read(json!({"rateLimits":{"primary":primary,"secondary":primary}})).len(),1);
+        assert!(read(json!({"rateLimits":{"primary":primary,"secondary":window(300,99)}})).is_empty());
+        let mut later = primary.clone();
+        later["resetsAt"] = json!(now+2.*HOUR);
+        assert!(read(json!({"rateLimits":{"primary":primary,"secondary":later}})).is_empty());
+        let both = read(json!({"rateLimitsByLimitId":{"codex":{"primary":primary,"secondary":window(10080,40)}}}));
+        assert_eq!(both.iter().map(|q| q.remaining).collect::<Vec<_>>(), [100.,60.]);
+    }
 
     #[test]
     fn codex_log_reuses_bytes_and_skips_partial_lines() {

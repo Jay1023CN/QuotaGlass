@@ -5,10 +5,24 @@ import os from 'node:os';
 import path from 'node:path';
 import {PassThrough} from 'node:stream';
 import {spawn,spawnSync} from 'node:child_process';
+import {parseCodex} from '../src/adapters.mjs';
 import {accountQuota,accountBanked,askCodexQuota,desktopCandidates,readCodexAccount} from '../src/codex.mjs';
 
 const MIN=60_000,now=1_798_000_000_000;
 const window=(n,used,at=now)=>({windowDurationMins:n,usedPercent:used,resetsAt:(at+10*MIN)/1000});
+test('manual Codex imports respect pool ownership and reconcile each duration once',()=>{
+ const primary=window(300,0);
+ const read=raw=>parseCodex(raw,now).map(w=>[w.id,w.remaining]);
+ assert.deepEqual(read({rateLimits:{limitId:'other',primary}}),[]);
+ assert.deepEqual(read({rateLimitsByLimitId:{other:{primary}},rateLimits:{primary}}),[]);
+ assert.deepEqual(read({rateLimitsByLimitId:{codex:{limitId:'other',primary}}}),[]);
+ assert.deepEqual(read({rateLimits:{primary}}),[['codex:300',100]]);
+ assert.deepEqual(read({rateLimits:{primary,secondary:primary}}),[['codex:300',100]]);
+ assert.deepEqual(read({rateLimits:{primary,secondary:window(300,99)}}),[]);
+ assert.deepEqual(read({rateLimits:{primary,secondary:window(300,0,now+MIN)}}),[]);
+ assert.deepEqual(read({rateLimitsByLimitId:{codex:{primary,secondary:window(10080,40)}}}),
+  [['codex:300',100],['codex:10080',60]]);
+});
 const reply=(used,at=now)=>({accountId:'private-test-only',ordinaryUsageAllowed:true,
  rateLimitsByLimitId:{codex:{limitId:'codex',primary:window(10080,used,at),secondary:null},
   other:{limitId:'other',primary:window(300,0,at)}},
@@ -34,6 +48,15 @@ test('account reply selects explicit Codex quota, not other pools or invented wi
  assert.equal(accountQuota({rateLimits:{primary:window(300,5),secondary:window(300,6)}},now),null);
  assert.deepEqual(accountQuota({rateLimits:{primary:window(300,5),secondary:window(300,5)}},now).windows.map(w=>w.durationMinutes),[300]);
  assert.equal(accountQuota({rateLimits:{primary:window(10080,5)}},now).windows[0].remaining,95);
+});
+
+test('a cached account cannot reintroduce conflicting balances during the read cooldown',async t=>{
+ const {file}=fixture(t);
+ const saved=accountQuota(reply(1),now);
+ saved.windows.push({...saved.windows[0],used:99,remaining:1});
+ fs.writeFileSync(file,JSON.stringify(saved));
+ const cached=await readCodexAccount(now+1,0,{file,enabled:true,discover:async()=>assert.fail('unexpected lookup')});
+ assert.deepEqual(cached.windows,[]);
 });
 
 test('read cache throttles repeated clicks, serializes attempts, preserves old time or expires it on failures',async t=>{

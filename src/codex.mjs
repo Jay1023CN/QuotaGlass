@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
-import {atomicJSON,dataDir,parseBanked,parseCodex,readJSON} from './adapters.mjs';
+import {atomicJSON,dataDir,parseBanked,parseCodex,readJSON,uniqueCodexWindows} from './adapters.mjs';
 import {windowOf} from './core.mjs';
 
 const INTERVAL=60_000,FRESH_LOCAL=30_000,TIMEOUT=8_000,MAX_REPLY=1024*1024;
@@ -17,16 +17,7 @@ const validWindow=(w,now)=>[300,10080].includes(w?.durationMinutes)&&Number.isFi
 
 /** Explicit Codex pool only; an absent window is not a full window. Never persist the raw reply. */
 export function accountQuota(raw,now){
- const byId=raw?.rateLimitsByLimitId;
- const limits=object(byId)?byId.codex:raw?.rateLimits;
- if(!object(limits)||(limits.limitId!=null&&limits.limitId!=='codex'))return null;
- const unique=new Map(),ambiguous=new Set();
- for(const w of parseCodex(raw,now).filter(w=>validWindow(w,now))){
-  const old=unique.get(w.id);
-  if(old&&(old.used!==w.used||old.resetAt!==w.resetAt))ambiguous.add(w.id);
-  else unique.set(w.id,w);
- }
- const windows=[...unique.values()].filter(w=>!ambiguous.has(w.id));
+ const windows=parseCodex(raw,now,w=>validWindow(w,now));
  if(!windows.length)return null;
  const banked=parseBanked(raw);
  return {attemptedAt:now,windows,bankedCount:banked?.availableCount??null,
@@ -39,7 +30,7 @@ function stored(file,now){
   w.id===`codex:${w.durationMinutes}`&&Number.isFinite(w.observedAt)&&w.observedAt>0&&w.observedAt<=now)
   .map(w=>windowOf({id:w.id,label:w.durationMinutes===300?'5h':'7d',used:w.used,
    reset:w.resetAt,duration:w.durationMinutes,at:w.observedAt})).filter(Boolean);
- return {attemptedAt:Number.isFinite(raw.attemptedAt)?raw.attemptedAt:0,windows,
+ return {attemptedAt:Number.isFinite(raw.attemptedAt)?raw.attemptedAt:0,windows:uniqueCodexWindows(windows),
   bankedCount:Number.isInteger(raw.bankedCount)&&raw.bankedCount>=0?raw.bankedCount:null,
   bankedExpiries:(Array.isArray(raw.bankedExpiries)?raw.bankedExpiries:[]).filter(t=>Number.isFinite(t)&&t>now)};
 }
