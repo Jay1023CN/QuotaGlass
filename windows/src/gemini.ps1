@@ -42,6 +42,12 @@ function Read-Cycles($document) {
     $now = [DateTime]::Now
     foreach ($item in $list.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
         $line = $item.Current.Name -replace '\s',''
+        # A flattened list item can join unrelated labels. Never pair the
+        # first usage value with another cycle's reset time.
+        if ($line -match '使用AI点数|Antigravity' -or
+            [regex]::Matches($line, '当前用量|每周限额').Count -ne 1 -or
+            [regex]::Matches($line, '已使用').Count -ne 1 -or
+            [regex]::Matches($line, '重置时间').Count -ne 1) { continue }
         if ($line -notmatch '已使用(\d{1,3})%') { continue }
         $used = [int]$Matches[1]
         if ($line -match '^当前用量.*重置时间[：:](\d{1,2}):(\d{2})') {
