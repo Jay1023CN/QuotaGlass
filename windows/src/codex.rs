@@ -221,8 +221,10 @@ fn receive_reply(rx: &mpsc::Receiver<Value>, id: u64, deadline: Instant) -> Opti
     }
 }
 
-fn cached_account(file: &Path) -> Option<AccountQuota> {
+fn cached_account(file: &Path, now: f64) -> Option<AccountQuota> {
     let mut cached: AccountQuota = read_json(file)?;
+    // A previous cycle in a legacy cache must not conflict with the live slot.
+    cached.windows.retain(|w| w.reset_at > now);
     sources::reconcile_codex(&mut cached.windows);
     Some(cached)
 }
@@ -237,7 +239,7 @@ fn refresh_cached(
     local_at: f64,
     query: impl FnOnce() -> Option<Value>,
 ) -> AccountQuota {
-    let old = cached_account(file).unwrap_or_default();
+    let old = cached_account(file, now).unwrap_or_default();
     if not_due(&old, now, local_at) {
         return old;
     }
@@ -257,7 +259,7 @@ fn refresh_cached(
     if lock.try_lock().is_err() {
         return old;
     }
-    let mut current = cached_account(file).unwrap_or(old);
+    let mut current = cached_account(file, now).unwrap_or(old);
     if not_due(&current, now, local_at) {
         return current;
     }
@@ -278,7 +280,7 @@ pub(crate) fn read(now: f64, local_at: f64) -> AccountQuota {
         return AccountQuota::default();
     }
     let file = data_dir().join("codex-account-quota.json");
-    let old = cached_account(&file).unwrap_or_default();
+    let old = cached_account(&file, now).unwrap_or_default();
     if not_due(&old, now, local_at) {
         return old;
     }
@@ -352,6 +354,30 @@ mod tests {
             &root.join(r"Other.Codex__2p2nqsd0c76g0\app\resources\codex.exe"),
             root
         ));
+    }
+    #[test]
+    fn expired_cache_slot_cannot_hide_a_live_codex_window() {
+        let now = 1_798_000_000_000.;
+        let dir = env::temp_dir().join(format!("qg-expired-slot-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("account.json");
+        let mut saved = entitled_answer(&raw(25., now), now).unwrap();
+        let mut expired = entitled_answer(&raw(99., now), now).unwrap().windows.remove(0);
+        expired.reset_at = now + 1.;
+        saved.windows.insert(0, expired);
+        write_json(&file, &saved).unwrap();
+        for at in [now + 1., now + 2., now + INTERVAL] {
+            let cached = refresh_cached(&file, at, 0., || {
+                assert_eq!(at, now + INTERVAL, "still cooling down");
+                None
+            });
+            assert_eq!(cached.windows.len(), 1);
+            assert_eq!(cached.windows[0].remaining, 75.);
+            assert_eq!(cached.windows[0].observed_at, now);
+        }
+        let _ = fs::remove_file(&file);
+        let _ = fs::remove_file(file.with_extension("lock"));
+        let _ = fs::remove_dir(dir);
     }
     #[test]
     fn attempts_are_bounded_and_failed_refreshes_keep_the_original_reading() {
