@@ -69,19 +69,21 @@ pub(crate) fn reconcile_codex(windows: &mut Vec<Quota>) {
     }
 }
 
+// Match Number.isSafeInteger on both Codex inputs, including numbers written as 300.0.
+fn codex_minutes(value: &Value) -> Option<i64> {
+    let n = value.as_f64()?;
+    (n > 0. && n.fract() == 0. && n <= 9_007_199_254_740_991.).then_some(n as i64)
+}
+
 pub(crate) fn codex_windows(limits: &Value, at: f64, accept: impl Fn(&Quota) -> bool) -> Vec<Quota> {
     let mut windows = ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| {
             let w = &limits[key];
-            // Match the JS reader's positive safe integers. Legacy slots may omit the duration.
+            // Legacy slots may omit the duration.
             let minutes = match &w["windowDurationMins"] {
                 Value::Null => None,
-                value => {
-                    let n = value.as_f64()?;
-                    if n <= 0. || n.fract() != 0. || n > 9_007_199_254_740_991. { return None; }
-                    Some(n as i64)
-                }
+                value => Some(codex_minutes(value)?),
             };
             let id = minutes.map_or(format!("codex:{key}"), |n| format!("codex:{n}"));
             Quota::new(id, &label(minutes, key), w["usedPercent"].as_f64(), epoch_ms(&w["resetsAt"]), minutes, at)
@@ -717,7 +719,7 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, bytes: &mut Vec<u8>, out: 
         let Some(at) = entry["timestamp"].as_str().and_then(parse_iso).filter(|t| (cutoff..=now).contains(t)) else { continue };
         for key in ["primary", "secondary"] {
             let w = &limits[key];
-            let Some(minutes) = w["window_minutes"].as_i64().filter(|n| *n > 0) else { continue };
+            let Some(minutes) = codex_minutes(&w["window_minutes"]) else { continue };
             if let Some(mut quota) = Quota::new(
                 format!("codex:{minutes}"), &label(Some(minutes), key),
                 w["used_percent"].as_f64(), epoch_ms(&w["resets_at"]), Some(minutes), at,
@@ -1021,6 +1023,18 @@ mod tests {
         };
         let valid = slot(25, MINUTE, 300);
         let one = [(now, 300, 25.)];
+        // Preserve the numeric spelling in the log, including the decimal point.
+        let raw = |minutes: &str, other: &Value| {
+            let mut primary = slot(99, MINUTE, 300);
+            primary["window_minutes"] = json!("DURATION");
+            event(stamp, &primary, other).to_string().replace(r#""DURATION""#, minutes)
+        };
+        assert!(read(raw("300.0", &slot(0, MINUTE, 300))).is_empty());
+        assert_eq!(read(raw("300.0", &Value::Null)), [(now, 300, 99.)]);
+        for invalid in ["9007199254740992", "300.5", "0", "-300", "null", r#""300""#] {
+            assert_eq!(read(raw(invalid, &valid)), one);
+        }
+        assert_eq!(read(raw("9007199254740991", &Value::Null)), [(now, 9_007_199_254_740_991, 99.)]);
         for other in [slot(99, MINUTE, 300), slot(25, 2.*MINUTE, 300)] {
             assert!(read(event(stamp, &valid, &other).to_string()).is_empty());
             assert!(read(event(stamp, &other, &valid).to_string()).is_empty());

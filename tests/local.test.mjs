@@ -232,6 +232,14 @@ test('Codex tails reconcile duplicate slots within each token_count before build
   return recentCodexHistory(now,root).map(w=>[w.observedAt,w.id,w.used]);
  };
  const one=[[now,'codex:300',25]];
+ // Insert the literal after serialization so JSON.stringify cannot turn 300.0 into 300.
+ const raw=(minutes,other)=>event(slot(99,60000,'DURATION'),other).replace('"DURATION"',minutes);
+ assert.deepEqual(read(raw('300.0',slot(0))),[]);
+ assert.deepEqual(read(raw('300.0')),[[now,'codex:300',99]]);
+ for(const invalid of ['9007199254740992','300.5','0','-300','null','"300"']){
+  assert.deepEqual(read(raw(invalid,slot(25))),one);
+ }
+ assert.deepEqual(read(raw('9007199254740991')),[[now,'codex:9007199254740991',99]]);
  for(const [a,b] of [[slot(0),slot(99)],[slot(25),slot(25,90000)]]){
   assert.deepEqual(read(event(a,b)),[]);
   assert.deepEqual(read(event(b,a)),[]);

@@ -146,7 +146,7 @@ export function recentCodexHistory(now=Date.now(),root=path.join(process.env.COD
     const slots=[];
     for(const w of [r.primary,r.secondary]){
      const n=w?.window_minutes;
-     if(!Number.isInteger(n)||n<=0)continue;
+     if(!Number.isSafeInteger(n)||n<=0)continue;
      const q=windowOf({id:`codex:${n}`,label:n===10080?'7d':n===300?'5h':`${n}m`,used:w.used_percent,reset:w.resets_at,duration:n,at:t});
      if(q)slots.push(q);
     }
