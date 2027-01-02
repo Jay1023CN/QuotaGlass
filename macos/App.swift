@@ -838,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showUpdates(notes: Bool) {
         let dialog = updateDialog ?? UpdateDialog(updates: updates, preview: model.demo) { [weak self] in
-            (self?.backdrop ?? .deep).sheet.map { NSColor(hex: $0).withAlphaComponent(0.66) }
+            (self?.backdrop ?? .deep).sheet.map { NSColor(hex: $0).withAlphaComponent(0.82) }
         }
         updateDialog = dialog
         dialog.onClose = { [weak self, weak dialog] in

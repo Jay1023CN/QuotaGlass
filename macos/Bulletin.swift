@@ -149,32 +149,20 @@ private final class SealView: NSView {
     }
 }
 
-/// The notes. Each item starts with one of the ring's marks.
-private final class NotesView: NSTextView {
-    /// Where the titles start.
-    var starts: [Int] = []
-
-    override func draw(_ dirty: NSRect) {
-        super.draw(dirty)
-        guard let manager = layoutManager, let context = NSGraphicsContext.current?.cgContext else { return }
-        let steps = Double(max(1, starts.count - 1))
-        for (index, start) in starts.enumerated() {
-            let glyph = manager.glyphIndexForCharacter(at: start)
-            let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            // The middle of a Chinese character, above the line it stands on.
-            let y = line.minY + manager.location(forGlyphAt: glyph).y - 5.2
-            let path = NSBezierPath(), color = Seal.color(Double(index) / steps * 0.68)
-            path.move(to: NSPoint(x: 3, y: y - 4.5))
-            path.line(to: NSPoint(x: 3, y: y + 4.5))
-            path.lineWidth = 2.8
-            path.lineCapStyle = .round
-            context.saveGState()
-            context.setShadow(offset: .zero, blur: 7, color: color.withAlphaComponent(0.8).cgColor)
-            color.paler(0.12).setStroke()
-            path.stroke()
-            context.restoreGState()
-        }
+/// One of the ring's marks, lying beside the notes.
+private final class MarkView: NSView {
+    init(_ color: NSColor, at middle: NSPoint) {
+        super.init(frame: NSRect(x: middle.x - 1.4, y: middle.y - 6, width: 2.8, height: 12))
+        wantsLayer = true
+        layer?.backgroundColor = color.paler(0.12).cgColor
+        layer?.cornerRadius = 1.4
+        layer?.shadowColor = color.cgColor
+        layer?.shadowOpacity = 0.9
+        layer?.shadowRadius = 3.5
+        layer?.shadowOffset = .zero
     }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 }
 
 /// Keeps what a push button does for the keyboard and for VoiceOver, with the look of the sheet.
@@ -292,7 +280,7 @@ private final class SheetPage: PaneView {
     private let scroll = NSScrollView(), sight = PaneView(), fade = CAGradientLayer()
     private var observation: NSObjectProtocol?
     private var unseen = 0.0
-    let notes = NotesView(frame: .zero)
+    private let notes = NSTextView(frame: .zero)
 
     static func with(_ bulletin: Bulletin, limit: Double) -> SheetPage {
         let page = SheetPage(frame: .zero)
@@ -302,19 +290,24 @@ private final class SheetPage: PaneView {
 
     deinit { if let observation { NotificationCenter.default.removeObserver(observation) } }
 
+    private static let centered = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
     private func label(_ text: NSAttributedString, _ frame: NSRect) {
         let field = NSTextField(labelWithAttributedString: text)
-        field.alignment = .center
-        field.lineBreakMode = .byTruncatingTail
         field.frame = frame
         addSubview(field)
     }
 
     private func fill(_ bulletin: Bulletin, limit: Double) {
         wantsLayer = true
-        label(Lettering.line(bulletin.title, size: 21, weight: .bold, color: .paper),
+        label(Lettering.line(bulletin.title, size: 21, weight: .bold, color: .paper, style: Self.centered),
               NSRect(x: Sheet.inset, y: Sheet.seal.y + Sheet.reach + 12, width: Sheet.across, height: 28))
-        label(Lettering.line(bulletin.subtitle, size: 13.5, weight: .regular, color: .paper.withAlphaComponent(0.76)),
+        label(Lettering.line(bulletin.subtitle, size: 13.5, weight: .regular, color: .paper.withAlphaComponent(0.76), style: Self.centered),
               NSRect(x: Sheet.inset, y: Sheet.seal.y + Sheet.reach + 43, width: Sheet.across, height: 19))
         var end = Sheet.head
         if !bulletin.remark.isEmpty {
@@ -340,6 +333,11 @@ private final class SheetPage: PaneView {
         buttons.forEach(addSubview)
     }
 
+    /// The buttons keep to the lower edge of the glass while it changes its height.
+    func fit(_ tall: Double) {
+        for button in buttons { button.setFrameOrigin(NSPoint(x: button.frame.minX, y: tall - 24 - Sheet.button)) }
+    }
+
     /// The notes in their field. Returns where it ends.
     private func put(_ bulletin: Bulletin, limit: Double) -> Double {
         let text = NSMutableAttributedString()
@@ -360,10 +358,11 @@ private final class SheetPage: PaneView {
         if !bulletin.caption.isEmpty { add(SheetType.line(bulletin.caption, height: 18, size: 12, isStrong: true, alpha: 0.64)) }
         // Titles alone are set closer together than titles with something to say.
         let gap = bulletin.items.allSatisfy(\.body.isEmpty) ? 7.0 : 14.0
+        var starts: [Int] = []
         for item in bulletin.items {
             let before = text.length == 0 ? 0 : gap
             let at = text.length == 0 ? 0 : text.length + 1
-            notes.starts.append(at)
+            starts.append(at)
             if let title = item.title, !title.isEmpty {
                 add(indented(SheetType.line(title, height: 22, size: 14.5, isStrong: true, before: before)))
                 if !item.body.isEmpty { add(indented(SheetType.line(item.body, height: 21.5, size: 13.5, alpha: 0.82))) }
@@ -387,6 +386,14 @@ private final class SheetPage: PaneView {
         notes.textStorage?.setAttributedString(text)
         guard let manager = notes.layoutManager, let container = notes.textContainer else { return Sheet.head }
         manager.ensureLayout(for: container)
+        // Each item starts with one of the ring's marks.
+        for (index, start) in starts.enumerated() {
+            let glyph = manager.glyphIndexForCharacter(at: start)
+            let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            // The middle of a Chinese character, above the line it stands on.
+            let y = Sheet.field + line.minY + manager.location(forGlyphAt: glyph).y - 5.2
+            notes.addSubview(MarkView(Seal.color(Double(index) / Double(max(1, starts.count - 1)) * 0.68), at: NSPoint(x: Sheet.field + 3, y: y)))
+        }
         let whole = ceil(manager.usedRect(for: container).maxY) + Sheet.field * 2
         let top = Sheet.head + 20, shown = min(whole, max(120, limit - top - Sheet.below))
         let area = NSRect(x: Sheet.inset, y: top, width: Sheet.across, height: shown)
@@ -410,6 +417,9 @@ private final class SheetPage: PaneView {
         scroll.verticalScrollElasticity = unseen > 0 ? .allowed : .none
         scroll.verticalScroller?.knobStyle = .light
         notes.frame = NSRect(x: 0, y: 0, width: area.width, height: whole)
+        // A mouse gets a scroller that takes up room. The text has enough beside it.
+        notes.autoresizingMask = [.width]
+        scroll.horizontalScrollElasticity = .none
         scroll.documentView = notes
         sight.addSubview(scroll)
         addSubview(sight)
@@ -635,6 +645,7 @@ final class UpdateDialog: NSObject, NSWindowDelegate {
             let clear = min(1, max(0, (share - 0.25) / 0.7))
             page.alphaValue = clear
             page.setFrameOrigin(NSPoint(x: 0, y: 8 * (1 - clear)))
+            page.fit(tall.rounded())
         }
         CATransaction.commit()
         if turn.isResting {
