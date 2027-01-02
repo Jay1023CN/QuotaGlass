@@ -227,6 +227,8 @@ pub struct Panel {
     /// The provider whose detail shows, also while it closes.
     detail: Option<usize>,
     is_open: bool,
+    /// A provider may disappear before its pinned detail has finished shrinking.
+    temporary_detail: bool,
     /// How far down the dials' part reaches, how far the glass goes on below it, and how wide it is.
     stage: Spring,
     extra: Spring,
@@ -415,7 +417,7 @@ impl Panel {
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, work: screen.work,
-            zoom_motion: None, appearance: None, detail: None, is_open: false,
+            zoom_motion: None, appearance: None, detail: None, is_open: false, temporary_detail: false,
             stage: Spring::new(content.stage_height(pinned), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, landing_screen: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
@@ -484,10 +486,10 @@ impl Panel {
             content.look.borrow_mut().lit = Some(content.readings[i].id.clone());
         }
         self.follow_light(content, at_once);
-        let opening = self.pinned && self.detail.is_none() && detail.is_some();
         self.is_open = detail.is_some();
         self.detail = detail.or(self.detail);
-        if opening {
+        if self.pinned && self.is_open && !self.temporary_detail {
+            self.temporary_detail = true;
             self.lean(content.stage_height(true) + self.reach(content));
         }
         if at_once {
@@ -830,15 +832,10 @@ impl Panel {
         (if from_right { x - self.pixels(width) } else { x }, if grows_up { y - self.pixels(height) } else { y })
     }
 
-    /// The old detail stays visible until both size springs have finished closing.
-    fn temporary_detail(&self) -> bool {
-        self.pinned && self.detail.is_some()
-    }
-
     /// Only the displayed detail moves when it needs more room. Keep the closed
     /// card's anchor through the entire opening and closing animation.
     fn visible_anchor(&self) -> Anchor {
-        if self.temporary_detail() && !self.is_carried() {
+        if self.temporary_detail && !self.is_carried() {
             self.fitted_anchor()
         } else {
             self.anchor
@@ -1174,8 +1171,9 @@ impl Panel {
         }
         moving |= !self.extra.is_resting();
         self.extra.step(seconds);
-        if self.pinned && !self.is_open && self.extra.is_resting() && self.width.is_resting() {
+        if self.temporary_detail && !self.is_open && self.extra.is_resting() && self.width.is_resting() && self.stage.is_resting() {
             self.detail = None;
+            self.temporary_detail = false;
         }
         // Layout and detail springs can outgrow the frame that fit before the animation.
         // The drag preview and landing slide own the position until the drop completes.
@@ -1550,13 +1548,13 @@ impl Panel {
         self.work = screen.work;
         self.resize(content.zoom_on(screen, zoom));
         self.keep_inside();
-        if !self.is_open && !self.temporary_detail() {
+        if !self.is_open && !self.temporary_detail {
             self.lean(content.deepest(content.open_width()));
         }
     }
 
     fn keep_inside(&mut self) {
-        if !self.temporary_detail() {
+        if !self.temporary_detail {
             self.anchor = self.fitted_anchor();
         }
     }
@@ -1750,6 +1748,56 @@ mod tests {
         for invalid in [screen(0, 1, 1, 3.0), screen(0, 0, 0, 2.0), screen(10, 0, -10, 2.0)] {
             let zoom = content.zoom_on(&invalid, preferred);
             assert!(zoom.is_finite() && zoom > 0.0);
+        }
+    }
+
+    #[test]
+    fn hiding_the_open_provider_restores_the_same_place_as_closing_first() {
+        let now = crate::when::now();
+        let mut state = crate::refresh::demo(now);
+        state.providers.retain(|p| p.id == "claude" || p.id == "codex");
+        state.events.clear();
+        let readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+        assert_eq!(readings.len(), 2);
+        let animate = |p: &mut Panel, content: &Content, frames| {
+            for _ in 0..frames {
+                p.last_step = Instant::now() - std::time::Duration::from_millis(30);
+                p.step(content);
+            }
+        };
+        let position = |display: &Screen, x, y, frames, close_first: bool| {
+            let mut content = Content {
+                readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+                seen: &RefCell::new(HashMap::new()), look: &RefCell::new(Arrangement::default()),
+                tint: Tinge { clear: 1, mood: Mood::Deep }, follows: false, rings_only: false,
+                text_style: Default::default(), ring_colors: &HashMap::new(),
+            };
+            let anchor = Anchor { x, y, ..Default::default() };
+            let mut p = Panel::new(std::ptr::null_mut(), true, anchor, display, 1.0, &content);
+            p.fit_on(display, 1.0, &content);
+            let saved = Place::of(p.anchor, display);
+            p.toggle(0, &content);
+            animate(&mut p, &content, frames);
+            let other = 1 - p.detail.unwrap();
+            if close_first {
+                p.close(&content);
+                animate(&mut p, &content, 60);
+            }
+            let before = content.shown();
+            content.readings = std::slice::from_ref(&readings[other]);
+            p.remap(&readings, content.readings, &before, &content.shown());
+            assert!(!p.is_open() && p.detail.is_none());
+            p.return_to(&saved, display, 1.0, &content);
+            animate(&mut p, &content, 60);
+            assert!(!p.temporary_detail);
+            let r = p.frame();
+            (r.left, r.top, r.right, r.bottom)
+        };
+        for (display, x, y) in [(screen(0, 1920, 984, 2.0), 100, 160), (screen(0, 1280, 648, 1.5), 600, 200)] {
+            let expected = position(&display, x, y, 60, true);
+            for frames in [3, 60] {
+                assert_eq!(position(&display, x, y, frames, false), expected);
+            }
         }
     }
 
