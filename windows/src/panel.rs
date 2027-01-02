@@ -835,7 +835,10 @@ impl Panel {
     /// Only the displayed detail moves when it needs more room. Keep the closed
     /// card's anchor through the entire opening and closing animation.
     fn visible_anchor(&self) -> Anchor {
-        if self.temporary_detail && !self.is_carried() {
+        // A cancelled drag slides back to the closed card's anchor. Unlike a
+        // drop, it has no destination screen. Keep fitting the detail during the return.
+        let returning = self.slide.is_some() && self.landing_screen.is_none();
+        if self.temporary_detail && (returning || !self.is_carried()) {
             self.fitted_anchor()
         } else {
             self.anchor
@@ -1812,5 +1815,53 @@ mod tests {
         let low = Anchor { x: -1880, y: 1300, from_right: false, grows_up: true };
         let place = Place::of(low, &screen(-1920, 0, 1400, 1.25));
         assert_eq!(place.on(&screen(0, 1024, 728, 1.25)), Anchor { x: 40, y: 628, ..low });
+    }
+
+    #[test]
+    fn cancelling_a_drag_keeps_the_open_detail_inside_until_it_lands() {
+        let now = crate::when::now();
+        let mut state = crate::refresh::demo(now);
+        state.providers.retain(|p| p.id == "claude");
+        state.events.clear();
+        let mut readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+        let line = readings[0].windows[0].clone();
+        readings[0].notes.extend(vec![line; 12]);
+        let content = Content {
+            readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+            seen: &RefCell::new(HashMap::new()), look: &RefCell::new(Arrangement::default()),
+            tint: Tinge { clear: 1, mood: Mood::Deep }, follows: false, rings_only: false,
+            text_style: Default::default(), ring_colors: &HashMap::new(),
+        };
+        let display = screen(0, 1920, 984, 2.0);
+        let step = |p: &mut Panel| {
+            p.last_step = Instant::now() - std::time::Duration::from_millis(30);
+            p.step(&content);
+        };
+        for y in [350, 450] {
+            let anchor = Anchor { x: 800, y, ..Default::default() };
+            let mut p = Panel::new(std::ptr::null_mut(), true, anchor, &display, 1.0, &content);
+            p.fit_on(&display, 1.0, &content);
+            let closed = p.corner();
+            p.turn(Some(0), &content, true);
+            let open = p.corner();
+            assert_ne!(p.anchor, p.visible_anchor());
+            let at = POINT { x: open.0 + 50, y: open.1 + 50 };
+            p.carry(at, None, &display, true);
+            p.drag_to(POINT { x: at.x + 40, y: at.y }, &display, 1.0, &content);
+            assert_eq!(p.corner(), (open.0 + 40, open.1));
+            p.cancel(&content);
+            for _ in 0..60 {
+                step(&mut p);
+                let r = p.frame();
+                assert!(r.left >= display.work.left && r.right <= display.work.right);
+                assert!(r.top >= display.work.top && r.bottom <= display.work.bottom);
+                if p.has_landed() { break; }
+            }
+            assert!(!p.is_carried());
+            assert_eq!(p.corner(), open);
+            p.close(&content);
+            for _ in 0..60 { step(&mut p); }
+            assert_eq!(p.corner(), closed);
+        }
     }
 }
