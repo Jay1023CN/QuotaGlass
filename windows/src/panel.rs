@@ -34,7 +34,6 @@ struct Appearance {
 
 struct ZoomMotion {
     scale: Spring,
-    work: RECT,
     anchor: Anchor,
 }
 
@@ -220,6 +219,7 @@ pub struct Panel {
     /// Pixels in a point of the card: the screen's own scale times how large you made the card.
     scale: f64,
     dpi: f64,
+    work: RECT,
     zoom_motion: Option<ZoomMotion>,
     appearance: Option<Appearance>,
     /// The provider whose detail shows, also while it closes.
@@ -405,7 +405,8 @@ impl Panel {
         let now = Instant::now();
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
-            window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, zoom_motion: None, appearance: None, detail: None, is_open: false,
+            window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, work: screen.work,
+            zoom_motion: None, appearance: None, detail: None, is_open: false,
             stage: Spring::new(content.stage_height(pinned), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, landing_screen: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
@@ -474,8 +475,12 @@ impl Panel {
             content.look.borrow_mut().lit = Some(content.readings[i].id.clone());
         }
         self.follow_light(content, at_once);
+        let opening = self.pinned && !self.is_open && detail.is_some();
         self.is_open = detail.is_some();
         self.detail = detail.or(self.detail);
+        if opening {
+            self.lean(content.stage_height(true) + self.reach(content));
+        }
         if at_once {
             self.extra = Spring::new(self.reach(content), 16.0);
             self.width = Spring::new(self.breadth(content), SPEED);
@@ -625,6 +630,7 @@ impl Panel {
 
     /// Retarget the actual rendered scale, leaving direct drag and monitor-DPI changes immediate.
     pub fn animate_zoom_on(&mut self, screen: &Screen, zoom: f64, content: &Content) {
+        self.work = screen.work;
         if reduce_motion() || self.dpi != screen.scale || self.is_held() {
             self.fit_on(screen, zoom, content);
             return;
@@ -641,10 +647,9 @@ impl Panel {
             self.look((left, top), (width, height), target, true);
         }
         let mut motion = self.zoom_motion.take().unwrap_or_else(|| ZoomMotion {
-            scale: Spring::new(self.scale, 31.0), work: screen.work, anchor: self.anchor,
+            scale: Spring::new(self.scale, 31.0), anchor: self.anchor,
         });
         motion.scale.target = target;
-        motion.work = screen.work;
         self.zoom_motion = Some(motion);
         self.move_on();
     }
@@ -654,10 +659,6 @@ impl Panel {
         if still { motion.scale.settle(); } else { motion.scale.step(seconds); }
         self.set_scale(motion.scale.value);
         self.anchor = motion.anchor;
-        let RECT { left, top, right, bottom } = self.frame();
-        let work = motion.work;
-        self.stand_at((left.min(work.right - (right - left)).max(work.left),
-            top.min(work.bottom - (bottom - top)).max(work.top)));
         let moving = !motion.scale.is_resting();
         if moving {
             self.zoom_motion = Some(motion);
@@ -753,6 +754,7 @@ impl Panel {
                 // Use exactly the geometry shown by the guide. Waiting to rescale
                 // until after the slide can pick the wrong monitor and shift the card again.
                 self.dpi = screen.scale;
+                self.work = screen.work;
                 self.resize(content.zoom_on(&screen, preferred_zoom));
                 self.landing_screen = Some(screen.name());
                 self.slide_to(landing.shift);
@@ -1118,6 +1120,7 @@ impl Panel {
         }
         let is_clock = self.clock_until.is_some();
         let mut moving = is_clock || self.alpha() < 1.0;
+        let zooming = self.zoom_motion.is_some();
         moving |= self.step_zoom(seconds, still);
         moving |= self.appearance.is_some();
         moving |= self.arrange(content, seconds);
@@ -1140,6 +1143,11 @@ impl Panel {
         }
         moving |= !self.extra.is_resting();
         self.extra.step(seconds);
+        // Layout and detail springs can outgrow the frame that fit before the animation.
+        // The drag preview and landing slide own the position until the drop completes.
+        if (self.pinned || zooming) && !self.is_held() && !self.is_carried() {
+            self.keep_inside();
+        }
 
         let since_warning = now.duration_since(self.warned).as_secs_f64();
         let is_warning = !still && !is_clock && !self.low.is_empty() && since_warning < 3.0;
@@ -1478,10 +1486,12 @@ impl Panel {
     }
 
     /// Which corner stays put depends on where the card is. Below, details open under the dials as long as there is room.
-    pub fn lean(&mut self, screen: &Screen, content: &Content) {
+    fn lean(&mut self, height: f64) {
         let glass = self.frame();
-        let from_right = glass.left + glass.right > screen.work.left + screen.work.right;
-        let grows_up = glass.top + self.pixels(content.deepest(content.open_width())) > screen.work.bottom;
+        let from_right = glass.left + glass.right > self.work.left + self.work.right;
+        let below = self.work.bottom - glass.top;
+        let above = glass.bottom - self.work.top;
+        let grows_up = self.pixels(height) > below && above > below;
         self.anchor = Anchor {
             x: if from_right { glass.right } else { glass.left },
             y: if grows_up { glass.bottom } else { glass.top },
@@ -1503,13 +1513,19 @@ impl Panel {
     /// Keep a pinned card on its screen, at the size that was chosen for it.
     pub fn fit_on(&mut self, screen: &Screen, zoom: f64, content: &Content) {
         self.dpi = screen.scale;
+        self.work = screen.work;
         self.resize(content.zoom_on(screen, zoom));
-        let RECT { left, top, right, bottom } = self.frame();
-        let work = screen.work;
-        self.stand_at((left.min(work.right - (right - left)).max(work.left), top.min(work.bottom - (bottom - top)).max(work.top)));
+        self.keep_inside();
         if !self.is_open {
-            self.lean(screen, content);
+            self.lean(content.deepest(content.open_width()));
         }
+    }
+
+    fn keep_inside(&mut self) {
+        let RECT { left, top, right, bottom } = self.frame();
+        let work = self.work;
+        self.stand_at((left.min(work.right - (right - left)).max(work.left),
+            top.min(work.bottom - (bottom - top)).max(work.top)));
     }
 }
 
@@ -1526,6 +1542,53 @@ mod tests {
     fn screen(left: i32, right: i32, bottom: i32, scale: f64) -> Screen {
         let area = RECT { left, top: 0, right, bottom };
         Screen { full: area, work: area, scale, device: [0; 32] }
+    }
+
+    #[test]
+    fn pinned_frames_stay_in_the_work_area_while_growing() {
+        let run = |screen: Screen, count: usize, x, y, change_layout: bool| {
+            let now = crate::when::now();
+            let mut state = crate::refresh::demo(now);
+            state.providers.retain(|p| p.id == "claude" || (count == 2 && p.id == "codex"));
+            state.events.clear();
+            let readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+            assert_eq!(readings.len(), count);
+            let look = RefCell::new(Arrangement::default());
+            let content = Content {
+                readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+                seen: &RefCell::new(HashMap::new()), look: &look, tint: Tinge { clear: 1, mood: Mood::Deep },
+                follows: false, rings_only: false, text_style: Default::default(), ring_colors: &HashMap::new(),
+            };
+            let mut p = Panel::new(std::ptr::null_mut(), true, Anchor { x, y, ..Default::default() }, &screen, 1.0, &content);
+            p.fit_on(&screen, 1.0, &content);
+            let closed = p.frame();
+            if change_layout {
+                look.borrow_mut().choose(Layout::Hero, |_| 0.0);
+                p.move_on();
+            } else {
+                p.toggle(0, &content);
+            }
+            let work = screen.work;
+            for _ in 0..80 {
+                p.last_step = Instant::now() - std::time::Duration::from_millis(30);
+                p.step(&content);
+                let r = p.frame();
+                assert!(r.left >= work.left && r.right <= work.right && r.top >= work.top && r.bottom <= work.bottom);
+            }
+            let r = p.frame();
+            if change_layout {
+                assert!(r.right - r.left > closed.right - closed.left);
+            } else {
+                assert!(r.bottom - r.top > closed.bottom - closed.top);
+                if closed.top + r.bottom - r.top <= work.bottom {
+                    assert_eq!(r.top, closed.top);
+                }
+            }
+        };
+        run(screen(0, 1920, 984, 2.0), 1, 100, 160, false);
+        run(screen(0, 1280, 648, 1.5), 1, 100, 100, false);
+        run(screen(0, 1920, 984, 2.0), 2, 100, 160, false);
+        run(screen(-1080, 0, 1824, 2.0), 2, -900, 200, true);
     }
 
     #[test]

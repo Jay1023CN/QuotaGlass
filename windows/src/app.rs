@@ -1266,10 +1266,6 @@ impl App {
     fn toggle(&mut self, window: HWND, dial: usize) {
         let content = content!(self);
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window) else { return };
-        if p.pinned && !p.is_open() {
-            // Now is the time to see on which side there is room.
-            p.lean(&system::screen_at(corner(p.frame())), &content);
-        }
         p.toggle(dial, &content);
         self.save();
         self.keep_open();
