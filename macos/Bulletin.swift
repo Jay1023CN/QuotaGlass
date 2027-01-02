@@ -60,9 +60,10 @@ private final class SealView: NSView {
         guard isMoving else { return }
         age += seconds
         if seal == .busy, let arrived {
-            if share == nil { share = Spring(0, speed: 14) }
-            share?.target = max(share?.target ?? 0, min(1, arrived))
-            share?.step(seconds)
+            var next = share ?? Spring(0, speed: 14)
+            next.target = max(next.target, min(1, arrived))
+            next.step(seconds)
+            share = next
         }
         needsDisplay = true
     }
