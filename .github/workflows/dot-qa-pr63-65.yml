@@ -1,0 +1,25 @@
+name: QuotaGlass independent Windows regression audit 63-65
+on:
+  push:
+    branches: ['dot-qa/pr63-65-20270102']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [baseline, pr63, pr64, pr65]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact commit and test synthetic data
+        shell: pwsh
+        env:
+          AUDIT_CASE: ${{ matrix.case }}
+          QUOTAGLASS_DISABLE_CODEX_RPC: "1"
+          GIT_TERMINAL_PROMPT: "0"
+        run: ./.github/qa-pr63-65/run.ps1
