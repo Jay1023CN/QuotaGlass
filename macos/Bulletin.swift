@@ -86,6 +86,8 @@ private final class SealView: NSView {
     override func draw(_ dirty: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let middle = NSPoint(x: bounds.midX, y: bounds.midY)
+        // Shadows are measured in the screen's own pixels.
+        let fine = window?.backingScaleFactor ?? 2
         func mark(_ index: Int, _ from: Double, _ to: Double, _ width: Double) -> NSBezierPath {
             let angle = Double(index) / Double(Sheet.marks) * 2 * .pi, path = NSBezierPath()
             path.move(to: NSPoint(x: middle.x + sin(angle) * from, y: middle.y - cos(angle) * from))
@@ -104,14 +106,14 @@ private final class SealView: NSView {
             guard on > 0 else { continue }
             let color = tint(index)
             context.saveGState()
-            context.setShadow(offset: .zero, blur: 11, color: color.withAlphaComponent(0.85 * on).cgColor)
+            context.setShadow(offset: .zero, blur: 12 * fine, color: color.withAlphaComponent(0.85 * on).cgColor)
             color.paler(0.06 + 0.2 * min(1, leap)).withAlphaComponent(on).setStroke()
             mark(index, inner, outer, 2.6 + 0.3 * min(1, leap)).stroke()
             context.restoreGState()
         }
         // The sign in the middle is written rather than shown.
         let passed = isStill ? 1 : min(1, max(0, (age - 0.38) / 0.5)), written = 1 - pow(1 - passed, 4)
-        context.setShadow(offset: .zero, blur: 9, color: NSColor.paper.withAlphaComponent(0.5).cgColor)
+        context.setShadow(offset: .zero, blur: 9 * fine, color: NSColor.paper.withAlphaComponent(0.5).cgColor)
         NSColor.paper.setStroke()
         func write(_ points: [(Double, Double)], _ share: Double, width: Double = 4.7) {
             guard share > 0 else { return }
@@ -152,10 +154,10 @@ private final class SealView: NSView {
 /// One of the ring's marks, lying beside the notes.
 private final class MarkView: NSView {
     init(_ color: NSColor, at middle: NSPoint) {
-        super.init(frame: NSRect(x: middle.x - 1.4, y: middle.y - 6, width: 2.8, height: 12))
+        super.init(frame: NSRect(x: middle.x - 1.5, y: middle.y - 6, width: 3, height: 12))
         wantsLayer = true
-        layer?.backgroundColor = color.paler(0.12).cgColor
-        layer?.cornerRadius = 1.4
+        layer?.backgroundColor = color.paler(0.06).cgColor
+        layer?.cornerRadius = 1.5
         layer?.shadowColor = color.cgColor
         layer?.shadowOpacity = 0.9
         layer?.shadowRadius = 3.5
@@ -163,6 +165,14 @@ private final class MarkView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// With a mouse the system wants a scroller that takes up room beside the text. This one always lies over the edge.
+private final class NotesScroll: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
 }
 
 /// Keeps what a push button does for the keyboard and for VoiceOver, with the look of the sheet.
@@ -277,7 +287,7 @@ private final class SheetPage: PaneView {
     override var mouseDownCanMoveWindow: Bool { true }
     private(set) var height = 0.0
     private(set) var buttons: [SheetButton] = []
-    private let scroll = NSScrollView(), sight = PaneView(), fade = CAGradientLayer()
+    private let scroll = NotesScroll(), sight = PaneView(), fade = CAGradientLayer()
     private var observation: NSObjectProtocol?
     private var unseen = 0.0
     private let notes = NSTextView(frame: .zero)
@@ -417,8 +427,6 @@ private final class SheetPage: PaneView {
         scroll.verticalScrollElasticity = unseen > 0 ? .allowed : .none
         scroll.verticalScroller?.knobStyle = .light
         notes.frame = NSRect(x: 0, y: 0, width: area.width, height: whole)
-        // A mouse gets a scroller that takes up room. The text has enough beside it.
-        notes.autoresizingMask = [.width]
         scroll.horizontalScrollElasticity = .none
         scroll.documentView = notes
         sight.addSubview(scroll)
@@ -642,7 +650,7 @@ final class UpdateDialog: NSObject, NSWindowDelegate {
         let share = turn.value
         leaving?.alphaValue = max(0, 1 - share * 3.5)
         if let page {
-            let clear = min(1, max(0, (share - 0.25) / 0.7))
+            let clear = min(1, max(0, (share - 0.4) / 0.58))
             page.alphaValue = clear
             page.setFrameOrigin(NSPoint(x: 0, y: 8 * (1 - clear)))
             page.fit(tall.rounded())
