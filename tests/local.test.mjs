@@ -400,6 +400,39 @@ test('claude-status recovers from missing/future observedAt, malformed cache, an
  assert.ok(saved.observedAt<=Date.now()+1000);
 });
 
+test('Claude refresh ignores malformed cached windows before comparing source timestamps', t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-claude-refresh-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const now=Date.now(),reset=now+3600000;
+ const write=(name,value)=>fs.writeFileSync(path.join(home,name),JSON.stringify(value));
+ const refresh=()=>{
+  const env={HOME:home,USERPROFILE:home,CLAUDE_CONFIG_DIR:home,QUOTAGLASS_DATA_DIR:home,
+   QUOTAGLASS_DISABLE_CODEX_RPC:'1',QUOTAGLASS_DISABLE_RESET_FEED:'1',PATH:''};
+  const run=spawnSync(process.execPath,[fileURLToPath(new URL('../src/refresh.mjs',import.meta.url))],{env,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  const claude=JSON.parse(run.stdout).providers.find(p=>p.id==='claude');
+  return [claude.status,claude.windows.map(w=>[w.label,w.remaining])];
+ };
+ write('usage-status.json',{_received_at_ts:(now-5000)/1000,rate_limits:{five_hour:{used_percentage:35,resets_at:reset/1000}}});
+ const short={id:'claude:five_hour',label:'5h',durationMinutes:300,observedAt:now,resetAt:reset,used:0,remaining:100};
+ const week={...short,id:'claude:seven_day',label:'7d',durationMinutes:10080,used:100,remaining:0};
+ const bad={...short,used:'0'};
+ write('claude-status.json',{windows:[bad]});
+ assert.deepEqual(refresh(),['live',[['5h',65]]]);
+ // A previous refresh may have already copied a bad reading to state.json.
+ write('state.json',{providers:[{id:'claude',windows:[bad]}]});
+ write('claude-status.json',{windows:[{...short,remaining:50}]});
+ assert.deepEqual(refresh(),['live',[['5h',65]]]);
+ write('claude-status.json',{windows:[{...short,resetAt:{toString:null}},week]});
+ assert.deepEqual(refresh(),['live',[['7d',0]]]);
+ write('claude-status.json',{windows:[short,week]});
+ assert.deepEqual(refresh(),['live',[['5h',100],['7d',0]]]);
+ fs.unlinkSync(path.join(home,'usage-status.json'));
+ write('state.json',{providers:[{id:'claude',windows:'corrupted'}]});
+ write('claude-status.json',{windows:[null,{...week,observedAt:String(now)}]});
+ assert.deepEqual(refresh(),['unavailable',[]]);
+});
+
 test('late Antigravity desktop response cannot overwrite or display a superseded attempt and future orphan lock recovers', t=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-agy-late-'));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));

@@ -3,6 +3,14 @@ export const HOUR=3600000;
 const DAY=24*HOUR;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
+// Cached readings bypass windowOf. Check them before comparing source timestamps.
+export function validCachedReading(w,now,clockSkew=0){
+ return typeof w?.id==='string'&&w.id.length>0&&typeof w.label==='string'&&w.label.length>0&&
+  finite(w.used)&&w.used>=0&&w.used<=100&&finite(w.remaining)&&w.remaining>=0&&w.remaining<=100&&
+  Math.abs(w.remaining-(100-w.used))<1e-9&&
+  finite(w.resetAt)&&w.resetAt>now&&!w.resetUnknown&&
+  finite(w.observedAt)&&w.observedAt>0&&w.observedAt<=now+clockSkew;
+}
 export function budgetPercent(value) {
  if(!finite(value))return "—";
  const tenths=Math.round(Math.max(0,value)*10);
@@ -142,7 +150,8 @@ export function enrichProviders(providers,previous,history,now){return providers
   p={...p,primaryObservedAt:old.primaryObservedAt,windows:[],status:'unavailable'};
   what=p;
  }
- let kept=old?.windows?.filter(w=>w.resetAt>now&&w.observedAt<=now+60000);
+ let kept=Array.isArray(old?.windows)?old.windows.filter(w=>p.id==='claude'?
+  validCachedReading(w,now,60000):w.resetAt>now&&w.observedAt<=now+60000):[];
  if(anti)kept=primaryAntigravityWindows(kept);
  // Gemini's reader owns its permission, observation, and cache lifecycle.
  if(p.id!=='gemini'&&kept?.length&&newest(kept)>Math.max(newest(p.windows),anti?(p.primaryObservedAt??0):0)){
