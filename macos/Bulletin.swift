@@ -290,7 +290,7 @@ private final class SheetPage: PaneView {
     private(set) var buttons: [SheetButton] = []
     private let scroll = NSScrollView(), sight = PaneView(), fade = CAGradientLayer()
     private var observation: NSObjectProtocol?
-    private var hidden = 0.0
+    private var unseen = 0.0
     let notes = NotesView(frame: .zero)
 
     static func with(_ bulletin: Bulletin, limit: Double) -> SheetPage {
@@ -399,20 +399,20 @@ private final class SheetPage: PaneView {
         well.layer?.borderColor = NSColor.paper.withAlphaComponent(0.13).cgColor
         addSubview(well)
 
-        hidden = whole - shown
+        unseen = whole - shown
         sight.frame = area
         scroll.frame = sight.bounds
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.scrollerStyle = .overlay
-        scroll.hasVerticalScroller = hidden > 0
-        scroll.verticalScrollElasticity = hidden > 0 ? .allowed : .none
+        scroll.hasVerticalScroller = unseen > 0
+        scroll.verticalScrollElasticity = unseen > 0 ? .allowed : .none
         scroll.verticalScroller?.knobStyle = .light
         notes.frame = NSRect(x: 0, y: 0, width: area.width, height: whole)
         scroll.documentView = notes
         sight.addSubview(scroll)
         addSubview(sight)
-        if hidden > 0 {
+        if unseen > 0 {
             // Notes fade out toward an edge that has more behind it.
             sight.wantsLayer = true
             fade.frame = sight.bounds
@@ -433,7 +433,7 @@ private final class SheetPage: PaneView {
         func clear(_ more: Double) -> CGColor { NSColor.ink.withAlphaComponent(1 - min(1, max(0, more / 18))).cgColor }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fade.colors = [clear(at), NSColor.ink.cgColor, NSColor.ink.cgColor, clear(hidden - at)]
+        fade.colors = [clear(at), NSColor.ink.cgColor, NSColor.ink.cgColor, clear(unseen - at)]
         fade.locations = [0, NSNumber(value: reach), NSNumber(value: 1 - reach), 1]
         CATransaction.commit()
     }
