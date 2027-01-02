@@ -31,7 +31,7 @@ pub fn suggestion<'a>(current: &Provider, providers: &'a [Provider], omit: &str,
     let score=|p: &Provider| p.windows.iter().map(|w| w.remaining).fold(100.0,f64::min);
     providers.iter().filter(|p|
         p.id != current.id && p.id != omit && p.status=="live" && !p.windows.is_empty() &&
-        (p.id!="antigravity" || [300,10080].into_iter().all(|n|p.windows.iter().any(|w|w.duration_minutes==Some(n)))) &&
+        (!matches!(p.id.as_str(), "antigravity" | "gemini") || [300,10080].into_iter().all(|n|p.windows.iter().any(|w|w.duration_minutes==Some(n)))) &&
         p.windows.iter().all(|w| fresh(w,now) && !w.reset_unknown && w.remaining >= 40.0 && !depleting(w,now,false)))
         .max_by(|a,b| score(a).total_cmp(&score(b)).then_with(|| b.id.cmp(&a.id)))
         .map(|p| p.id.as_str())
@@ -99,6 +99,21 @@ mod tests {
         other[1].windows[1].observed_at-=15.0*MINUTE;
         other[0].windows[0].reset_unknown=true;
         assert_eq!(suggestion(&source,&other,"",NOW),None);
+    }
+    #[test]
+    fn gemini_recommendation_requires_both_healthy_cycles() {
+        let source=provider("codex",&[15.0]);
+        let only_weekly=provider("gemini",&[70.0]);
+        assert_eq!(suggestion(&source,&[only_weekly],"",NOW),None);
+        let mut only_short=provider("gemini",&[70.0]);
+        only_short.windows[0].duration_minutes=Some(300);
+        assert_eq!(suggestion(&source,&[only_short],"",NOW),None);
+        let duplicate_weekly=provider("gemini",&[80.0,70.0]);
+        assert_eq!(suggestion(&source,&[duplicate_weekly],"",NOW),None);
+        let mut complete=provider("gemini",&[70.0,40.0]);
+        complete.windows[0].duration_minutes=Some(300);
+        assert_eq!(suggestion(&source,&[complete.clone()],"",NOW),Some("gemini"));
+        assert_eq!(suggestion(&source,&[complete],"gemini",NOW),None);
     }
     #[test]
     fn trusted_predictions_require_current_cycle_and_are_not_cost() {

@@ -114,7 +114,9 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
         }
     }
 
-    let (baseline, events) = detect_events(&providers, Some(&feeds), previous.baseline.as_ref(), &previous.events, now);
+    let has_gemini = providers.iter().any(|p| p.id == "gemini" && !p.windows.is_empty());
+    let kept_events: Vec<Event> = previous.events.into_iter().filter(|e| has_gemini || e.provider != "gemini").collect();
+    let (baseline, events) = detect_events(&providers, Some(&feeds), previous.baseline.as_ref(), &kept_events, now);
     for p in &mut providers {
         let feed = feeds.get(&p.id);
         let card = feed.and_then(|f| f.card.as_ref());
@@ -501,5 +503,71 @@ mod tests {
         let next = assemble(week(43.0, None, now + HOUR), Some(read), &[], now + HOUR);
         assert_eq!(known(&next), Some(now + 60.0 * HOUR));
         assert_eq!(known(&assemble(week(1.0, None, now + 2.0 * HOUR), Some(next), &[], now + 2.0 * HOUR)), None);
+    }
+
+    #[test]
+    fn disabled_or_expired_gemini_clears_baseline_and_events_without_false_refill() {
+        let now = 1_798_170_000_000.0;
+        let gemini_at = |short_used: f64, weekly_used: f64, at: f64, short_reset: f64, weekly_reset: f64| {
+            provider("gemini", "live", vec![
+                Quota::new("gemini:300".into(), "5h", Some(short_used), Some(short_reset), Some(300), at).unwrap(),
+                Quota::new("gemini:10080".into(), "7d", Some(weekly_used), Some(weekly_reset), Some(10080), at).unwrap(),
+            ])
+        };
+        let codex = |at: f64| provider("codex", "live", vec![
+            Quota::new("codex:10080".into(), "7d", Some(20.0), Some(at + 72.0 * HOUR), Some(10080), at).unwrap(),
+        ]);
+
+        let initial = assemble(
+            Readings { providers: vec![codex(now), gemini_at(20.0, 70.0, now, now + 2.0 * HOUR, now + 96.0 * HOUR)], feeds: Feeds::new() },
+            None, &[], now,
+        );
+        assert!(initial.baseline.as_ref().unwrap().contains_key("gemini"));
+
+        // Dropping to 14% remaining on Gemini records a low-quota event while Gemini is active.
+        let t1 = now + MINUTE;
+        let warned = assemble(
+            Readings { providers: vec![codex(t1), gemini_at(20.0, 86.0, t1, now + 2.0 * HOUR, now + 96.0 * HOUR)], feeds: Feeds::new() },
+            Some(initial), &[], t1,
+        );
+        assert!(warned.events.iter().any(|e| e.provider == "gemini" && e.kind == "low"));
+
+        // While cached Gemini still has an open window (e.g. minimized to tray), baseline and event stay intact.
+        let t2 = now + 2.0 * MINUTE;
+        let cached = sources::cached_gemini(&warned.providers[1], t2);
+        let kept = assemble(
+            Readings { providers: vec![codex(t2), cached], feeds: Feeds::new() },
+            Some(warned.clone()), &[], t2,
+        );
+        assert!(kept.baseline.as_ref().unwrap().contains_key("gemini"));
+        assert!(kept.events.iter().any(|e| e.provider == "gemini"));
+
+        // Case 1: Gemini absent from providers (uninstalled/disabled) clears Gemini baseline and events,
+        // and reconnecting later with 99% remaining never fabricates a refill notice from stale history.
+        let t3 = now + 3.0 * MINUTE;
+        let disabled = assemble(
+            Readings { providers: vec![codex(t3)], feeds: Feeds::new() },
+            Some(warned.clone()), &[], t3,
+        );
+        assert!(!disabled.baseline.as_ref().unwrap().contains_key("gemini"));
+        assert!(!disabled.events.iter().any(|e| e.provider == "gemini"));
+
+        let t4 = now + 4.0 * MINUTE;
+        let reconnected = assemble(
+            Readings { providers: vec![codex(t4), gemini_at(5.0, 1.0, t4, t4 + 4.0 * HOUR, now + 96.0 * HOUR)], feeds: Feeds::new() },
+            Some(disabled), &[], t4,
+        );
+        assert!(!reconnected.events.iter().any(|e| e.provider == "gemini"));
+
+        // Case 2: All cached Gemini windows expired (empty windows) also clears Gemini baseline and events.
+        let after_expiry = now + 97.0 * HOUR;
+        let expired_cache = sources::cached_gemini(&warned.providers[1], after_expiry);
+        assert!(expired_cache.windows.is_empty());
+        let expired_state = assemble(
+            Readings { providers: vec![codex(after_expiry), expired_cache], feeds: Feeds::new() },
+            Some(warned), &[], after_expiry,
+        );
+        assert!(!expired_state.baseline.as_ref().unwrap().contains_key("gemini"));
+        assert!(!expired_state.events.iter().any(|e| e.provider == "gemini"));
     }
 }
