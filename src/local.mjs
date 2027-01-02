@@ -3,7 +3,7 @@ import {primaryAntigravityWindows,antigravityQuotaResponse} from './antigravity-
 import {desktopPause,desktopQuota} from './antigravity.mjs';
 import {readCodexAccount,accountBanked} from './codex.mjs';
 import {randomUUID} from 'node:crypto';
-import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';import {readJSON,atomicJSON,dataDir,parseCodex,parseBanked,parseAntigravity,parseClaude,parseUsageStatus,recentCodexHistory} from './adapters.mjs';
+import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs,validCachedReading} from './core.mjs';import {readJSON,atomicJSON,dataDir,parseCodex,parseBanked,parseAntigravity,parseClaude,parseUsageStatus,recentCodexHistory} from './adapters.mjs';
 const home=os.homedir();
 // Chromium Simple Cache filenames are the low 64 bits of the cache key hash.
 // Look up only the active organization's quota entries, without scanning the cache.
@@ -132,7 +132,8 @@ export async function readProviders(now=Date.now(),recent=recentCodexHistory(now
   for(const source of candidates){
    const rows=Array.isArray(source)?source:source?.windows;
    if(!Array.isArray(rows))continue;
-   const valid=rows.filter(w=>w?.resetAt>now&&w.observedAt>0&&w.observedAt<=now+60000);
+   const valid=rows.filter(w=>id==='claude'?validCachedReading(w,now,60000):
+    w?.resetAt>now&&w.observedAt>0&&w.observedAt<=now+60000);
    let updated=valid.reduce((t,w)=>Math.max(t,w.observedAt),0);
    if(id==='antigravity'&&Number.isFinite(source?.observedAt)&&source.observedAt>0&&source.observedAt<=now+60000)
     updated=Math.max(updated,source.observedAt);
