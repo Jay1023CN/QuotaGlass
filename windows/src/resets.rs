@@ -404,9 +404,15 @@ pub fn detect_events(
     now: f64,
 ) -> (Baselines, Vec<Event>) {
     let mut next = baseline.cloned().unwrap_or_default();
+    if !providers.iter().any(|p| p.id == "gemini" && !p.windows.is_empty()) {
+        next.remove("gemini");
+    }
     let mut found: Vec<Event> = Vec::new();
 
     for p in providers {
+        if p.id == "gemini" && p.windows.is_empty() {
+            continue;
+        }
         let old = baseline.and_then(|b| b.get(&p.id));
         let current = next.entry(p.id.clone()).or_default();
         if p.id=="antigravity" && p.primary_observed_at.is_some() {
