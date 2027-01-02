@@ -3,7 +3,30 @@ const home=os.homedir();
 export function dataDir(){return process.env.QUOTAGLASS_DATA_DIR|| (process.platform==='win32'?path.join(process.env.LOCALAPPDATA||home,'QuotaGlass'):process.platform==='darwin'?path.join(home,'Library','Application Support','QuotaGlass'):path.join(home,'.local','share','quotaglass'));}
 export function atomicJSON(p,o){fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});const tmp=`${p}.${process.pid}.${Date.now()}.tmp`;const json=JSON.stringify(o);fs.writeFileSync(tmp,json,{mode:0o600});fs.renameSync(tmp,p);return json;}
 export function readJSON(p,fallback=null){try{return JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''))}catch{return fallback;}}
-export function parseCodex(raw,at=Date.now()){const r=raw?.rateLimitsByLimitId?.codex??raw?.rateLimits;return ['primary','secondary'].map(k=>{const w=r?.[k];if(!w)return null;const n=w.windowDurationMins;return windowOf({id:`codex:${n??k}`,label:n===300?'5h':n===10080?'7d':n?`${n}m`:k,used:w.usedPercent,reset:w.resetsAt,duration:n,at});}).filter(Boolean);}
+export function uniqueCodexWindows(rows){
+ const unique=new Map(),ambiguous=new Set();
+ for(const w of rows){
+  const old=unique.get(w.id);
+  if(old&&(old.used!==w.used||old.resetAt!==w.resetAt))ambiguous.add(w.id);
+  else unique.set(w.id,w);
+ }
+ return [...unique.values()].filter(w=>!ambiguous.has(w.id));
+}
+export function parseCodex(raw,at=Date.now(),accept=()=>true){
+ // An explicit pool map is authoritative, even if it contains no Codex entry.
+ const byId=raw?.rateLimitsByLimitId;
+ const limits=byId==null?raw?.rateLimits:byId.codex;
+ if(!plain(limits)||(limits.limitId!=null&&limits.limitId!=='codex'))return [];
+ const rows=['primary','secondary'].map(k=>{
+  const w=limits[k];
+  if(!w)return null;
+  const n=w.windowDurationMins;
+  // Only missing or null durations may use the legacy slot name.
+  if(n!=null&&(!Number.isSafeInteger(n)||n<=0))return null;
+  return windowOf({id:`codex:${n??k}`,label:n===300?'5h':n===10080?'7d':n?`${n}m`:k,used:w.usedPercent,reset:w.resetsAt,duration:n,at});
+ });
+ return uniqueCodexWindows(rows.filter(w=>w&&accept(w)));
+}
 export function parseBanked(raw){const c=raw?.rateLimitResetCredits;if(!c||!Number.isInteger(c.availableCount)||c.availableCount<0)return null;return{availableCount:c.availableCount,details:Array.isArray(c.credits)?c.credits.filter(x=>x?.status==='available'&&x.resetType==='codexRateLimits').map(x=>({expiresAt:epochMs(x.expiresAt)})):null};}
 export function parseClaude(obj,at=Date.now()){return Object.entries({five_hour:[300,'5h'],seven_day:[10080,'7d']}).map(([k,[n,label]])=>{const w=obj?.rate_limits?.[k];if(!w)return null;return windowOf({id:`claude:${k}`,label,used:w.used_percentage,reset:w.resets_at,duration:n,at});}).filter(Boolean);}
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -120,12 +143,18 @@ export function recentCodexHistory(now=Date.now(),root=path.join(process.env.COD
     let e;try{e=JSON.parse(line.toString())}catch{continue}
     const t=Date.parse(e?.timestamp),r=e?.payload?.rate_limits;
     if(e?.type!=='event_msg'||e.payload?.type!=='token_count'||!Number.isFinite(t)||t<cutoff||t>now||r?.limit_id!=='codex')continue;
+    const slots=[];
     for(const w of [r.primary,r.secondary]){
      const n=w?.window_minutes;
-     if(!Number.isInteger(n)||n<=0)continue;
+     if(!Number.isSafeInteger(n)||n<=0)continue;
      const q=windowOf({id:`codex:${n}`,label:n===10080?'7d':n===300?'5h':`${n}m`,used:w.used_percent,reset:w.resets_at,duration:n,at:t});
-     if(q)out.push(q);
+     if(q)slots.push(q);
     }
+    // Reconcile only this event. Keep expired history unless it competes with a live slot.
+    if(slots.length===2&&slots[0].id===slots[1].id){
+     const open=slots.filter(q=>q.resetAt>now);
+     out.push(...uniqueCodexWindows(open.length?open:slots));
+    }else out.push(...slots);
    }
   }catch{}finally{if(fd!==undefined)fs.closeSync(fd);}
  }

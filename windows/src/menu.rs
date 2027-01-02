@@ -407,8 +407,21 @@ impl Navigation {
         self.stack.last_mut().unwrap().scroll = scroll.min(page.last_scroll(room));
     }
     fn scroll(&mut self, steps: i32, height: f64) {
-        let max = self.current().last_scroll(self.current().room(height));
-        let next = self.current().row_start((self.cursor().scroll as i32 + steps).clamp(0, max as i32) as usize);
+        let page = self.current();
+        if page.items.is_empty() { return; }
+        let max = page.row_start(page.last_scroll(page.room(height)));
+        let mut next = self.cursor().scroll.min(max);
+        // A row of swatches can contain more items than one wheel step.
+        for _ in 0..steps.unsigned_abs() {
+            if steps < 0 {
+                if next == 0 { break; }
+                next = page.row_start(next - 1);
+            } else {
+                if next == max { break; }
+                next += 1;
+                while next < max && page.items[next].tile.is_some_and(|t| t.column > 0) { next += 1; }
+            }
+        }
         if next != self.cursor().scroll {
             let current = self.stack.last_mut().unwrap();
             current.scroll = next;
@@ -1809,6 +1822,30 @@ mod tests {
                 assert!(picture.pixels == paint(&nav, p, &mut typeface, light, &look, &base).pixels, "{scale}, step {i}");
             }
         }
+    }
+
+    #[test]
+    fn wheel_crosses_a_wide_tile_row_in_both_directions() {
+        let mut items = (0..3).map(|i| action("设置", i, true)).collect::<Vec<_>>();
+        items.extend((0..5).map(|column| Item {
+            tile: Some(Tile { column, columns: 5, height: 54.0, art: Art::Glass }),
+            ..action("背景", 40 + column as u32, true)
+        }));
+        items.extend((0..6).map(|i| action("设置", 50 + i, true)));
+        items.push(action("退出 QuotaGlass", 9, true));
+        let mut nav = Navigation::new(vec![page(items)]);
+        let height = 160.0;
+        nav.scroll(3, height);
+        assert_eq!(nav.cursor().scroll, 3);
+        nav.scroll(3, height);
+        assert_eq!(nav.cursor().scroll, 10);
+        nav.scroll(-3, height);
+        assert_eq!(nav.cursor().scroll, 3);
+        for _ in 0..5 { nav.scroll(3, height); }
+        let visible = nav.current().shown(nav.cursor().scroll, nav.current().room(height));
+        assert_eq!(visible.last().unwrap().0, nav.current().items.len() - 1);
+        for _ in 0..5 { nav.scroll(-3, height); }
+        assert_eq!(nav.cursor().scroll, 0);
     }
 
     #[test]

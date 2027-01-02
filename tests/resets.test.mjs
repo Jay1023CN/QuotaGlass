@@ -31,6 +31,18 @@ test('scheduled short reset is quiet, scheduled weekly reset is not', () => {
   assert.deepEqual(kinds(provider('claude', [w('7d', 10080, 100, 168)]), weekly), ['natural']);
 });
 
+test('a weekly reset does not swallow a simultaneous short-window alert', () => {
+  for (const [left, kind] of [[0,'empty'],[10,'low']]) {
+    const before = start(provider('codex', [w('7d',10080,40,0), w('5h',300,20,2)]));
+    const providers = [provider('codex', [w('7d',10080,100,168), w('5h',300,left,2)])];
+    const after = detectEvents({...before, providers, now});
+    assert.deepEqual(after.events.map(e=>e.kind), ['natural',kind]);
+    assert.equal(after.events[1].windowId, '5h');
+    const again = detectEvents({...after, providers, now:now+60000});
+    assert.deepEqual(again.events, after.events);
+  }
+});
+
 test('reset credits: added, then used', () => {
   const at = (remaining, count) => provider('codex', [w('7d', 10080, remaining, 50)], { banked: { availableCount: count } });
   assert.deepEqual(kinds(at(20, 2), start(at(20, 1))), ['card-added']);

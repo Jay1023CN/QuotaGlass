@@ -145,7 +145,7 @@ export async function readProviders(now=Date.now(),recent=recentCodexHistory(now
   return {id,name,status,windows,...(id==='antigravity'&&time?{primaryObservedAt:time}:{})};
  }
  const logs=[...new Map(recent.filter(w=>w.observedAt===latest).map(w=>[w.id,w])).values()];
- const manual=parseCodex(codex,epochMs(codex?.observedAt));
+ const manual=parseCodex(codex,epochMs(codex?.observedAt),w=>w.resetAt>now);
  const local=select('codex','Codex',logs,manual);
  const localAt=local.windows.reduce((t,w)=>Math.max(t,w.observedAt),0);
  const [desktop,claude,antigravity]=await Promise.all([

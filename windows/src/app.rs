@@ -1229,7 +1229,12 @@ impl App {
         // A card that was carried still slides to where it lines up.
         if self.pinned.as_ref().is_some_and(|p| !p.is_carried()) {
             self.layer_pinned();
-            self.settle_pinned();
+            // A click may change how a detail opens, but it never moves the saved card.
+            if is_stretched {
+                self.settle_pinned();
+            } else {
+                self.look_behind_pinned();
+            }
         }
         self.laid_out();
         self.keep_open();
@@ -1266,10 +1271,6 @@ impl App {
     fn toggle(&mut self, window: HWND, dial: usize) {
         let content = content!(self);
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.window == window) else { return };
-        if p.pinned && !p.is_open() {
-            // Now is the time to see on which side there is room.
-            p.lean(&system::screen_at(corner(p.frame())), &content);
-        }
         p.toggle(dial, &content);
         self.save();
         self.keep_open();

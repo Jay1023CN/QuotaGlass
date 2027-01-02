@@ -330,16 +330,17 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
         if(old.schedulePrecision&&old.schedulePrecision!=='unknown') add('schedule-cancelled', { resetAt: old.scheduled, schedulePrecision:old.schedulePrecision, ...budget });
         delete current.scheduled; delete current.schedulePrecision;
       }
+    }
 
-      if (live) {
-        const risks = p.windows.filter(x => old.windows[x.id] && planningRisk(p,x,now)>lastRisk(x));
-        const highest=Math.max(0,...risks.map(x=>planningRisk(p,x,now)));
-        const x=longest(risks.filter(x=>planningRisk(p,x,now)===highest));
-        if (x) add(highest===3?'empty':highest===2?'low':'depleting', {
-          durationMinutes:x.durationMinutes,windowId:x.id,windowResetAt:x.resetAt,left:x.remaining,resetAt:x.resetAt,
-          runsOutAt:depleting(x,now)?x.plan.eta:null
-        });
-      }
+    // A refill in one window must not consume another window's warning.
+    if (live && old) {
+      const risks = p.windows.filter(x => !risen.includes(x) && old.windows[x.id] && planningRisk(p,x,now)>lastRisk(x));
+      const highest=Math.max(0,...risks.map(x=>planningRisk(p,x,now)));
+      const x=longest(risks.filter(x=>planningRisk(p,x,now)===highest));
+      if (x) add(highest===3?'empty':highest===2?'low':'depleting', {
+        durationMinutes:x.durationMinutes,windowId:x.id,windowResetAt:x.resetAt,left:x.remaining,resetAt:x.resetAt,
+        runsOutAt:depleting(x,now)?x.plan.eta:null
+      });
     }
 
     // Only account-confirmed, fresh held credit expires proactively. Public news remains in detail.

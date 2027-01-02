@@ -217,6 +217,43 @@ test('Codex tails ignore partial lines and non-quota text', async t=>{
  }
 });
 
+test('Codex tails reconcile duplicate slots within each token_count before building history', async t=>{
+ const {recentCodexHistory}=await import('../src/adapters.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'quota-tail-pair-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const now=Date.now(),dir=path.join(root,...new Date(now).toISOString().slice(0,10).split('-'));
+ fs.mkdirSync(dir,{recursive:true});
+ const file=path.join(dir,'pair.jsonl');
+ const slot=(used,until=60000,minutes=300)=>({window_minutes:minutes,used_percent:used,resets_at:now+until});
+ const event=(primary,secondary,at=now)=>JSON.stringify({type:'event_msg',timestamp:new Date(at).toISOString(),
+  payload:{type:'token_count',rate_limits:{limit_id:'codex',primary,secondary}}});
+ const read=(...lines)=>{
+  fs.writeFileSync(file,lines.join('\n'));
+  return recentCodexHistory(now,root).map(w=>[w.observedAt,w.id,w.used]);
+ };
+ const one=[[now,'codex:300',25]];
+ // Insert the literal after serialization so JSON.stringify cannot turn 300.0 into 300.
+ const raw=(minutes,other)=>event(slot(99,60000,'DURATION'),other).replace('"DURATION"',minutes);
+ assert.deepEqual(read(raw('300.0',slot(0))),[]);
+ assert.deepEqual(read(raw('300.0')),[[now,'codex:300',99]]);
+ for(const invalid of ['9007199254740992','300.5','0','-300','null','"300"']){
+  assert.deepEqual(read(raw(invalid,slot(25))),one);
+ }
+ assert.deepEqual(read(raw('9007199254740991')),[[now,'codex:9007199254740991',99]]);
+ for(const [a,b] of [[slot(0),slot(99)],[slot(25),slot(25,90000)]]){
+  assert.deepEqual(read(event(a,b)),[]);
+  assert.deepEqual(read(event(b,a)),[]);
+ }
+ assert.deepEqual(read(event(slot(25),slot(25))),one);
+ for(const expired of [slot(99,-1),slot(99,0)]){
+  assert.deepEqual(read(event(expired,slot(25))),one);
+  assert.deepEqual(read(event(slot(25),expired)),one);
+ }
+ assert.deepEqual(read(event(slot(25),slot(99,-1,10080))),[...one,[now,'codex:10080',99]]);
+ assert.deepEqual(read(event(slot(10),slot(20,60000,10080),now-1000),event(slot(25),slot(25))),
+  [[now-1000,'codex:300',10],[now-1000,'codex:10080',20],...one]);
+});
+
 test('malformed optional usage group does not prevent the refresh from publishing other quotas', t=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-malformed-'));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readGemini} from '../src/gemini.mjs';
-import {enrichProviders} from '../src/core.mjs';
+import {dailyPace,enrichProviders} from '../src/core.mjs';
 import {strategyAdvice} from '../src/advice.mjs';
 import {detectEvents} from '../src/resets.mjs';
 
@@ -18,6 +18,29 @@ test('official Mac Chinese usage page yields independent Gemini cycles, never cr
   ['gemini:7d',10080,99,local(2027,1,3,22,26),now]
  ]);
  assert.ok(p.windows.every(w=>!Object.hasOwn(w,'group')));
+});
+test('a corrected weekly balance within one Gemini minute resets the daily reserve once',()=>{
+ const sample=(left,at,old)=>{
+  const lines=fixture.slice();
+  lines[5]='已使用 '+(100-left)+'%';
+  const p=read(lines,at,old);
+  assert.equal(p.status,'live');
+  const week=p.windows.find(w=>w.id==='gemini:7d');
+  const before=old?.windows.find(w=>w.id===week.id);
+  week.dailyPace=dailyPace(week,before,[],at,null,true);
+  return p;
+ };
+ const first=sample(40,now+5000);
+ const same=sample(80,now+35000,first);
+ const later=sample(80,now+min+5000,first);
+ const weekly=p=>p.windows.find(w=>w.id==='gemini:7d');
+ assert.equal(weekly(same).observedAt,weekly(first).observedAt);
+ for(const p of [same,later]){
+  assert.equal(weekly(p).dailyPace.anchorRemaining,80);
+  assert.equal(weekly(p).dailyPace.targetReserve,60);
+  const next=weekly(sample(79,now+2*min,p));
+  assert.equal(next.remaining-next.dailyPace.targetReserve,19);
+ }
 });
 test('relative time and identical repeated values never rebase an observation',()=>{
  let p=read();

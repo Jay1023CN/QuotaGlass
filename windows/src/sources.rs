@@ -52,18 +52,55 @@ fn label(minutes: Option<i64>, fallback: &str) -> String {
     }
 }
 
-pub fn parse_codex(raw: &Value, at: f64) -> Vec<Quota> {
-    let by_id = &raw["rateLimitsByLimitId"]["codex"];
-    let limits = if by_id.is_null() { &raw["rateLimits"] } else { by_id };
-    ["primary", "secondary"]
+pub(crate) fn codex_limits(raw: &Value) -> Option<&Value> {
+    // A pool map rules out falling back to some other service's default limits.
+    let by_id = &raw["rateLimitsByLimitId"];
+    let limits = if by_id.is_null() { &raw["rateLimits"] } else { &by_id["codex"] };
+    (limits.is_object() && (limits["limitId"].is_null() || limits["limitId"] == "codex")).then_some(limits)
+}
+
+pub(crate) fn reconcile_codex(windows: &mut Vec<Quota>) {
+    // Both slots can describe the same duration. Never choose between conflicting balances.
+    if let [first, second] = windows.as_slice() {
+        if first.id == second.id {
+            let same = first.used == second.used && first.reset_at == second.reset_at;
+            windows.truncate(if same { 1 } else { 0 });
+        }
+    }
+}
+
+// Match Number.isSafeInteger on both Codex inputs, including numbers written as 300.0.
+fn codex_minutes(value: &Value) -> Option<i64> {
+    let n = value.as_f64()?;
+    (n > 0. && n.fract() == 0. && n <= 9_007_199_254_740_991.).then_some(n as i64)
+}
+
+pub(crate) fn codex_windows(limits: &Value, at: f64, accept: impl Fn(&Quota) -> bool) -> Vec<Quota> {
+    let mut windows = ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| {
             let w = &limits[key];
-            let minutes = w["windowDurationMins"].as_i64();
+            // Legacy slots may omit the duration.
+            let minutes = match &w["windowDurationMins"] {
+                Value::Null => None,
+                value => Some(codex_minutes(value)?),
+            };
             let id = minutes.map_or(format!("codex:{key}"), |n| format!("codex:{n}"));
             Quota::new(id, &label(minutes, key), w["usedPercent"].as_f64(), epoch_ms(&w["resetsAt"]), minutes, at)
         })
-        .collect()
+        .filter(accept)
+        .collect();
+    reconcile_codex(&mut windows);
+    windows
+}
+
+pub fn parse_codex(raw: &Value, at: f64) -> Vec<Quota> {
+    codex_limits(raw).map(|limits| codex_windows(limits, at, |_| true)).unwrap_or_default()
+}
+
+fn manual_codex(raw: &Value, observed_at: f64, now: f64) -> Vec<Quota> {
+    // An old slot may have expired since the file was written.
+    codex_limits(raw).map(|limits| codex_windows(limits, observed_at, |w| w.reset_at > now)).unwrap_or_default()
 }
 
 pub fn parse_banked(raw: &Value) -> Option<Banked> {
@@ -569,7 +606,8 @@ pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Pro
     }
     let raw = file(data_dir().join("codex-status.json"));
     let at = epoch_ms(&raw["observedAt"]).unwrap_or_default();
-    let local = parse_codex(&raw, at);
+    let local = manual_codex(&raw, at, now);
+    let manual_wins = latest_open(&local, now) > latest_open(&logged, now);
     let snap = snapshot("codex");
     #[cfg(windows)]
     let local_at = latest_open(&logged,now).max(latest_open(&local,now)).max(latest_open(&snap,now));
@@ -581,7 +619,7 @@ pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Pro
     #[cfg(windows)]
     candidates.push(account.windows.clone());
     let mut codex = newest("codex", candidates, now);
-    if codex.status == "live" && codex.windows[0].observed_at == at {
+    if manual_wins && codex.status == "live" && codex.windows[0].observed_at == at {
         codex.banked = parse_banked(&raw);
     }
     #[cfg(windows)]
@@ -665,6 +703,7 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, bytes: &mut Vec<u8>, out: 
     // Skip a partial first line and decode only quota events.
     let mut start = if skipped > 0 { memchr::memchr(b'\n', bytes).map_or(bytes.len(), |i| i + 1) } else { 0 };
     let token = memchr::memmem::Finder::new(b"\"token_count\"");
+    let mut slots = Vec::with_capacity(2);
     while let Some(hit) = token.find(&bytes[start..]) {
         let from = memchr::memrchr(b'\n', &bytes[start..start + hit]).map_or(start, |i| start + i + 1);
         start = memchr::memchr(b'\n', &bytes[start + hit..]).map_or(bytes.len(), |i| start + hit + i + 1);
@@ -680,7 +719,7 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, bytes: &mut Vec<u8>, out: 
         let Some(at) = entry["timestamp"].as_str().and_then(parse_iso).filter(|t| (cutoff..=now).contains(t)) else { continue };
         for key in ["primary", "secondary"] {
             let w = &limits[key];
-            let Some(minutes) = w["window_minutes"].as_i64().filter(|n| *n > 0) else { continue };
+            let Some(minutes) = codex_minutes(&w["window_minutes"]) else { continue };
             if let Some(mut quota) = Quota::new(
                 format!("codex:{minutes}"), &label(Some(minutes), key),
                 w["used_percent"].as_f64(), epoch_ms(&w["resets_at"]), Some(minutes), at,
@@ -694,9 +733,17 @@ fn read_codex_log(path: &Path, cutoff: f64, now: f64, bytes: &mut Vec<u8>, out: 
                     Some("edu") => Some("Edu"),
                     _ => None,
                 }.map(str::to_owned);
-                out.push(quota);
+                slots.push(quota);
             }
         }
+        // Reconcile only this event. Keep expired history unless it competes with a live slot.
+        if let [first, second] = slots.as_slice() {
+            if first.id == second.id && (first.reset_at > now || second.reset_at > now) {
+                slots.retain(|q| q.reset_at > now);
+            }
+        }
+        reconcile_codex(&mut slots);
+        out.append(&mut slots);
     }
     Ok(())
 }
@@ -902,6 +949,108 @@ mod desktop_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_codex_rejects_malformed_durations_without_losing_a_valid_sibling() {
+        let now = 1_798_000_000_000.;
+        let read = |a: &Value, b: &Value| manual_codex(&json!({"rateLimits":{"primary":a,"secondary":b}}), now, now);
+        let slot = |minutes: Value, used| json!({"usedPercent":used,"windowDurationMins":minutes,"resetsAt":now+HOUR});
+        let valid = slot(json!(300), 25);
+        for n in [json!(-300),json!(0),json!(0.5),json!("300"),json!(false),json!({}),json!([]),json!(1_i64 << 53)] {
+            let bad = slot(n, 0);
+            assert!(read(&bad, &Value::Null).is_empty());
+            for rows in [read(&valid, &bad),read(&bad, &valid)] {
+                assert_eq!(rows.len(),1);
+                assert_eq!((rows[0].id.as_str(),rows[0].remaining),("codex:300",75.));
+            }
+        }
+        let legacy = json!({"usedPercent":25,"resetsAt":now+HOUR});
+        let rows = read(&legacy, &slot(Value::Null, 10));
+        assert_eq!(rows.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["codex:primary","codex:secondary"]);
+        assert_eq!(read(&slot(json!(60),25), &Value::Null)[0].id, "codex:60");
+        assert_eq!(read(&slot(json!(300.0),25), &Value::Null)[0].id, "codex:300");
+    }
+
+    #[test]
+    fn manual_codex_ignores_expired_slots_before_reconciling_the_current_balance() {
+        let now = 1_798_000_000_000.;
+        let at = now - 2. * MINUTE;
+        let slot = |used, reset| json!({"usedPercent":used,"windowDurationMins":300,"resetsAt":reset});
+        let live = slot(25, now + MINUTE);
+        let expired = slot(99, now - MINUTE);
+        let read = |a: &Value, b: &Value| manual_codex(&json!({"rateLimits":{"primary":a,"secondary":b}}), at, now);
+        for rows in [read(&live, &expired), read(&expired, &live), read(&live, &slot(99, now))] {
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].remaining, rows[0].observed_at), (75., at));
+        }
+        assert!(read(&live, &slot(99, now + 1000.)).is_empty());
+    }
+
+    #[test]
+    fn manual_codex_imports_require_the_right_pool_and_unambiguous_windows() {
+        let now = 1_798_000_000_000.;
+        let window = |minutes, used| json!({"windowDurationMins":minutes,"usedPercent":used,"resetsAt":now+HOUR});
+        let primary = window(300, 0);
+        let read = |raw| parse_codex(&raw, now);
+        assert!(read(json!({"rateLimits":{"limitId":"other","primary":primary}})).is_empty());
+        assert!(read(json!({"rateLimitsByLimitId":{"other":{}},"rateLimits":{"primary":primary}})).is_empty());
+        assert!(read(json!({"rateLimitsByLimitId":{"codex":{"limitId":"other","primary":primary}}})).is_empty());
+        assert_eq!(read(json!({"rateLimits":{"primary":primary}}))[0].remaining,100.);
+        assert_eq!(read(json!({"rateLimits":{"primary":primary,"secondary":primary}})).len(),1);
+        assert!(read(json!({"rateLimits":{"primary":primary,"secondary":window(300,99)}})).is_empty());
+        let mut later = primary.clone();
+        later["resetsAt"] = json!(now+2.*HOUR);
+        assert!(read(json!({"rateLimits":{"primary":primary,"secondary":later}})).is_empty());
+        let both = read(json!({"rateLimitsByLimitId":{"codex":{"primary":primary,"secondary":window(10080,40)}}}));
+        assert_eq!(both.iter().map(|q| q.remaining).collect::<Vec<_>>(), [100.,60.]);
+    }
+
+    #[test]
+    fn codex_log_reconciles_slots_per_event_before_building_history() {
+        let path = env::temp_dir().join(format!("quota-tail-pair-{}.jsonl", std::process::id()));
+        let stamp = "2026-12-24T12:00:00Z";
+        let now = parse_iso(stamp).unwrap();
+        let slot = |used: i32, until: f64, minutes: i64| json!({
+            "window_minutes":minutes, "used_percent":used, "resets_at":now+until
+        });
+        let event = |at: &str, a: &Value, b: &Value| json!({"timestamp":at, "type":"event_msg",
+            "payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":a,"secondary":b}}});
+        let read = |lines: String| {
+            fs::write(&path, lines).unwrap();
+            let mut out = Vec::new();
+            read_codex_log(&path, now - HOUR, now, &mut Vec::new(), &mut out).unwrap();
+            out.into_iter().map(|w| (w.observed_at, w.duration_minutes.unwrap(), w.used)).collect::<Vec<_>>()
+        };
+        let valid = slot(25, MINUTE, 300);
+        let one = [(now, 300, 25.)];
+        // Preserve the numeric spelling in the log, including the decimal point.
+        let raw = |minutes: &str, other: &Value| {
+            let mut primary = slot(99, MINUTE, 300);
+            primary["window_minutes"] = json!("DURATION");
+            event(stamp, &primary, other).to_string().replace(r#""DURATION""#, minutes)
+        };
+        assert!(read(raw("300.0", &slot(0, MINUTE, 300))).is_empty());
+        assert_eq!(read(raw("300.0", &Value::Null)), [(now, 300, 99.)]);
+        for invalid in ["9007199254740992", "300.5", "0", "-300", "null", r#""300""#] {
+            assert_eq!(read(raw(invalid, &valid)), one);
+        }
+        assert_eq!(read(raw("9007199254740991", &Value::Null)), [(now, 9_007_199_254_740_991, 99.)]);
+        for other in [slot(99, MINUTE, 300), slot(25, 2.*MINUTE, 300)] {
+            assert!(read(event(stamp, &valid, &other).to_string()).is_empty());
+            assert!(read(event(stamp, &other, &valid).to_string()).is_empty());
+        }
+        let identical = event(stamp, &valid, &valid);
+        assert_eq!(read(identical.to_string()), one);
+        for expired in [slot(99, -1., 300), slot(99, 0., 300)] {
+            assert_eq!(read(event(stamp, &expired, &valid).to_string()), one);
+            assert_eq!(read(event(stamp, &valid, &expired).to_string()), one);
+        }
+        let separate = event(stamp, &valid, &slot(99, -1., 10080));
+        assert_eq!(read(separate.to_string()), [one[0], (now, 10080, 99.)]);
+        let earlier = event("2026-12-24T11:59:59Z", &slot(10, MINUTE, 300), &slot(20, MINUTE, 10080));
+        assert_eq!(read(format!("{earlier}\n{identical}")), [(now-1000., 300, 10.), (now-1000., 10080, 20.), one[0]]);
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn codex_log_reuses_bytes_and_skips_partial_lines() {

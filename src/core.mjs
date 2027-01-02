@@ -102,7 +102,10 @@ export function dailyPace(w, old, history, now, scenario, live) {
    return sameDay&&sameCycle?previous:null;
  const early=(scenario?.exact===true||scenario?.estimated===true)&&!scenario.superseded&&scenario.at>now&&scenario.validUntil>now&&scenario.at<w.resetAt;
  const horizon=early?scenario.at:w.resetAt;
- const correction=finite(old?.remaining)&&w.remaining>old.remaining&&w.observedAt>old.observedAt;
+ // Gemini timestamps have minute precision. A changed balance can share a
+ // timestamp with its predecessor without making the reading any fresher.
+ const sameMinute=w.id==='gemini:7d'&&w.observedAt===old?.observedAt;
+ const correction=finite(old?.remaining)&&w.remaining>old.remaining&&(w.observedAt>old.observedAt||sameMinute);
  if(sameDay&&sameCycle&&!correction&&finite(previous.targetReserve)&&
     previous.targetReserve>=0&&previous.targetReserve<=100&&finite(previous.anchorAt)&&previous.anchorAt>=dayStart&&
     previous.anchorAt<=w.observedAt&&finite(previous.anchorRemaining)&&previous.anchorRemaining>=previous.targetReserve&&
