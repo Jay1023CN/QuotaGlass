@@ -143,12 +143,18 @@ export function recentCodexHistory(now=Date.now(),root=path.join(process.env.COD
     let e;try{e=JSON.parse(line.toString())}catch{continue}
     const t=Date.parse(e?.timestamp),r=e?.payload?.rate_limits;
     if(e?.type!=='event_msg'||e.payload?.type!=='token_count'||!Number.isFinite(t)||t<cutoff||t>now||r?.limit_id!=='codex')continue;
+    const slots=[];
     for(const w of [r.primary,r.secondary]){
      const n=w?.window_minutes;
      if(!Number.isInteger(n)||n<=0)continue;
      const q=windowOf({id:`codex:${n}`,label:n===10080?'7d':n===300?'5h':`${n}m`,used:w.used_percent,reset:w.resets_at,duration:n,at:t});
-     if(q)out.push(q);
+     if(q)slots.push(q);
     }
+    // Reconcile only this event. Keep expired history unless it competes with a live slot.
+    if(slots.length===2&&slots[0].id===slots[1].id){
+     const open=slots.filter(q=>q.resetAt>now);
+     out.push(...uniqueCodexWindows(open.length?open:slots));
+    }else out.push(...slots);
    }
   }catch{}finally{if(fd!==undefined)fs.closeSync(fd);}
  }
