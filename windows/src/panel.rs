@@ -34,7 +34,6 @@ struct Appearance {
 
 struct ZoomMotion {
     scale: Spring,
-    work: RECT,
     anchor: Anchor,
 }
 
@@ -86,6 +85,8 @@ struct Pull {
 struct Carry {
     start: POINT,
     before: Anchor,
+    /// The open detail may have been shifted to fit the work area.
+    visible: Anchor,
     /// It has left its place, so this is no click with an unsteady hand.
     is_moving: bool,
     /// Where it goes when it is let go now, unless it stays right there.
@@ -220,11 +221,14 @@ pub struct Panel {
     /// Pixels in a point of the card: the screen's own scale times how large you made the card.
     scale: f64,
     dpi: f64,
+    work: RECT,
     zoom_motion: Option<ZoomMotion>,
     appearance: Option<Appearance>,
     /// The provider whose detail shows, also while it closes.
     detail: Option<usize>,
     is_open: bool,
+    /// A provider may disappear before its pinned detail has finished shrinking.
+    temporary_detail: bool,
     /// How far down the dials' part reaches, how far the glass goes on below it, and how wide it is.
     stage: Spring,
     extra: Spring,
@@ -385,9 +389,16 @@ impl Content<'_> {
     /// No card gets too large for its screen.
     pub fn zoom_on(&self, screen: &Screen, zoom: f64) -> f64 {
         let (width, height) = self.largest();
-        let room = |pixels: i32, points: f64| (pixels as f64 / screen.scale - 2.0 * GAP) / points;
+        let room = |pixels: i32, points: f64| {
+            if pixels <= 0 { return 0.6; }
+            let available = pixels as f64 / screen.scale;
+            // Give up the margins first. Go below 60% only if the glass itself would be clipped.
+            ((available - 2.0 * GAP) / points).max(0.6).min(available / points)
+        };
         let work = screen.work;
-        zoom.clamp(ZOOMS.0, ZOOMS.1).min(room(work.right - work.left, width)).min(room(work.bottom - work.top, height)).max(0.6)
+        zoom.clamp(ZOOMS.0, ZOOMS.1)
+            .min(room(work.right.saturating_sub(work.left), width))
+            .min(room(work.bottom.saturating_sub(work.top), height))
     }
 }
 
@@ -405,7 +416,8 @@ impl Panel {
         let now = Instant::now();
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
-            window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, zoom_motion: None, appearance: None, detail: None, is_open: false,
+            window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, work: screen.work,
+            zoom_motion: None, appearance: None, detail: None, is_open: false, temporary_detail: false,
             stage: Spring::new(content.stage_height(pinned), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, landing_screen: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
@@ -476,6 +488,10 @@ impl Panel {
         self.follow_light(content, at_once);
         self.is_open = detail.is_some();
         self.detail = detail.or(self.detail);
+        if self.pinned && self.is_open && !self.temporary_detail {
+            self.temporary_detail = true;
+            self.lean(content.stage_height(true) + self.reach(content));
+        }
         if at_once {
             self.extra = Spring::new(self.reach(content), 16.0);
             self.width = Spring::new(self.breadth(content), SPEED);
@@ -585,11 +601,12 @@ impl Panel {
     /// The button went down on bare glass.
     pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen, rings_only: bool) {
         self.zoom_motion = None;
+        let visible = self.visible_anchor();
         // Caught on its way, it is in the hand already.
         let is_moving = self.slide.take().is_some();
         self.landing_screen = None;
         self.carry = Some(Carry {
-            start: at, before: self.anchor, words: words.filter(|_| !is_moving), sense: ShakeSense::new(at.x as f64 / self.dpi),
+            start: at, before: self.anchor, visible, words: words.filter(|_| !is_moving), sense: ShakeSense::new(at.x as f64 / self.dpi),
             is_moving, landing: None, last: None, was_above: self.is_above() && !is_moving,
         });
         if rings_only { self.move_on(); } else { self.look_around(screen); }
@@ -625,6 +642,7 @@ impl Panel {
 
     /// Retarget the actual rendered scale, leaving direct drag and monitor-DPI changes immediate.
     pub fn animate_zoom_on(&mut self, screen: &Screen, zoom: f64, content: &Content) {
+        self.work = screen.work;
         if reduce_motion() || self.dpi != screen.scale || self.is_held() {
             self.fit_on(screen, zoom, content);
             return;
@@ -641,10 +659,9 @@ impl Panel {
             self.look((left, top), (width, height), target, true);
         }
         let mut motion = self.zoom_motion.take().unwrap_or_else(|| ZoomMotion {
-            scale: Spring::new(self.scale, 31.0), work: screen.work, anchor: self.anchor,
+            scale: Spring::new(self.scale, 31.0), anchor: self.anchor,
         });
         motion.scale.target = target;
-        motion.work = screen.work;
         self.zoom_motion = Some(motion);
         self.move_on();
     }
@@ -654,10 +671,6 @@ impl Panel {
         if still { motion.scale.settle(); } else { motion.scale.step(seconds); }
         self.set_scale(motion.scale.value);
         self.anchor = motion.anchor;
-        let RECT { left, top, right, bottom } = self.frame();
-        let work = motion.work;
-        self.stand_at((left.min(work.right - (right - left)).max(work.left),
-            top.min(work.bottom - (bottom - top)).max(work.top)));
         let moving = !motion.scale.is_resting();
         if moving {
             self.zoom_motion = Some(motion);
@@ -717,7 +730,7 @@ impl Panel {
                 (c.words, c.is_moving) = (None, true);
                 let is_shaken = c.sense.moved(at.x as f64 / self.dpi, unsafe { GetMessageTime() } as f64 / 1000.0);
                 // It follows the hand exactly; the real matching edges get a guide.
-                (self.anchor.x, self.anchor.y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
+                (self.anchor.x, self.anchor.y) = (c.visible.x + at.x - c.start.x, c.visible.y + at.y - c.start.y);
                 c.landing = Some(landing);
                 c.last = Some((at, *screen, preferred_zoom));
                 if is_shaken {
@@ -753,6 +766,7 @@ impl Panel {
                 // Use exactly the geometry shown by the guide. Waiting to rescale
                 // until after the slide can pick the wrong monitor and shift the card again.
                 self.dpi = screen.scale;
+                self.work = screen.work;
                 self.resize(content.zoom_on(&screen, preferred_zoom));
                 self.landing_screen = Some(screen.name());
                 self.slide_to(landing.shift);
@@ -814,15 +828,31 @@ impl Panel {
     /// The glass' upper left corner on the screen.
     fn corner(&self) -> (i32, i32) {
         let (width, height) = self.size();
-        let Anchor { x, y, from_right, grows_up } = self.anchor;
+        let Anchor { x, y, from_right, grows_up } = self.visible_anchor();
         (if from_right { x - self.pixels(width) } else { x }, if grows_up { y - self.pixels(height) } else { y })
     }
 
-    /// Put the glass' upper left corner here, without changing which corner stays put.
-    fn stand_at(&mut self, (left, top): (i32, i32)) {
-        let (x, y) = self.corner();
-        self.anchor.x += left - x;
-        self.anchor.y += top - y;
+    /// Only the displayed detail moves when it needs more room. Keep the closed
+    /// card's anchor through the entire opening and closing animation.
+    fn visible_anchor(&self) -> Anchor {
+        if self.temporary_detail && !self.is_carried() {
+            self.fitted_anchor()
+        } else {
+            self.anchor
+        }
+    }
+
+    fn fitted_anchor(&self) -> Anchor {
+        let (width, height) = self.size();
+        let fit = |at: i32, size: i32, far: bool, start: i32, end: i32| {
+            let offset = if far { size } else { 0 };
+            (at - offset).min(end - size).max(start) + offset
+        };
+        Anchor {
+            x: fit(self.anchor.x, self.pixels(width), self.anchor.from_right, self.work.left, self.work.right),
+            y: fit(self.anchor.y, self.pixels(height), self.anchor.grows_up, self.work.top, self.work.bottom),
+            ..self.anchor
+        }
     }
 
     /// Where the card would land if it were let go with the pointer here. It lines up as large as it is while closed.
@@ -830,7 +860,7 @@ impl Panel {
     fn landing(&self, at: POINT, screen: &Screen, preferred_zoom: f64, content: &Content) -> Landing {
         let (mut live_x, mut live_y) = (self.anchor.x, self.anchor.y);
         if let Some(c) = &self.carry {
-            (live_x, live_y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
+            (live_x, live_y) = (c.visible.x + at.x - c.start.x, c.visible.y + at.y - c.start.y);
         }
         // On another screen it takes on that one's scale once it lies there.
         // Use the saved zoom, not the source monitor's possibly smaller effective zoom.
@@ -1031,7 +1061,7 @@ impl Panel {
     pub fn look_behind(&mut self, content: &Content, on_screen: bool) {
         if self.pinned && content.rings_only { return; }
         let (width, height) = content.largest();
-        let Anchor { x, y, from_right, grows_up } = self.anchor;
+        let Anchor { x, y, from_right, grows_up } = self.visible_anchor();
         let left = if from_right { x - self.pixels(width) } else { x };
         let top = if grows_up { y - self.pixels(height) } else { y };
         self.look((left, top), (width, height), self.scale, on_screen);
@@ -1118,6 +1148,7 @@ impl Panel {
         }
         let is_clock = self.clock_until.is_some();
         let mut moving = is_clock || self.alpha() < 1.0;
+        let zooming = self.zoom_motion.is_some();
         moving |= self.step_zoom(seconds, still);
         moving |= self.appearance.is_some();
         moving |= self.arrange(content, seconds);
@@ -1140,6 +1171,15 @@ impl Panel {
         }
         moving |= !self.extra.is_resting();
         self.extra.step(seconds);
+        if self.temporary_detail && !self.is_open && self.extra.is_resting() && self.width.is_resting() && self.stage.is_resting() {
+            self.detail = None;
+            self.temporary_detail = false;
+        }
+        // Layout and detail springs can outgrow the frame that fit before the animation.
+        // The drag preview and landing slide own the position until the drop completes.
+        if (self.pinned || zooming) && !self.is_held() && !self.is_carried() {
+            self.keep_inside();
+        }
 
         let since_warning = now.duration_since(self.warned).as_secs_f64();
         let is_warning = !still && !is_clock && !self.low.is_empty() && since_warning < 3.0;
@@ -1478,10 +1518,12 @@ impl Panel {
     }
 
     /// Which corner stays put depends on where the card is. Below, details open under the dials as long as there is room.
-    pub fn lean(&mut self, screen: &Screen, content: &Content) {
+    fn lean(&mut self, height: f64) {
         let glass = self.frame();
-        let from_right = glass.left + glass.right > screen.work.left + screen.work.right;
-        let grows_up = glass.top + self.pixels(content.deepest(content.open_width())) > screen.work.bottom;
+        let from_right = glass.left + glass.right > self.work.left + self.work.right;
+        let below = self.work.bottom - glass.top;
+        let above = glass.bottom - self.work.top;
+        let grows_up = self.pixels(height) > below && above > below;
         self.anchor = Anchor {
             x: if from_right { glass.right } else { glass.left },
             y: if grows_up { glass.bottom } else { glass.top },
@@ -1503,12 +1545,17 @@ impl Panel {
     /// Keep a pinned card on its screen, at the size that was chosen for it.
     pub fn fit_on(&mut self, screen: &Screen, zoom: f64, content: &Content) {
         self.dpi = screen.scale;
+        self.work = screen.work;
         self.resize(content.zoom_on(screen, zoom));
-        let RECT { left, top, right, bottom } = self.frame();
-        let work = screen.work;
-        self.stand_at((left.min(work.right - (right - left)).max(work.left), top.min(work.bottom - (bottom - top)).max(work.top)));
-        if !self.is_open {
-            self.lean(screen, content);
+        self.keep_inside();
+        if !self.is_open && !self.temporary_detail {
+            self.lean(content.deepest(content.open_width()));
+        }
+    }
+
+    fn keep_inside(&mut self) {
+        if !self.temporary_detail {
+            self.anchor = self.fitted_anchor();
         }
     }
 }
@@ -1526,6 +1573,232 @@ mod tests {
     fn screen(left: i32, right: i32, bottom: i32, scale: f64) -> Screen {
         let area = RECT { left, top: 0, right, bottom };
         Screen { full: area, work: area, scale, device: [0; 32] }
+    }
+
+    #[test]
+    fn pinned_frames_stay_in_the_work_area_while_growing() {
+        let run = |screen: Screen, count: usize, x, y, change_layout: bool| {
+            let now = crate::when::now();
+            let mut state = crate::refresh::demo(now);
+            state.providers.retain(|p| p.id == "claude" || (count == 2 && p.id == "codex"));
+            state.events.clear();
+            let readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+            assert_eq!(readings.len(), count);
+            let look = RefCell::new(Arrangement::default());
+            let content = Content {
+                readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+                seen: &RefCell::new(HashMap::new()), look: &look, tint: Tinge { clear: 1, mood: Mood::Deep },
+                follows: false, rings_only: false, text_style: Default::default(), ring_colors: &HashMap::new(),
+            };
+            let mut p = Panel::new(std::ptr::null_mut(), true, Anchor { x, y, ..Default::default() }, &screen, 1.0, &content);
+            p.fit_on(&screen, 1.0, &content);
+            let closed = p.frame();
+            if change_layout {
+                look.borrow_mut().choose(Layout::Hero, |_| 0.0);
+                p.move_on();
+            } else {
+                p.toggle(0, &content);
+            }
+            let work = screen.work;
+            for _ in 0..80 {
+                p.last_step = Instant::now() - std::time::Duration::from_millis(30);
+                p.step(&content);
+                let r = p.frame();
+                assert!(r.left >= work.left && r.right <= work.right && r.top >= work.top && r.bottom <= work.bottom);
+            }
+            let r = p.frame();
+            if change_layout {
+                assert!(r.right - r.left > closed.right - closed.left);
+            } else {
+                assert!(r.bottom - r.top > closed.bottom - closed.top);
+                if closed.top + r.bottom - r.top <= work.bottom {
+                    assert_eq!(r.top, closed.top);
+                }
+            }
+        };
+        run(screen(0, 1920, 984, 2.0), 1, 100, 160, false);
+        run(screen(0, 1280, 648, 1.5), 1, 100, 100, false);
+        run(screen(0, 1920, 984, 2.0), 2, 100, 160, false);
+        run(screen(-1080, 0, 1824, 2.0), 2, -900, 200, true);
+    }
+
+    #[test]
+    fn a_pinned_detail_keeps_the_closed_position_after_click_timeout_and_reload() {
+        let now = crate::when::now();
+        let mut state = crate::refresh::demo(now);
+        state.providers.retain(|p| p.id == "claude");
+        state.events.clear();
+        let readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+        let content = Content {
+            readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+            seen: &RefCell::new(HashMap::new()), look: &RefCell::new(Arrangement::default()),
+            tint: Tinge { clear: 1, mood: Mood::Deep }, follows: false, rings_only: false,
+            text_style: Default::default(), ring_colors: &HashMap::new(),
+        };
+        let animate = |p: &mut Panel, steps| {
+            for _ in 0..steps {
+                p.last_step = Instant::now() - std::time::Duration::from_millis(30);
+                p.step(&content);
+            }
+        };
+        let bounds = |p: &Panel| {
+            let r = p.frame();
+            (r.left, r.top, r.right, r.bottom)
+        };
+        for (display, x, y) in [
+            (screen(0, 1920, 984, 2.0), 940, 160),
+            (screen(0, 1920, 984, 2.0), 100, 220),
+            (screen(-1280, 0, 648, 1.5), -1180, 100),
+        ] {
+            let mut p = Panel::new(std::ptr::null_mut(), true, Anchor { x, y, ..Default::default() }, &display, 1.0, &content);
+            p.fit_on(&display, 1.0, &content);
+            let initial = bounds(&p);
+            let click = |p: &mut Panel| {
+                let r = p.frame();
+                let at = POINT { x: r.left + 100, y: r.top + 100 };
+                p.grab(0, at, &content);
+                p.drag_to(at, &display, 1.0, &content);
+                let dial = p.release(&content).unwrap();
+                p.toggle(dial, &content);
+                p.fit_on(&display, 1.0, &content);
+            };
+            for (timeout, frames) in [(false, 60), (true, 60), (false, 3)] {
+                click(&mut p);
+                animate(&mut p, frames);
+                assert!(p.is_open() && p.frame().bottom - p.frame().top > initial.3 - initial.1);
+                if timeout { p.close(&content); } else { click(&mut p); }
+                let place = Place::of(p.anchor, &display);
+                animate(&mut p, 60);
+                assert_eq!(bounds(&p), initial);
+                p.return_to(&place, &display, 1.0, &content);
+                assert_eq!(bounds(&p), initial);
+            }
+
+            // Changing display while open must honor the new screen's saved corner.
+            let place = Place::of(p.anchor, &display);
+            let other = screen(-2560, 0, 1400, 1.25);
+            click(&mut p);
+            animate(&mut p, 60);
+            p.return_to(&place, &other, 1.0, &content);
+            p.close(&content);
+            animate(&mut p, 60);
+            let restored = bounds(&p);
+            p.return_to(&place, &other, 1.0, &content);
+            assert_eq!(bounds(&p), restored);
+            p.return_to(&place, &display, 1.0, &content);
+            assert_eq!(bounds(&p), initial);
+
+            // A real drag follows the visible glass and commits the guide's closed position.
+            click(&mut p);
+            animate(&mut p, 60);
+            let open = p.frame();
+            let at = POINT { x: open.left + 50, y: open.top + 50 };
+            p.carry(at, None, &display, true);
+            p.drag_to(POINT { x: at.x + 50, y: at.y - 30 }, &display, 1.0, &content);
+            assert_eq!((p.frame().left, p.frame().top), (open.left + 50, open.top - 30));
+            let expected = p.carry.as_ref().unwrap().landing.unwrap().card;
+            assert!(p.release(&content).is_none());
+            animate(&mut p, 60);
+            assert!(p.has_landed());
+            p.fit_on(&display, 1.0, &content);
+            let moved = Place::of(p.anchor, &display);
+            p.close(&content);
+            animate(&mut p, 60);
+            p.return_to(&moved, &display, 1.0, &content);
+            assert_eq!(bounds(&p), (expected.left, expected.top, expected.right, expected.bottom));
+        }
+    }
+
+    #[test]
+    fn high_dpi_details_fit_even_when_sixty_percent_is_too_large() {
+        let now = crate::when::now();
+        let mut state = crate::refresh::demo(now);
+        state.providers.retain(|p| p.id == "claude" || p.id == "codex");
+        state.events.clear();
+        let readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+        let content = Content {
+            readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+            seen: &RefCell::new(HashMap::new()), look: &RefCell::new(Arrangement::default()),
+            tint: Tinge { clear: 1, mood: Mood::Deep }, follows: false, rings_only: false,
+            text_style: Default::default(), ring_colors: &HashMap::new(),
+        };
+        let preferred = 1.25;
+        let desktop = screen(0, 3840, 2064, 2.0);
+        assert_eq!(content.zoom_on(&desktop, preferred), preferred);
+        // When only the margins would be clipped, keep the familiar minimum.
+        assert_eq!(content.zoom_on(&screen(-640, 0, 1600, 2.0), preferred), 0.6);
+        let narrow = screen(-600, 0, 1600, 2.0);
+        assert_eq!((content.zoom_on(&narrow, preferred) * narrow.scale * WIDTH).round(), 600.0);
+        for display in [screen(0, 1280, 600, 2.5), screen(-1366, 0, 624, 3.0)] {
+            let work = display.work;
+            let anchor = Anchor { x: work.left + 100, y: 100, ..Default::default() };
+            let mut panel = Panel::new(std::ptr::null_mut(), true, anchor, &display, preferred, &content);
+            panel.fit_on(&display, preferred, &content);
+            panel.toggle(0, &content);
+            for _ in 0..80 {
+                panel.last_step = Instant::now() - std::time::Duration::from_millis(30);
+                panel.step(&content);
+                let r = panel.frame();
+                assert!(r.left >= work.left && r.right <= work.right && r.top >= work.top && r.bottom <= work.bottom,
+                    "at {}x, card bottom {} must fit above {}", display.scale, r.bottom, work.bottom);
+            }
+            panel.fit_on(&desktop, preferred, &content);
+            assert_eq!(panel.zoom(), preferred);
+        }
+        for invalid in [screen(0, 1, 1, 3.0), screen(0, 0, 0, 2.0), screen(10, 0, -10, 2.0)] {
+            let zoom = content.zoom_on(&invalid, preferred);
+            assert!(zoom.is_finite() && zoom > 0.0);
+        }
+    }
+
+    #[test]
+    fn hiding_the_open_provider_restores_the_same_place_as_closing_first() {
+        let now = crate::when::now();
+        let mut state = crate::refresh::demo(now);
+        state.providers.retain(|p| p.id == "claude" || p.id == "codex");
+        state.events.clear();
+        let readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+        assert_eq!(readings.len(), 2);
+        let animate = |p: &mut Panel, content: &Content, frames| {
+            for _ in 0..frames {
+                p.last_step = Instant::now() - std::time::Duration::from_millis(30);
+                p.step(content);
+            }
+        };
+        let position = |display: &Screen, x, y, frames, close_first: bool| {
+            let mut content = Content {
+                readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+                seen: &RefCell::new(HashMap::new()), look: &RefCell::new(Arrangement::default()),
+                tint: Tinge { clear: 1, mood: Mood::Deep }, follows: false, rings_only: false,
+                text_style: Default::default(), ring_colors: &HashMap::new(),
+            };
+            let anchor = Anchor { x, y, ..Default::default() };
+            let mut p = Panel::new(std::ptr::null_mut(), true, anchor, display, 1.0, &content);
+            p.fit_on(display, 1.0, &content);
+            let saved = Place::of(p.anchor, display);
+            p.toggle(0, &content);
+            animate(&mut p, &content, frames);
+            let other = 1 - p.detail.unwrap();
+            if close_first {
+                p.close(&content);
+                animate(&mut p, &content, 60);
+            }
+            let before = content.shown();
+            content.readings = std::slice::from_ref(&readings[other]);
+            p.remap(&readings, content.readings, &before, &content.shown());
+            assert!(!p.is_open() && p.detail.is_none());
+            p.return_to(&saved, display, 1.0, &content);
+            animate(&mut p, &content, 60);
+            assert!(!p.temporary_detail);
+            let r = p.frame();
+            (r.left, r.top, r.right, r.bottom)
+        };
+        for (display, x, y) in [(screen(0, 1920, 984, 2.0), 100, 160), (screen(0, 1280, 648, 1.5), 600, 200)] {
+            let expected = position(&display, x, y, 60, true);
+            for frames in [3, 60] {
+                assert_eq!(position(&display, x, y, frames, false), expected);
+            }
+        }
     }
 
     #[test]
