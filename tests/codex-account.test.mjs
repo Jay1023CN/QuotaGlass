@@ -10,6 +10,19 @@ import {accountQuota,accountBanked,askCodexQuota,desktopCandidates,readCodexAcco
 
 const MIN=60_000,now=1_798_000_000_000;
 const window=(n,used,at=now)=>({windowDurationMins:n,usedPercent:used,resetsAt:(at+10*MIN)/1000});
+test('manual Codex imports reject malformed durations without losing a valid sibling',()=>{
+ const read=(primary,secondary)=>parseCodex({rateLimits:{primary,secondary}},now).map(w=>[w.id,w.remaining]);
+ const valid=window(300,25);
+ for(const n of [-300,0,0.5,'300',false,{},[],2**53]){
+  const bad=window(n,0);
+  assert.deepEqual(read(bad),[]);
+  assert.deepEqual(read(valid,bad),[['codex:300',75]]);
+  assert.deepEqual(read(bad,valid),[['codex:300',75]]);
+ }
+ assert.deepEqual(read({usedPercent:25,resetsAt:valid.resetsAt},window(null,10)),[['codex:primary',75],['codex:secondary',90]]);
+ assert.deepEqual(read(window(60,25)),[['codex:60',75]]);
+});
+
 test('manual Codex imports respect pool ownership and reconcile each duration once',()=>{
  const primary=window(300,0);
  const read=raw=>parseCodex(raw,now).map(w=>[w.id,w.remaining]);

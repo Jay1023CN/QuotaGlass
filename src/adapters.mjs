@@ -21,6 +21,8 @@ export function parseCodex(raw,at=Date.now(),accept=()=>true){
   const w=limits[k];
   if(!w)return null;
   const n=w.windowDurationMins;
+  // Only missing or null durations may use the legacy slot name.
+  if(n!=null&&(!Number.isSafeInteger(n)||n<=0))return null;
   return windowOf({id:`codex:${n??k}`,label:n===300?'5h':n===10080?'7d':n?`${n}m`:k,used:w.usedPercent,reset:w.resetsAt,duration:n,at});
  });
  return uniqueCodexWindows(rows.filter(w=>w&&accept(w)));

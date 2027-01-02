@@ -74,7 +74,15 @@ pub(crate) fn codex_windows(limits: &Value, at: f64, accept: impl Fn(&Quota) -> 
         .into_iter()
         .filter_map(|key| {
             let w = &limits[key];
-            let minutes = w["windowDurationMins"].as_i64();
+            // Match the JS reader's positive safe integers. Legacy slots may omit the duration.
+            let minutes = match &w["windowDurationMins"] {
+                Value::Null => None,
+                value => {
+                    let n = value.as_f64()?;
+                    if n <= 0. || n.fract() != 0. || n > 9_007_199_254_740_991. { return None; }
+                    Some(n as i64)
+                }
+            };
             let id = minutes.map_or(format!("codex:{key}"), |n| format!("codex:{n}"));
             Quota::new(id, &label(minutes, key), w["usedPercent"].as_f64(), epoch_ms(&w["resetsAt"]), minutes, at)
         })
@@ -930,6 +938,27 @@ mod desktop_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_codex_rejects_malformed_durations_without_losing_a_valid_sibling() {
+        let now = 1_798_000_000_000.;
+        let read = |a: &Value, b: &Value| manual_codex(&json!({"rateLimits":{"primary":a,"secondary":b}}), now, now);
+        let slot = |minutes: Value, used| json!({"usedPercent":used,"windowDurationMins":minutes,"resetsAt":now+HOUR});
+        let valid = slot(json!(300), 25);
+        for n in [json!(-300),json!(0),json!(0.5),json!("300"),json!(false),json!({}),json!([]),json!(1_i64 << 53)] {
+            let bad = slot(n, 0);
+            assert!(read(&bad, &Value::Null).is_empty());
+            for rows in [read(&valid, &bad),read(&bad, &valid)] {
+                assert_eq!(rows.len(),1);
+                assert_eq!((rows[0].id.as_str(),rows[0].remaining),("codex:300",75.));
+            }
+        }
+        let legacy = json!({"usedPercent":25,"resetsAt":now+HOUR});
+        let rows = read(&legacy, &slot(Value::Null, 10));
+        assert_eq!(rows.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["codex:primary","codex:secondary"]);
+        assert_eq!(read(&slot(json!(60),25), &Value::Null)[0].id, "codex:60");
+        assert_eq!(read(&slot(json!(300.0),25), &Value::Null)[0].id, "codex:300");
+    }
 
     #[test]
     fn manual_codex_ignores_expired_slots_before_reconciling_the_current_balance() {
