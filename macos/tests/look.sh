@@ -118,9 +118,8 @@ for name in "Radial Sky Blue" Sonoma "iMac Silver" "Mac Purple"; do
   start 平时 -backdrop deep; shot "bc-$name" 684 374; at click 262 80; sleep 1; shot "b-$name" 684 460; stop
 done
 start 平时; at right 180 100; sleep 1.5; screencapture -x "$out/menu.png"
-# Everything in the menu that keeps it open, one after the other. It stands under the card, with the pointer over its middle.
-under=$((164 + footer + 12))
-menu() { mouse "$1" $((left + 180 - 128 + $2)) $((top + under + $3)); sleep 1; }
+# Everything in the menu that keeps it open, one after the other. It opens from where the card was clicked.
+menu() { mouse "$1" $((left + 180 + $2)) $((top + 100 + $3)); sleep 1; }
 menu click 128 64; screencapture -x "$out/menu-gauges.png"
 menu click 99 152; menu click 157 243; screencapture -x "$out/menu-chosen.png"
 menu click 60 329; screencapture -x "$out/menu-floating.png"; menu click 99 243
@@ -129,13 +128,21 @@ menu down 60 396; screencapture -x "$out/menu-pressed.png"; menu up 60 396; scre
 menu click 60 19; screencapture -x "$out/menu-back.png"
 menu click 157 243; mouse key 53 0; sleep 1; screencapture -x "$out/menu-closed.png"; stop
 # One page giving way to the next, and turned back halfway, slow enough to be caught.
-start 平时 -menuPace 0.03; at right 180 100; sleep 9; mouse click $((left + 180 - 128 + 60)) $((top + under + 396))
+start 平时 -menuPace 0.03; at right 180 100; sleep 9; mouse click $((left + 180 + 60)) $((top + 100 + 396))
 for frame in 1 2 3 4 5 6 7; do screencapture -x "$out/turn-$frame.png"; sleep 0.5; done
-mouse click $((left + 180 - 128 + 60)) $((top + under + 19))
+mouse click $((left + 180 + 60)) $((top + 100 + 19))
 for frame in 1 2 3 4 5 6; do screencapture -x "$out/turn-back-$frame.png"; sleep 0.8; done; stop
 # The same without a pointer.
 start 平时; at right 180 100; sleep 1; for key in 125 124 124 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys.png"
 for key in 125 125 125 125 49; do mouse key $key 0; sleep 0.3; done; screencapture -x "$out/menu-keys-2.png"; stop
+# The sheet about versions: each answer, the way from looking to the answer, and the last line of long notes.
+for sheet in current new notes problem long; do
+  start 平时 -sheet $sheet > "$out/sheet-$sheet.txt"; [ $sheet = notes ] || screencapture -x "$out/sheet-busy.png"; sleep 3.5; screencapture -x "$out/sheet-$sheet.png"; stop
+done
+grep "last line in sight: true" "$out/sheet-long.txt" || { echo "the end of long notes cannot be reached"; exit 1; }
+for color in purple orange; do start 平时 -sheet current -backdrop $color; sleep 3; screencapture -x "$out/sheet-$color.png"; stop; done
+start 平时 -sheet current -menuPace 0.12
+for frame in 1 2 3 4 5 6 7 8; do screencapture -x "$out/sheet-turn-$frame.png"; sleep 0.5; done; stop
 # In a corner there is only room beside the card.
 defaults delete com.quotaglass.desktop floating 2>/dev/null
 top=$((height - 330)); start 平时; at right 60 60; sleep 1.5; screencapture -x "$out/menu-corner.png"; stop; top=130

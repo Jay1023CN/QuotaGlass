@@ -585,24 +585,29 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
         [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu, update now'
         # More settings, and the last line there.
         Up 2; EnterSubmenu; Key 0x23; Picture 'menu, look for an update'; Key 0x0D
-        # The capsules that come up, in order, until the program leaves or has nothing new to say.
+        # What the sheet says, in order, until the program leaves or has nothing new to say.
         $said = @(); $clock = [Diagnostics.Stopwatch]::StartNew()
         while (!$process.HasExited -and $clock.Elapsed.TotalSeconds -lt 40) {
-            foreach ($t in (Frames).Title | Where-Object { $_ -match '更新|下载|最新|GitHub' }) { if ($said -notcontains $t) { $said += $t; Picture "update now, line $($said.Count)" } }
+            foreach ($t in (Frames).Title | Where-Object { $_ -match '更新|下载|最新|新版|GitHub' }) {
+                if ($said -contains $t) { continue }
+                $said += $t; Start-Sleep -Milliseconds 1300; Picture "update now, line $($said.Count)"
+                # Asking is not installing: that takes the second button of the sheet.
+                if ($t -match '^新版') { Key 0x09; Key 0x09; Key 0x0D }
+            }
             Start-Sleep -Milliseconds 30
         }
         $said -join ' / '
     }
     $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"manualUpdates":true}'; Copy-Item $Program $installed -Force
     $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
-    Same 'asked for an update' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
+    Same 'asked for an update' ($said -match '^正在检查更新 / 新版 [0-9.]+ / 正在下载 [0-9.]+$') $true; Same 'and it was installed' $old.HasExited $true
     Start-Sleep 12; Same 'the released file is installed again' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
     # The same when GitHub's API refuses, which it does after 60 questions an hour from one address.
     $env:QUOTAGLASS_WITHOUT_API = '1'; $env:QUOTAGLASS_VERSION = '0.4.0'; Settings '{"opened":true,"zoom":1,"manualUpdates":true}'; Copy-Item $Program $installed -Force
     $old = Start-Process $installed -PassThru; Start-Sleep 4; $said = Ask $old
-    Same 'asked for an update without the API' ($said -match '^正在检查更新 / 正在下载 [0-9.]+，装好会自己回来$') $true; Same 'and it was installed' $old.HasExited $true
+    Same 'asked for an update without the API' ($said -match '^正在检查更新 / 新版 [0-9.]+ / 正在下载 [0-9.]+$') $true; Same 'and it was installed' $old.HasExited $true
     Start-Sleep 12; Same 'the released file is installed once more' (Hash $installed) $answer.Found.digest; Running $installed | ForEach-Object { Stop $_ }
-    $env:QUOTAGLASS_VERSION = '9999.1231.1'; $old = Start-Process $Program -PassThru; Start-Sleep 4; Same 'nothing newer' (Ask $old) '正在检查更新 / 已经是最新版 9999.1231.1'; Stop $old
+    $env:QUOTAGLASS_VERSION = '9999.1231.1'; $old = Start-Process $Program -PassThru; Start-Sleep 4; Same 'nothing newer' (Ask $old) '正在检查更新 / 已经是最新版'; Stop $old
     $env:QUOTAGLASS_VERSION = $null; $env:QUOTAGLASS_WITHOUT_API = $null
 }
 

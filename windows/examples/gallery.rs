@@ -220,9 +220,24 @@ fn main() -> std::io::Result<()> {
             }
         }
         if name == "平时" {
-            let names = ["全部日志", "以后再说", "下载并安装"].map(String::from).into();
-            let letter = Letter::new("QuotaGlass 0.6.0 可以更新了", "现在用的是 0.5.0", &updates::items(updates::own_notes()), names, 900.0, &mut ink);
-            canvases.push(letter.draw(None, &mut ink, Some(&backdrop((LETTER, letter.height)))));
+            // The sheet about versions, in each of its states.
+            let notes = updates::items(updates::own_notes());
+            let titles: Vec<_> = notes.iter().take(5).map(|n| (n.0.clone(), String::new())).collect();
+            let told = [(String::new(), "连不上 GitHub，稍后再试。".to_owned())];
+            for (words, names, limit) in [
+                (Words { seal: Seal::Busy, title: "正在检查更新", subtitle: "现在用的是 2027.0102.2", caption: "", items: &[] }, &["关闭"][..], 900.0),
+                (Words { seal: Seal::Done, title: "已经是最新版", subtitle: "2027.0102.2 · 1月2日", caption: "这一版更新了", items: &titles }, &["完整日志", "好"], 900.0),
+                (Words { seal: Seal::New, title: "新版 2027.0103.1", subtitle: "现在用的是 2027.0102.2", caption: "", items: &notes }, &["以后再说", "立即更新"], 900.0),
+                (Words { seal: Seal::Notes, title: "2027.0102.2", subtitle: "1月2日的更新", caption: "", items: &notes }, &["好"], 560.0),
+                (Words { seal: Seal::Problem, title: "没能检查更新", subtitle: "现在用的是 2027.0102.2", caption: "", items: &told }, &["关闭", "重试"], 900.0),
+            ] {
+                let letter = Letter::new(&words, names.iter().map(|n| n.to_string()).collect(), limit, &mut ink);
+                let mut behind = backdrop((LETTER, letter.height));
+                behind.tint.mood = mood;
+                let mut canvas = letter.draw(None, letter.height, 1.0, &mut ink, Some(&behind));
+                letter.seal.draw(&mut canvas, scale, -1.0);
+                canvases.push(canvas);
+            }
         }
         if name == "平时" || name.starts_with("节日") {
             // A shaken card.

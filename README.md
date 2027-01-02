@@ -1,11 +1,11 @@
 <h1 align="center">QuotaGlass</h1>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.1/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.1/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.2/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.webp" width="270" alt="下载 Windows 版"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.2/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.webp" width="270" alt="下载 macOS 版"></a>
 </p>
 
-<p align="center"><sub>macOS v2027.0102.1 · Windows v2027.0102.1</sub></p>
+<p align="center"><sub>macOS v2027.0102.2 · Windows v2027.0102.2</sub></p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
@@ -19,8 +19,8 @@
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v2027.0102.1 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.1/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
-| Windows | [v2027.0102.1 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.1/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
+| macOS | [v2027.0102.2 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.2/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| Windows | [v2027.0102.2 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v2027.0102.2/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
 

@@ -82,6 +82,7 @@ struct ReleaseMetadata: Decodable {
     struct Asset: Decodable {
         let name: String
         let digest: String?
+        var size: Int?
     }
     let tag_name: String
     let assets: [Asset]
@@ -172,6 +173,11 @@ struct ReleaseLetterItem: Equatable {
             } else { items.append(Self(title: nil, body: plain(line))) }
         }
         return items
+    }
+
+    /// The same without the year.
+    static func dayLabel(_ version: String) -> String? {
+        dateLabel(version).flatMap { $0.components(separatedBy: "年").last }
     }
 
     /// Calendar versions encode the Beijing publication day, not an invented time.

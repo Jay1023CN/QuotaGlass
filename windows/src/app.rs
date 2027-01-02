@@ -3,8 +3,8 @@
 use crate::festival::{self, Festival};
 use crate::capsule::{About, Capsule};
 use crate::layout::{Arrangement, Layout, GAP, LAYOUTS};
-use crate::letter::{Choice, LetterWindow};
-use crate::paint::{ring_palette, tray, Hit, CAPSULE, Mood, Tinge, MOODS, TextStyle, FONT_SIZES, FONT_COLORS, FONT_COLOR_MENU, RING_COLORS, THEMES};
+use crate::letter::{Choice, LetterWindow, Sheet};
+use crate::paint::{ring_palette, tray, Hit, CAPSULE, Mood, Tinge, MOODS, TextStyle, FONT_SIZES, FONT_COLORS, FONT_COLOR_MENU, RING_COLORS, THEMES, Seal, Words};
 use crate::panel::{Anchor, Content, Panel, Place, MINUTES};
 use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
@@ -325,6 +325,11 @@ thread_local! {
 /// Windows can call back in while the app is busy; those calls get `None` and the default handling.
 fn with_app<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with(|app| app.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// A version and the day it came out.
+fn dated(version: &str) -> String {
+    updates::day(version).map_or_else(|| version.to_owned(), |day| format!("{version} · {day}"))
 }
 
 /// Things that run their own message loop, so they must happen after the app is let go.
@@ -878,20 +883,26 @@ impl App {
 
     /// The same glass sheet reports progress and the eventual result.
     fn tell_progress(&mut self) {
-        let (title, body) = match (&self.job, &self.found) {
-            (Some((_, Job::Download { .. })), Some(update)) =>
-                (format!("正在下载 {}", update.version), "下载完成后会核验安装文件，确认无误才替换程序。".to_owned()),
-            (Some(_), _) => ("正在检查更新".into(), "正在获取适用于 Windows 的正式版本。".into()),
+        let (title, subtitle) = match (&self.job, &self.found) {
+            (Some((_, Job::Download { .. })), Some(update)) => (format!("正在下载 {}", update.version), "装好后会自己重新打开".to_owned()),
+            (Some(_), _) => ("正在检查更新".into(), format!("现在用的是 {}", updates::installed())),
             (None, _) => return self.update_error("更新任务未能启动，请稍后重试。", true),
         };
-        self.show_sheet(&title, &format!("当前版本 {}", updates::installed()),
-            &[(String::new(), body)], &[("关闭", Choice::Close)], true);
+        self.show_sheet(&Sheet {
+            words: Words { seal: Seal::Busy, title: &title, subtitle: &subtitle, caption: "", items: &[] },
+            buttons: &[("关闭", Choice::Close)], is_update: true,
+        });
     }
 
     fn update_error(&mut self, body: &str, show: bool) {
         if show {
-            self.show_sheet("更新未完成", &format!("保留当前版本 {}", updates::installed()),
-                &[(String::new(), body.to_owned())], &[("关闭", Choice::Close), ("重新检查", Choice::Retry)], true);
+            self.show_sheet(&Sheet {
+                words: Words {
+                    seal: Seal::Problem, title: "更新没有完成", subtitle: &format!("继续使用 {}", updates::installed()), caption: "",
+                    items: &[(String::new(), body.to_owned())],
+                },
+                buttons: &[("关闭", Choice::Close), ("重试", Choice::Retry)], is_update: true,
+            });
         }
     }
 
@@ -924,9 +935,14 @@ impl App {
                 Answer::Current => {
                     self.found = None;
                     if asked && self.update_sheet_open() {
-                        self.show_sheet("已经是最新版", &format!("QuotaGlass {}", updates::installed()),
-                            &[(String::new(), "当前安装的是最新 Windows 版本。".into())],
-                            &[("查看本版日志", Choice::Notes), ("好", Choice::Close)], true);
+                        let installed = updates::installed();
+                        // What there is to know without opening the whole list.
+                        let titles: Vec<_> = updates::items(updates::own_notes()).into_iter()
+                            .filter(|n| !n.0.is_empty()).take(5).map(|n| (n.0, String::new())).collect();
+                        self.show_sheet(&Sheet {
+                            words: Words { seal: Seal::Done, title: "已经是最新版", subtitle: &dated(&installed), caption: "这一版更新了", items: &titles },
+                            buttons: &[("完整日志", Choice::Notes), ("好", Choice::Close)], is_update: true,
+                        });
                     }
                 }
                 Answer::Failed => {
@@ -1016,9 +1032,9 @@ impl App {
     }
 
     /// Both explicit checking and version notes use the original in-app glass.
-    fn show_sheet(&mut self, title: &str, subtitle: &str, items: &[(String, String)], buttons: &[(&str, Choice)], is_update: bool) {
-        if let Some(sheet) = &mut self.letter {
-            sheet.replace(title, subtitle, items, buttons, is_update);
+    fn show_sheet(&mut self, sheet: &Sheet) {
+        if let Some(letter) = &mut self.letter {
+            letter.replace(sheet);
             return;
         }
         self.close_popup();
@@ -1029,7 +1045,7 @@ impl App {
         let screen = system::screen_at(pointer);
         let screen = Screen { scale: screen.scale * self.settings.letter_zoom(), ..screen };
         let window = create_window(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("QuotaGlass"));
-        let letter = LetterWindow::new(window, title, subtitle, items, buttons, &screen, is_update);
+        let letter = LetterWindow::new(window, sheet, &screen, Tinge { clear: self.settings.glass(), mood: self.settings.background });
         unsafe {
             ShowWindow(window, SW_SHOW);
             SetForegroundWindow(window);
@@ -1040,21 +1056,25 @@ impl App {
     fn open_letter(&mut self, about: About) {
         let installed = updates::installed();
         if let Some(u) = self.found.as_ref().filter(|_| about == About::Update) {
-            let title = format!("QuotaGlass {} 可以更新了", u.version);
+            let title = format!("新版 {}", u.version);
             let mut notes = updates::items(&u.notes);
             if notes.is_empty() {
-                notes.push((String::new(), "暂时没有详细发布说明。安装前会核验 Windows 安装文件。".into()));
+                notes.push((String::new(), "这一版没有附上更新说明。".into()));
             }
-            let install = if self.is_ready { "安装新版本" } else { "下载并安装" };
-            self.show_sheet(&title, &format!("现在用的是 {installed}"), &notes,
-                &[("以后再说", Choice::Close), (install, Choice::Install)], true);
+            self.show_sheet(&Sheet {
+                words: Words { seal: Seal::New, title: &title, subtitle: &format!("现在用的是 {installed}"), caption: "", items: &notes },
+                buttons: &[("以后再说", Choice::Close), ("立即更新", Choice::Install)], is_update: true,
+            });
         } else {
             let mut notes = updates::items(updates::own_notes());
             if notes.is_empty() {
-                notes.push((String::new(), "这个版本的日志未随程序附带。".into()));
+                notes.push((String::new(), "这个版本没有附上更新说明。".into()));
             }
-            self.show_sheet(&format!("QuotaGlass {installed}"), "这个版本的变化", &notes,
-                &[("关闭", Choice::Close)], false);
+            let subtitle = updates::day(&installed).map_or("更新说明".to_owned(), |day| format!("{day}的更新"));
+            self.show_sheet(&Sheet {
+                words: Words { seal: Seal::Notes, title: &format!("QuotaGlass {installed}"), subtitle: &subtitle, caption: "", items: &notes },
+                buttons: &[("好", Choice::Close)], is_update: false,
+            });
         }
     }
 

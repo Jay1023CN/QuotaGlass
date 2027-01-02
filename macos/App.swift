@@ -249,7 +249,7 @@ private extension NSScreen {
 }
 
 /// Holds its content from the top left corner.
-final class PaneView: NSView {
+class PaneView: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 }
@@ -504,6 +504,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 updates.install(archive: URL(fileURLWithPath: arguments[index + 1]), version: arguments[index + 2])
             }
         }
+        // Opens the sheet about versions in a demo, which looks nothing up: `-sheet notes|current|new|long|problem`.
+        if model.demo, let sheet = defaults.string(forKey: "sheet") { showUpdates(notes: sheet == "notes") }
         if let openingURL {
             self.openingURL = nil
             open(openingURL)
@@ -835,7 +837,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showUpdates(notes: Bool) {
-        let dialog = updateDialog ?? UpdateDialog(updates: updates, preview: model.demo)
+        let dialog = updateDialog ?? UpdateDialog(updates: updates, preview: model.demo) { [weak self] in
+            (self?.backdrop ?? .deep).sheet.map { NSColor(hex: $0).withAlphaComponent(0.66) }
+        }
         updateDialog = dialog
         dialog.onClose = { [weak self, weak dialog] in
             if self?.updateDialog === dialog { self?.updateDialog = nil }
