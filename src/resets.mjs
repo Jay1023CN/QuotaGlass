@@ -42,7 +42,7 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   const inactive = ['possible','cancelled','canceled','withdrawn','revoked','aborted'].includes(String(next?.status??'').trim().toLowerCase()) || withdrawn(next);
   const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && !inactive
     && when > now && when < now + 7 * DAY && said <= now && said > now - 7 * DAY
-    ? { at: when, url: link, checkedAt: now, ...timing, scenarioEligible: rawSaid != null && (timing.precision === 'exact' || timing.precision === 'by' && Number.isFinite(timing.estimateAt)) && id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
+    ? { at: when, url: link, checkedAt: now, ...timing, scenarioEligible: rawSaid != null && (timing.precision === 'exact' || timing.precision === 'by' && Number.isFinite(timing.estimateAt)) && id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").trim().toLowerCase()) }
     : null;
   return { latest, card, scheduled };
 }
@@ -51,8 +51,8 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
 function scenarioEligible(next) {
   const kind = next.reset_type ?? next.type;
   if (kind !== 'regular' && kind !== 'global') return false;
-  if (!['scheduled', 'announced', 'confirmed'].includes(next.status)) return false;
-  const broad = x => x == null || (typeof x === 'string' && ['global','all','everyone','all accounts','all users'].includes(x.toLowerCase()));
+  if (!['scheduled', 'announced', 'confirmed'].includes(String(next.status ?? "").trim().toLowerCase())) return false;
+  const broad = x => x == null || (typeof x === 'string' && ['global','all','everyone','all accounts','all users'].includes(x.trim().toLowerCase()));
   return ['scope','plans','tiers','eligible_plans','eligiblePlans','membership'].every(k => broad(next[k])) &&
     ['excluded_plans','excludedPlans'].every(k => next[k] == null || Array.isArray(next[k]) && !next[k].length) &&
     !explicitRestriction(next);
@@ -257,10 +257,11 @@ const budgetOf = w => w?.plan?.budgetToday ?? null;
  */
 export function detectEvents({ providers, announcements, baseline, events = [], now = Date.now() }) {
   const next = structuredClone(baseline ?? {});
-  if(!providers.some(p=>p.id==='gemini'&&p.windows.length))delete next.gemini;
+  if(!providers.some(p=>p?.id==='gemini'&&Array.isArray(p.windows)&&p.windows.length))delete next.gemini;
   const found = [];
 
   for (const p of providers) {
+    if (!p || !Array.isArray(p.windows)) continue;
     const old = baseline?.[p.id];
     const current = (next[p.id] ??= { windows: {} });
     if(p.id==='antigravity'&&p.primaryObservedAt>0){
@@ -284,7 +285,8 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     // Credits share the selected account reading's timestamp. Do not consume
     // their baseline before any window in that reading is fresh; otherwise
     // a later confirmed refill loses its credit attribution.
-    const count = live && p.banked && p.windows.some(w=>freshQuota(w,now)) ? p.banked.availableCount : null;
+    const rawCount = p.banked?.availableCount;
+    const count = live && p.windows.some(w=>freshQuota(w,now)) && Number.isInteger(rawCount) && rawCount >= 0 ? rawCount : null;
 
     // Deadlines are rounded, and a reading may fall just before one.
     const onTime = before => before.resetAt <= now + 60000;
