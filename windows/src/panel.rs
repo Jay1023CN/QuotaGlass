@@ -387,9 +387,16 @@ impl Content<'_> {
     /// No card gets too large for its screen.
     pub fn zoom_on(&self, screen: &Screen, zoom: f64) -> f64 {
         let (width, height) = self.largest();
-        let room = |pixels: i32, points: f64| (pixels as f64 / screen.scale - 2.0 * GAP) / points;
+        let room = |pixels: i32, points: f64| {
+            if pixels <= 0 { return 0.6; }
+            let available = pixels as f64 / screen.scale;
+            // Give up the margins first. Go below 60% only if the glass itself would be clipped.
+            ((available - 2.0 * GAP) / points).max(0.6).min(available / points)
+        };
         let work = screen.work;
-        zoom.clamp(ZOOMS.0, ZOOMS.1).min(room(work.right - work.left, width)).min(room(work.bottom - work.top, height)).max(0.6)
+        zoom.clamp(ZOOMS.0, ZOOMS.1)
+            .min(room(work.right.saturating_sub(work.left), width))
+            .min(room(work.bottom.saturating_sub(work.top), height))
     }
 }
 
@@ -1701,6 +1708,48 @@ mod tests {
             animate(&mut p, 60);
             p.return_to(&moved, &display, 1.0, &content);
             assert_eq!(bounds(&p), (expected.left, expected.top, expected.right, expected.bottom));
+        }
+    }
+
+    #[test]
+    fn high_dpi_details_fit_even_when_sixty_percent_is_too_large() {
+        let now = crate::when::now();
+        let mut state = crate::refresh::demo(now);
+        state.providers.retain(|p| p.id == "claude" || p.id == "codex");
+        state.events.clear();
+        let readings = crate::view::shown(crate::view::readings_for(Some(&state), now, "gemini"));
+        let content = Content {
+            readings: &readings, state: Some(&state), refreshing: false, asked: false, failure: None,
+            seen: &RefCell::new(HashMap::new()), look: &RefCell::new(Arrangement::default()),
+            tint: Tinge { clear: 1, mood: Mood::Deep }, follows: false, rings_only: false,
+            text_style: Default::default(), ring_colors: &HashMap::new(),
+        };
+        let preferred = 1.25;
+        let desktop = screen(0, 3840, 2064, 2.0);
+        assert_eq!(content.zoom_on(&desktop, preferred), preferred);
+        // When only the margins would be clipped, keep the familiar minimum.
+        assert_eq!(content.zoom_on(&screen(-640, 0, 1600, 2.0), preferred), 0.6);
+        let narrow = screen(-600, 0, 1600, 2.0);
+        assert_eq!((content.zoom_on(&narrow, preferred) * narrow.scale * WIDTH).round(), 600.0);
+        for display in [screen(0, 1280, 600, 2.5), screen(-1366, 0, 624, 3.0)] {
+            let work = display.work;
+            let anchor = Anchor { x: work.left + 100, y: 100, ..Default::default() };
+            let mut panel = Panel::new(std::ptr::null_mut(), true, anchor, &display, preferred, &content);
+            panel.fit_on(&display, preferred, &content);
+            panel.toggle(0, &content);
+            for _ in 0..80 {
+                panel.last_step = Instant::now() - std::time::Duration::from_millis(30);
+                panel.step(&content);
+                let r = panel.frame();
+                assert!(r.left >= work.left && r.right <= work.right && r.top >= work.top && r.bottom <= work.bottom,
+                    "at {}x, card bottom {} must fit above {}", display.scale, r.bottom, work.bottom);
+            }
+            panel.fit_on(&desktop, preferred, &content);
+            assert_eq!(panel.zoom(), preferred);
+        }
+        for invalid in [screen(0, 1, 1, 3.0), screen(0, 0, 0, 2.0), screen(10, 0, -10, 2.0)] {
+            let zoom = content.zoom_on(&invalid, preferred);
+            assert!(zoom.is_finite() && zoom > 0.0);
         }
     }
 
