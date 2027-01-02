@@ -1580,7 +1580,9 @@ unsafe fn modal(menu: HMENU, owner: HWND, anchor: POINT, look: &Look, before: Op
         return Some(command);
     }
     // Releasing capture itself sends WM_CAPTURECHANGED; disarm first.
-    let restore_focus = restore_focus && !CANCELED.with(Cell::get);
+    // Canceled while nothing else has taken the focus: the card gets it back. Left without an owner it would fall to the
+    // desktop, which then covers the card and swallows the next click.
+    let restore_focus = restore_focus || CANCELED.with(Cell::get);
     ARMED.with(|v| v.set(false));
     let was_active = GetForegroundWindow() == window;
     if GetCapture() == window { ReleaseCapture(); }

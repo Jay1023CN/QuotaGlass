@@ -188,6 +188,12 @@ fn public_version(internal: &str) -> String {
     }
 }
 
+/// The day a version is from, which its number says since 2026.
+pub fn day(version: &str) -> Option<String> {
+    let [year, month_day, _] = installed_numbers(version)?;
+    (year >= 2026 && (101..=1231).contains(&month_day)).then(|| format!("{}月{}日", month_day / 100, month_day % 100))
+}
+
 /// The notes of this very version, which it carries along.
 pub fn own_notes() -> &'static str {
     notes_for_version(include_str!(concat!(env!("OUT_DIR"), "/changes.md")), &public_version(env!("CARGO_PKG_VERSION")))

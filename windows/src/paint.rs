@@ -4,7 +4,7 @@
 use crate::charms::dress;
 use crate::festival::{Band, Festival, INNER, MARKS, OUTER, PLAY_TIME};
 use crate::layout::{Layout, Place, LAYOUTS, ROW};
-use crate::motion::{Confetti, Glow};
+use crate::motion::{curve, Confetti, Glow};
 use crate::view::{percent, Dial, Hand, Line, Reading};
 pub use quotaglass_glass::{Area, Backdrop, Canvas, Mask, Mood, Tinge, BLEED, CELL, MARGIN, RADIUS};
 pub(crate) use quotaglass_glass::Outline;
@@ -1548,66 +1548,202 @@ fn marks(canvas: &mut Canvas, (x, y): (f64, f64), size: f64, count: usize, lowes
 
 // ---- What is new ----
 
-/// How wide the sheet with a version's notes is, and how far its text stays from the edge.
-pub const LETTER: f64 = 480.0;
-const INSET: f64 = 30.0;
-const BUTTON: f64 = 34.0;
+/// How wide the sheet about versions is, and how far its text stays from the edge.
+pub const LETTER: f64 = 400.0;
+const INSET: f64 = 26.0;
+const BUTTON: f64 = 38.0;
+/// Where the middle of the ring is, and how far it reaches.
+const SEAL: (f64, f64) = (LETTER / 2.0, 82.0);
+const SEAL_REACH: f64 = 46.0;
+const SEAL_MARKS: usize = 48;
+/// The notes lie in a field of their own, this far from its edge.
+const FIELD: f64 = 16.0;
+const FIELD_RADIUS: f64 = 18.0;
 
-/// A title, what changed, and buttons. Everything has its place before anything is drawn.
+/// What the ring at the top of the sheet says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seal {
+    /// Looking or fetching: a light runs around.
+    Busy,
+    /// Nothing newer.
+    Done,
+    /// A newer version.
+    New,
+    /// What changed.
+    Notes,
+    Problem,
+}
+
+impl Seal {
+    /// How long it takes until nothing moves any more, in seconds.
+    pub const SETTLES: f64 = 1.05;
+
+    pub fn is_moving(self, age: f64) -> bool {
+        self == Seal::Busy || age < Self::SETTLES
+    }
+
+    /// Once around from the top: the lights of the dials, running into each other.
+    fn color(turn: f64) -> [f64; 3] {
+        const LIGHTS: [[f64; 3]; 5] = [[0.36, 0.80, 1.0], [0.50, 0.58, 1.0], [0.82, 0.50, 1.0], [1.0, 0.58, 0.48], [0.36, 0.80, 1.0]];
+        let at = turn.rem_euclid(1.0) * 4.0;
+        mix(LIGHTS[at as usize], LIGHTS[at as usize + 1], at.fract())
+    }
+
+    /// `age` counts from when it came up. A negative one shows it at rest.
+    pub fn draw(self, canvas: &mut Canvas, scale: f64, age: f64) {
+        let age = if age < 0.0 { if self == Seal::Busy { 0.3 } else { Self::SETTLES } } else { age };
+        let (x, y) = ((MARGIN + SEAL.0) * scale, (MARGIN + SEAL.1) * scale);
+        let lit = |i: usize| -> f64 {
+            let at = i as f64 / SEAL_MARKS as f64;
+            match self {
+                Seal::Busy => {
+                    let behind = (age / 1.15 - at).rem_euclid(1.0);
+                    // The light comes up softly instead of being there at once.
+                    (1.0 - behind / 0.62).max(0.0).powf(1.5) * (age / 0.25).min(1.0)
+                }
+                _ => ((age - at * 0.55) / 0.14).clamp(0.0, 1.0),
+            }
+        };
+        // A mark leaps a little as it lights up.
+        let leap = |i: usize| if self == Seal::Busy { lit(i) * 0.9 } else { let t = lit(i); 4.0 * t * (1.0 - t) * 1.6 };
+        let color = |i: usize| match self {
+            Seal::Problem => mix([1.0, 0.56, 0.34], [1.0, 0.80, 0.50], i as f64 / SEAL_MARKS as f64),
+            _ => Self::color(i as f64 / SEAL_MARKS as f64),
+        };
+        let point = |i: usize, r: f64| {
+            let (sin, cos) = (i as f64 / SEAL_MARKS as f64 * std::f64::consts::TAU).sin_cos();
+            (x + sin * r * scale, y - cos * r * scale)
+        };
+        for i in (0..SEAL_MARKS).step_by(2) {
+            canvas.radiate(point(i, 35.0), point(i, 43.0), 15.0 * scale, color(i), 0.17 * lit(i));
+        }
+        for i in 0..SEAL_MARKS {
+            let (on, more) = (lit(i), leap(i));
+            let (from, to) = (point(i, 34.5 - more), point(i, SEAL_REACH - 1.5 + more));
+            canvas.stroke(from, to, 2.6 * scale, WHITE, 0.17 * (1.0 - on));
+            canvas.stroke(from, to, (2.6 + 0.3 * more.min(1.0)) * scale, mix(color(i), WHITE, 0.06 + 0.2 * more.min(1.0)), on);
+        }
+        // The sign in the middle is written rather than shown.
+        let written = curve(((age - 0.38) / 0.5).clamp(0.0, 1.0));
+        let at = |(px, py): (f64, f64)| (x + 1.15 * px * scale, y + 1.15 * py * scale);
+        let mut write = |path: &[(f64, f64)], share: f64| {
+            let part = part_of(path, share);
+            if part.len() > 1 {
+                let part: Vec<_> = part.into_iter().map(at).collect();
+                for pair in part.windows(2) { canvas.radiate(pair[0], pair[1], 9.0 * scale, WHITE, 0.08); }
+                canvas.trace(&[part], 4.7 * scale, WHITE, 1.0);
+            }
+        };
+        match self {
+            Seal::Busy => {}
+            Seal::Done => write(&[(-11.0, 0.8), (-3.4, 8.4), (11.4, -7.6)], written),
+            Seal::New => {
+                write(&[(0.0, 11.0), (0.0, -10.5)], (written * 1.5).min(1.0));
+                let head = ((written - 0.5) * 2.0).max(0.0);
+                write(&[(0.0, -10.5), (-8.8, -1.7)], head);
+                write(&[(0.0, -10.5), (8.8, -1.7)], head);
+            }
+            Seal::Notes => {
+                for (i, (y, half)) in [(-8.0, 10.5), (0.0, 10.5), (8.0, 10.5)].into_iter().enumerate() {
+                    let share = ((written - i as f64 * 0.2) / 0.6).clamp(0.0, 1.0);
+                    write(&[(-half, y), (if i == 2 { 2.5 } else { half }, y)], share);
+                }
+            }
+            Seal::Problem => {
+                write(&[(0.0, -11.5), (0.0, 2.5)], (written * 1.4).min(1.0));
+                if written > 0.75 { canvas.stroke(at((0.0, 10.2)), at((0.0, 10.25)), 5.6 * scale, WHITE, (written - 0.75) * 4.0); }
+            }
+        }
+    }
+}
+
+/// The first part of a line, by its length.
+fn part_of(path: &[(f64, f64)], share: f64) -> Vec<(f64, f64)> {
+    let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+    let mut left = share * path.windows(2).map(|p| length(p[0], p[1])).sum::<f64>();
+    if left <= 0.0 { return Vec::new(); }
+    let mut part = vec![path[0]];
+    for pair in path.windows(2) {
+        let whole = length(pair[0], pair[1]);
+        let t = (left / whole).min(1.0);
+        part.push((pair[0].0 + (pair[1].0 - pair[0].0) * t, pair[0].1 + (pair[1].1 - pair[0].1) * t));
+        left -= whole;
+        if left <= 0.0 { break; }
+    }
+    part
+}
+
+/// What a sheet says, before it is set.
+pub struct Words<'a> {
+    pub seal: Seal,
+    pub title: &'a str,
+    pub subtitle: &'a str,
+    /// Above the notes, if anything.
+    pub caption: &'a str,
+    /// A title and what there is to say about it. Either may be empty.
+    pub items: &'a [(String, String)],
+}
+
+/// The ring, a title, what changed, and buttons. Everything has its place before anything is drawn.
 pub struct Letter {
     pub height: f64,
-    /// Text, font, size, height of its middle and how clear it is.
+    pub seal: Seal,
+    title: String,
+    subtitle: String,
+    caption: String,
+    /// Text, font, size, height of its middle and how clear it is. Heights count from the sheet's upper edge.
     lines: Vec<(String, Font, f64, f64, f64)>,
+    /// Where an item starts: its first line's middle.
+    marks: Vec<f64>,
+    /// A line on its own stands in the middle, without a field around it.
+    is_plain: bool,
+    field: (f64, f64),
     /// Name, left edge and width.
     buttons: Vec<(String, f64, f64)>,
     /// All wrapped notes are retained; only their viewport is scrolled.
     scroll: f64,
     scroll_max: f64,
-    body_bottom: f64,
 }
 
 impl Letter {
-    /// The sheet keeps its header and buttons visible while long notes scroll.
-    pub fn new(title: &str, subtitle: &str, items: &[(String, String)], names: Vec<String>, limit: f64, ink: &mut Ink) -> Self {
-        let mut lines = vec![(title.to_owned(), Font::Strong, 20.0, INSET + 11.0, 1.0), (subtitle.to_owned(), Font::Text, 13.5, INSET + 38.0, 0.72)];
-        let mut y = INSET + 58.0;
-        for (head, body) in items {
-            let mut item = Vec::new();
-            let mut end = y + 12.0;
-            for (text, font, size, alpha) in [(head, Font::Strong, 15.0, 1.0), (body, Font::Text, 14.0, 0.85)] {
-                for line in wrapped(text, font, size, LETTER - 2.0 * INSET, ink) {
-                    item.push((line, font, size, end + 12.0, alpha));
-                    end += 24.0;
+    /// The ring and the buttons stay in sight while long notes scroll.
+    pub fn new(words: &Words, names: Vec<String>, limit: f64, ink: &mut Ink) -> Self {
+        let across = LETTER - 2.0 * INSET;
+        let is_plain = words.items.iter().all(|i| i.0.is_empty());
+        // Titles alone are set closer together than titles with something to say.
+        let is_brief = !is_plain && words.items.iter().all(|i| i.1.is_empty());
+        let (mut lines, mut marks) = (Vec::new(), Vec::new());
+        let head = SEAL.1 + SEAL_REACH + 62.0;
+        let top = if words.items.is_empty() { head } else if is_plain { head + 8.0 } else { head + 20.0 };
+        let mut y = top + if is_plain { 0.0 } else { FIELD };
+        if !words.caption.is_empty() && !is_plain { y += 24.0; }
+        for (i, (head, body)) in words.items.iter().enumerate() {
+            if i > 0 { y += if is_brief { 7.0 } else { 14.0 }; }
+            if !is_plain { marks.push(y + 11.0); }
+            let room = if is_plain { across } else { across - 2.0 * FIELD - 16.0 };
+            for (text, font, size, step, alpha) in [(head, Font::Strong, 14.5, 22.0, 1.0), (body, Font::Text, 13.5, 21.5, 0.80)] {
+                if text.is_empty() { continue; }
+                for line in wrapped(text, font, size, room, ink) {
+                    lines.push((line, font, size, y + step / 2.0, alpha));
+                    y += step;
                 }
             }
-            lines.extend(item);
-            y = end;
         }
-        let natural = y + 26.0 + BUTTON + 24.0;
-        let overflow = natural > limit;
-        // Leave room for a scrolling hint on short screens. The caller fits the
-        // sheet to the monitor, so this minimum never forces it offscreen.
-        let height = if overflow { limit.max(280.0) } else { natural };
-        let body_bottom = if overflow { height - 24.0 - BUTTON - 36.0 } else { y };
-        let scroll_max = if overflow {
-            (lines.iter().skip(2).map(|line| line.3).fold(0.0, f64::max) - body_bottom).max(0.0)
-        } else { 0.0 };
-        // The last button is the one most people want. The first stands apart on the left.
-        let mut right = LETTER - INSET + 4.0;
-        let count = names.len();
-        let mut buttons: Vec<_> = names
-            .into_iter()
-            .enumerate()
-            .rev()
-            .map(|(i, name)| {
-                let width = ink.text(&name, Font::Strong, 14.0).ink.width as f64 / ink.scale + 34.0;
-                let left = if i == 0 && count > 1 { INSET - 4.0 } else { right - width };
-                right = left - 10.0;
-                (name, left, width)
-            })
-            .collect();
-        buttons.reverse();
-        Self { height, lines, buttons, scroll: 0.0, scroll_max, body_bottom }
+        let end = y + if is_plain { 0.0 } else { FIELD };
+        let below = if names.is_empty() { 26.0 } else { 22.0 + BUTTON + 24.0 };
+        let natural = end + below;
+        // The caller fits the sheet to the monitor, so this minimum never forces it offscreen.
+        let height = natural.min(limit.max(360.0));
+        let bottom = height - below;
+        let scroll_max = (end - bottom).max(0.0);
+        // All are equally wide.
+        let count = names.len().max(1) as f64;
+        let width = (across - (count - 1.0) * 10.0) / count;
+        let buttons = names.into_iter().enumerate().map(|(i, name)| (name, INSET + i as f64 * (width + 10.0), width)).collect();
+        Self {
+            height, seal: words.seal, title: words.title.to_owned(), subtitle: words.subtitle.to_owned(), caption: words.caption.to_owned(),
+            lines, marks, is_plain, field: (top, bottom), buttons, scroll: 0.0, scroll_max,
+        }
     }
 
     /// Move through the complete notes in points, without recreating the sheet.
@@ -1618,47 +1754,102 @@ impl Letter {
         changed
     }
 
-    fn button_y(&self) -> f64 {
-        self.height - 24.0 - BUTTON / 2.0
+    /// The last button is the one most people want, unless all there is to do is wait.
+    fn is_main(&self, index: usize) -> bool {
+        index + 1 == self.buttons.len() && self.seal != Seal::Busy
+    }
+
+    fn button_y(&self, height: f64) -> f64 {
+        height - 24.0 - BUTTON / 2.0
     }
 
     /// The button at a point given in points from the canvas corner.
     pub fn hit(&self, x: f64, y: f64) -> Option<usize> {
         let (x, y) = (x - MARGIN, y - MARGIN);
-        let is_row = (y - self.button_y()).abs() <= BUTTON / 2.0;
+        let is_row = (y - self.button_y(self.height)).abs() <= BUTTON / 2.0;
         self.buttons.iter().position(|(_, left, width)| is_row && (*left..left + width).contains(&x))
     }
 
-    pub fn draw(&self, hovered: Option<usize>, ink: &mut Ink, backdrop: Option<&Backdrop>) -> Canvas {
+    /// Everything but the ring, which moves on its own. `height` is what the sheet has on its way to its own height,
+    /// and `shown` how much of the words has come up.
+    pub fn draw(&self, hovered: Option<usize>, height: f64, shown: f64, ink: &mut Ink, backdrop: Option<&Backdrop>) -> Canvas {
         let scale = ink.scale;
-        let size = (whole(LETTER, scale), whole(self.height, scale));
+        let size = (whole(LETTER, scale), whole(height, scale));
         let (w, h) = pixel_size(size, scale);
         let mut canvas = Canvas::new(w, h);
         glass(&mut canvas, 0..h, size, RADIUS, scale, false, backdrop);
-        let y = MARGIN + self.button_y();
+        // The ring's light falls on the glass around it.
+        let spot = |x: f64, y: f64, reach: (f64, f64), color: [f64; 3], strength: f64| Shine {
+            at: (((MARGIN + x) * scale) as f32, ((MARGIN + y) * scale) as f32), reach: ((reach.0 * scale) as f32, (reach.1 * scale) as f32),
+            color: color.map(|c| c as f32), strength: strength as f32,
+        };
+        let warm = self.seal == Seal::Problem;
+        canvas.shine(&[
+            spot(SEAL.0 + 70.0, SEAL.1 - 18.0, (230.0, 190.0), if warm { [1.0, 0.50, 0.30] } else { [0.36, 0.62, 1.0] }, 0.34),
+            spot(SEAL.0 - 80.0, SEAL.1 - 8.0, (230.0, 190.0), if warm { [0.90, 0.36, 0.50] } else { [0.72, 0.40, 1.0] }, 0.34),
+        ]);
+        let inner = (MARGIN * scale, scale);
+        let (top, bottom) = (self.field.0, self.field.1 + height - self.height);
+        let has_field = !self.is_plain && bottom - top > 2.0 * FIELD_RADIUS;
+        if has_field {
+            let area = (INSET, top, LETTER - INSET, bottom);
+            canvas.plate(inner, area, FIELD_RADIUS, WHITE, (0.085 * shown, 0.055 * shown));
+            canvas.ridge(inner, area, FIELD_RADIUS, 0.16 * shown);
+        }
+        let y = self.button_y(height);
         for (i, (_, left, width)) in self.buttons.iter().enumerate() {
-            let at = |x: f64| ((MARGIN + x) * scale, y * scale);
-            let is_main = i + 1 == self.buttons.len();
-            let (color, alpha) = if is_main { ([0.10, 0.36, 0.88], 0.96) } else { (WHITE, 0.13) };
-            let color = if hovered == Some(i) { mix(color, WHITE, if is_main { 0.10 } else { 0.16 }) } else { color };
-            let alpha = if hovered == Some(i) && !is_main { 0.22 } else { alpha };
-            canvas.stroke(at(left + BUTTON / 2.0), at(left + width - BUTTON / 2.0), BUTTON * scale, color, alpha);
+            let area = (*left, y - BUTTON / 2.0, left + width, y + BUTTON / 2.0);
+            let (is_main, is_over) = (self.is_main(i), hovered == Some(i));
+            let alpha = match (is_main, is_over) { (true, true) => (1.0, 1.0), (true, false) => (0.95, 0.88), (false, true) => (0.27, 0.21), _ => (0.17, 0.12) };
+            canvas.plate(inner, area, BUTTON / 2.0, WHITE, (alpha.0 * shown, alpha.1 * shown));
+            if !is_main { canvas.ridge(inner, area, BUTTON / 2.0, 0.24 * shown); }
         }
         let mut pen = Pen::new(ink);
-        for (index, (text, font, size, middle, alpha)) in self.lines.iter().enumerate() {
-            let middle = *middle - if index < 2 { 0.0 } else { self.scroll };
-            if index >= 2 && (middle < INSET + 68.0 || middle > self.body_bottom) { continue; }
-            pen.text(text, *font, *size, MARGIN + INSET, MARGIN + middle, 0.0, *alpha, LETTER - 2.0 * INSET);
+        let rise = 6.0 * (1.0 - shown);
+        let middle = MARGIN + LETTER / 2.0;
+        pen.text(&self.title, Font::Strong, 21.0, middle, MARGIN + SEAL.1 + SEAL_REACH + 26.0 + rise, 0.5, shown, LETTER - 2.0 * INSET);
+        pen.text(&self.subtitle, Font::Text, 13.5, middle, MARGIN + SEAL.1 + SEAL_REACH + 52.0 + rise, 0.5, 0.74 * shown, LETTER - 2.0 * INSET);
+        // Notes fade out toward an edge that has more behind it.
+        let sight = |y: f64| {
+            if self.scroll_max <= 0.0 { return if y < bottom + 4.0 { 1.0 } else { 0.0 }; }
+            let near = |room: f64, more: f64| ((room - 8.0) / 16.0).clamp(0.0, 1.0).max(if more <= 0.5 && room > 8.0 { 1.0 } else { 0.0 });
+            near(y - top, self.scroll) * near(bottom - y, self.scroll_max - self.scroll)
+        };
+        if has_field && !self.caption.is_empty() {
+            let y = top + FIELD + 8.0 - self.scroll;
+            pen.text(&self.caption, Font::Strong, 12.0, MARGIN + INSET + FIELD, MARGIN + y + rise, 0.0, 0.62 * shown * sight(y), 300.0);
         }
-        if self.scroll_max > 0.0 {
-            let progress = (100.0 * self.scroll / self.scroll_max).round() as u32;
-            let hint = format!("滚动查看完整日志 · {progress}%");
-            pen.text(&hint, Font::Text, 11.5, MARGIN + INSET, MARGIN + self.body_bottom + 20.0, 0.0, 0.82, LETTER - 2.0 * INSET);
+        for (text, font, size, y, alpha) in &self.lines {
+            let y = y - self.scroll;
+            let clear = alpha * shown * sight(y);
+            if clear <= 0.0 { continue; }
+            if self.is_plain {
+                pen.text(text, *font, *size, middle, MARGIN + y + rise, 0.5, clear, LETTER - 2.0 * INSET);
+            } else {
+                pen.text(text, *font, *size, MARGIN + INSET + FIELD + 16.0, MARGIN + y + rise, 0.0, clear, LETTER - 2.0 * INSET);
+            }
         }
-        for (name, left, width) in &self.buttons {
-            pen.text(name, Font::Strong, 14.0, MARGIN + left + width / 2.0, y, 0.5, 1.0, f64::MAX);
+        for (i, (name, left, width)) in self.buttons.iter().enumerate() {
+            if self.is_main(i) {
+                // Dark on white, and so without the shadow that white letters have.
+                let print = pen.ink.text(name, Font::Strong, 14.0);
+                let (x, line) = ((MARGIN + left + width / 2.0) * scale - print.ink.width as f64 / 2.0, (MARGIN + y + CAPITAL * 14.0 / 2.0) * scale);
+                canvas.mask(&print.ink, (x.round(), line.round() - print.ink.base as f64), [0.13, 0.17, 0.52], shown);
+                continue;
+            }
+            pen.text(name, Font::Strong, 14.0, MARGIN + left + width / 2.0, MARGIN + y, 0.5, shown, width - 16.0);
         }
         pen.print(&mut canvas, (0, 0));
+        // Each item starts with one of the ring's marks.
+        let count = self.marks.len().max(2) as f64 - 1.0;
+        for (i, y) in self.marks.iter().enumerate() {
+            let y = y - self.scroll;
+            let at = |down: f64| ((MARGIN + INSET + FIELD + 3.0) * scale, (MARGIN + y + down + rise) * scale);
+            let (color, clear) = (Seal::color(i as f64 / count * 0.68), shown * sight(y));
+            if clear <= 0.0 { continue; }
+            canvas.radiate(at(-4.5), at(4.5), 8.0 * scale, color, 0.22 * clear);
+            canvas.stroke(at(-4.5), at(4.5), 2.8 * scale, mix(color, WHITE, 0.12), clear);
+        }
         canvas
     }
 }
@@ -1725,13 +1916,14 @@ mod letter_tests {
     fn long_notes_keep_every_line_and_can_scroll_to_both_ends() {
         let mut ink = Ink::new(TestFont, 1.0);
         let items: Vec<_> = (0..35).map(|i| (format!("第{i}项"), "正文".repeat(40))).collect();
-        let mut letter = Letter::new("更新日志", "版本", &items, vec!["好".into()], 320.0, &mut ink);
-        assert_eq!(letter.height, 320.0);
+        let mut letter = Letter::new(&Words { seal: Seal::Notes, title: "更新日志", subtitle: "版本", caption: "", items: &items }, vec!["好".into()], 420.0, &mut ink);
+        assert_eq!(letter.height, 420.0);
         assert!(letter.scroll_max > 0.0);
         assert!(letter.lines.iter().any(|line| line.0 == "第34项"));
         let last = letter.lines.last().unwrap().3;
         assert!(letter.scroll(f64::MAX));
-        assert_eq!(last - letter.scroll, letter.body_bottom);
+        // The last line is clear of the field's lower edge.
+        assert!(last - letter.scroll < letter.field.1 - FIELD);
         assert!(!letter.scroll(72.0));
         assert!(letter.scroll(-f64::MAX));
         assert_eq!(letter.scroll, 0.0);
