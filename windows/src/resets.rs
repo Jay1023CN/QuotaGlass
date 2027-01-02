@@ -449,7 +449,7 @@ pub fn detect_events(
                 old.windows.get(&w.id).is_some_and(|before| before.reset_at <= now + MINUTE)
                     || w.reset_unknown && (announced.is_none() || w.minutes() <= 1440)
             };
-            let risen = longest(p.windows.iter().filter(|w| {
+            let refilled = |w: &&Quota| {
                 // Use the same freshness rule as the stored baseline. A live
                 // Claude desktop provider may still contain a 15–30m-old
                 // reading, which must not report the same reset every refresh.
@@ -457,8 +457,8 @@ pub fn detect_events(
                     // A short window coming back on time is routine.
                     w.remaining - before.remaining >= 5.0 && (!on_time(w) || w.minutes() > 1440)
                 })
-            }));
-            if let Some(w) = risen {
+            };
+            if let Some(w) = longest(p.windows.iter().filter(refilled)) {
                 let before = &old.windows[&w.id];
                 let unused = card.filter(|c| old.used_card.as_ref() != Some(&c.id));
                 let kind = if on_time(w) {
@@ -518,17 +518,18 @@ pub fn detect_events(
                         current.scheduled = None; current.schedule_precision=None;
                     }
                 }
+            }
 
-                let crossed = |w: &&Quota| live && old.windows.contains_key(&w.id) && planning_risk(p,w,now)>last_risk(w);
-                let highest = p.windows.iter().filter(crossed).map(|w| planning_risk(p,w,now)).max().unwrap_or(0);
-                if let Some(w) = longest(p.windows.iter().filter(crossed).filter(|w| planning_risk(p,w,now)==highest)) {
-                    let kind=match highest {3=>"empty",2=>"low",_=>"depleting"};
-                    found.push(Event {
-                        duration_minutes:w.duration_minutes, window_id:Some(w.id.clone()), window_reset_at:Some(w.reset_at),
-                        left:Some(w.remaining), reset_at:w.known_reset(), runs_out_at:if depleting(w,now,true) {w.runs_out_at()} else {None},
-                        ..event(kind)
-                    });
-                }
+            // A refill in one window must not consume another window's warning.
+            let crossed = |w: &&Quota| live && !refilled(w) && old.windows.contains_key(&w.id) && planning_risk(p,w,now)>last_risk(w);
+            let highest = p.windows.iter().filter(crossed).map(|w| planning_risk(p,w,now)).max().unwrap_or(0);
+            if let Some(w) = longest(p.windows.iter().filter(crossed).filter(|w| planning_risk(p,w,now)==highest)) {
+                let kind=match highest {3=>"empty",2=>"low",_=>"depleting"};
+                found.push(Event {
+                    duration_minutes:w.duration_minutes, window_id:Some(w.id.clone()), window_reset_at:Some(w.reset_at),
+                    left:Some(w.remaining), reset_at:w.known_reset(), runs_out_at:if depleting(w,now,true) {w.runs_out_at()} else {None},
+                    ..event(kind)
+                });
             }
         }
 
