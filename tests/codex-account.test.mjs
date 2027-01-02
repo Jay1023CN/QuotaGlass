@@ -33,6 +33,27 @@ const fixture=t=>{
  return {dir,file:path.join(dir,'codex-account-quota.json')};
 };
 
+test('manual import drops expired slots before resolving conflicts and keeps the original observation',t=>{
+ const {dir}=fixture(t);
+ const code=`import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs',import.meta.url).href)};
+ import fs from 'node:fs';
+ const now=${now}, observedAt=now-120000;
+ const slot=(usedPercent,reset)=>({usedPercent,windowDurationMins:300,resetsAt:reset/1000});
+ const read=async(primary,secondary)=>{
+  fs.writeFileSync('codex-status.json',JSON.stringify({observedAt,rateLimits:{limitId:'codex',primary,secondary}}));
+  const [p]=await readProviders(now,[],async()=>null,async()=>null);
+  return [p.status,p.windows.map(w=>[w.remaining,w.observedAt])];
+ };
+ const live=slot(25,now+60000),expired=slot(99,now-60000);
+ console.log(JSON.stringify([await read(live,expired),await read(expired,live),
+  await read(live,slot(99,now)),await read(live,slot(99,now+1000))]));`;
+ const run=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:dir,
+  env:{HOME:dir,USERPROFILE:dir,QUOTAGLASS_DATA_DIR:dir,PATH:''},encoding:'utf8'});
+ assert.equal(run.status,0,run.stderr);
+ const kept=['live',[[75,now-2*MIN]]];
+ assert.deepEqual(JSON.parse(run.stdout),[kept,kept,kept,['unavailable',[]]]);
+});
+
 test('account reply selects explicit Codex quota, not other pools or invented windows',()=>{
  const result=accountQuota(reply(1),now);
  assert.deepEqual(result.windows.map(w=>[w.durationMinutes,w.remaining,w.observedAt]),[[10080,99,now]]);

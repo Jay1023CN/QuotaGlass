@@ -88,6 +88,11 @@ pub fn parse_codex(raw: &Value, at: f64) -> Vec<Quota> {
     codex_limits(raw).map(|limits| codex_windows(limits, at, |_| true)).unwrap_or_default()
 }
 
+fn manual_codex(raw: &Value, observed_at: f64, now: f64) -> Vec<Quota> {
+    // An old slot may have expired since the file was written.
+    codex_limits(raw).map(|limits| codex_windows(limits, observed_at, |w| w.reset_at > now)).unwrap_or_default()
+}
+
 pub fn parse_banked(raw: &Value) -> Option<Banked> {
     let credits = &raw["rateLimitResetCredits"];
     let count = credits["availableCount"].as_i64().filter(|c| *c >= 0)?;
@@ -591,7 +596,7 @@ pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Pro
     }
     let raw = file(data_dir().join("codex-status.json"));
     let at = epoch_ms(&raw["observedAt"]).unwrap_or_default();
-    let local = parse_codex(&raw, at);
+    let local = manual_codex(&raw, at, now);
     let manual_wins = latest_open(&local, now) > latest_open(&logged, now);
     let snap = snapshot("codex");
     #[cfg(windows)]
@@ -925,6 +930,21 @@ mod desktop_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_codex_ignores_expired_slots_before_reconciling_the_current_balance() {
+        let now = 1_798_000_000_000.;
+        let at = now - 2. * MINUTE;
+        let slot = |used, reset| json!({"usedPercent":used,"windowDurationMins":300,"resetsAt":reset});
+        let live = slot(25, now + MINUTE);
+        let expired = slot(99, now - MINUTE);
+        let read = |a: &Value, b: &Value| manual_codex(&json!({"rateLimits":{"primary":a,"secondary":b}}), at, now);
+        for rows in [read(&live, &expired), read(&expired, &live), read(&live, &slot(99, now))] {
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].remaining, rows[0].observed_at), (75., at));
+        }
+        assert!(read(&live, &slot(99, now + 1000.)).is_empty());
+    }
 
     #[test]
     fn manual_codex_imports_require_the_right_pool_and_unambiguous_windows() {
